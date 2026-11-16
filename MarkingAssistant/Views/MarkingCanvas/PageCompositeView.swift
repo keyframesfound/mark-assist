@@ -1,0 +1,246 @@
+import PDFKit
+import PencilKit
+import SwiftUI
+
+/// One page: base JPEG + PencilKit canvas + AI suggestion badges + review
+/// bookmark rectangles. Bookmark create/delete arrive as callbacks — this
+/// view is hosted inside a UIHostingController that does NOT inherit the
+/// SwiftUI environment, so a `@Environment(\.modelContext)` here would not
+/// be the app's real context.
+struct PageCompositeView: View {
+    let page: SubmissionPage
+    let controller: CanvasToolController
+    let bookmarkMode: Bool
+    let allResults: [QuestionResult]
+    let allBookmarks: [BookmarkRect]
+    let onStateChange: () -> Void
+    let onCreateBookmark: (Int, CGRect) -> Void
+    let onDeleteBookmark: (BookmarkRect) -> Void
+    var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
+
+    private var pageResults: [QuestionResult] {
+        allResults.filter { $0.pageIndex == page.pageIndex }
+    }
+
+    private var pageBookmarks: [BookmarkRect] {
+        allBookmarks.filter { $0.pageIndex == page.pageIndex }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+            ZStack(alignment: .topLeading) {
+                if let image = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Rectangle().fill(MAColor.surfaceContainer)
+                }
+
+                CanvasPageView(
+                    page: page,
+                    controller: controller,
+                    onDrawingChanged: { data in
+                        page.pkDrawingData = data
+                    },
+                    onMarkGesture: { verdict, normalized, pageSize in
+                        applyMarkGesture(verdict, at: normalized, pageSize: pageSize)
+                    },
+                    onWrittenMark: { value, normalized, pageSize in
+                        applyWrittenMark(value, at: normalized, pageSize: pageSize)
+                    }
+                )
+                .allowsHitTesting(!bookmarkMode)
+
+                ForEach(pageResults, id: \.id) { result in
+                    AISuggestionBadgeView(
+                        result: result,
+                        pageWidth: width,
+                        pageHeight: height,
+                        onStateChange: onStateChange
+                    )
+                    .allowsHitTesting(!bookmarkMode)
+                }
+
+                ForEach(pageBookmarks, id: \.id) { bookmark in
+                    BookmarkOverlayView(
+                        bookmark: bookmark,
+                        pageWidth: width,
+                        pageHeight: height,
+                        onChange: {},
+                        onDelete: { deleteBookmark(bookmark) },
+                        onEditNote: { onEditNoteBookmark(bookmark) }
+                    )
+                }
+
+                if bookmarkMode {
+                    bookmarkCaptureLayer(width: width, height: height)
+                }
+            }
+            .frame(width: width, height: height)
+            .clipped()
+        }
+        .aspectRatio(page.width / max(page.height, 1), contentMode: .fit)
+        .background(MAColor.surfaceLowest)
+        .clipShape(RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
+                .strokeBorder(MAColor.outlineVariant.opacity(0.35), lineWidth: 0.5)
+        }
+        .shadow(color: MAShadow.tint.opacity(0.08), radius: 8, x: 0, y: 3)
+    }
+
+    // MARK: Bookmarks
+
+    /// In bookmark mode the whole page is a capture surface: drag out a
+    /// rectangle and it becomes a persisted review bookmark on release.
+    private func bookmarkCaptureLayer(width: CGFloat, height: CGFloat) -> some View {
+        return CaptureLayer(
+            pageWidth: width,
+            pageHeight: height,
+            onCreate: { normalizedRect in
+                onCreateBookmark(page.pageIndex, normalizedRect)
+            }
+        )
+    }
+
+    private func deleteBookmark(_ bookmark: BookmarkRect) {
+        onDeleteBookmark(bookmark)
+    }
+
+    /// The teacher drew a tick or cross on the paper. Ink settles questions
+    /// its own way: a tick earns ONE mark (draw three ticks on a 3-marker to
+    /// run it up), a cross zeroes the question. Hand-marked questions stay
+    /// open to more ink so the count keeps moving; button-settled ones
+    /// (Accept/Reject) leave drawn marks as plain annotations.
+    private func applyMarkGesture(
+        _ verdict: MarkGestureClassifier.Verdict,
+        at normalized: CGPoint,
+        pageSize: CGSize
+    ) {
+        guard verdict != .none,
+              let target = nearestGestureTarget(at: normalized, pageSize: pageSize) else { return }
+
+        switch verdict {
+        case .tick:
+            target.markedByHand = true
+            target.state = .confirmed
+            target.finalMark = min(target.finalMark + 1, target.maxMark)
+            MAHaptic.fire(.success)
+        case .cross:
+            target.markedByHand = true
+            target.state = .rejected
+            target.finalMark = 0
+            MAHaptic.fire(.warning)
+        case .none:
+            return
+        }
+        onStateChange()
+    }
+
+    /// The teacher wrote a number beside a question — Vision read it; the
+    /// nearest undecided (or hand-marked) question takes that value outright.
+    private func applyWrittenMark(
+        _ value: Double,
+        at normalized: CGPoint,
+        pageSize: CGSize
+    ) {
+        guard let target = nearestGestureTarget(at: normalized, pageSize: pageSize),
+              value <= target.maxMark else { return }
+        target.markedByHand = true
+        target.state = .confirmed
+        target.finalMark = value
+        MAHaptic.fire(.success)
+        NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)
+        onStateChange()
+    }
+
+    /// Questions ink can still settle: awaiting a decision, or already marked
+    /// by hand (so more ticks keep counting). Button decisions close them.
+    private func nearestGestureTarget(at normalized: CGPoint, pageSize: CGSize) -> QuestionResult? {
+        let candidates = allResults.filter {
+            $0.pageIndex == page.pageIndex
+                && ($0.state == .suggested || $0.state == .rejected || $0.markedByHand)
+        }
+        let nearest = candidates.min { a, b in
+            distance(from: normalized, to: a, pageSize: pageSize)
+                < distance(from: normalized, to: b, pageSize: pageSize)
+        }
+        guard let nearest else { return nil }
+        // Only apply when the ink landed near the question's badge.
+        let distanceValue = distance(from: normalized, to: nearest, pageSize: pageSize)
+        guard distanceValue < 160 else { return nil }
+        return nearest
+    }
+
+    private func distance(from point: CGPoint, to result: QuestionResult, pageSize: CGSize) -> CGFloat {
+        let dx = (CGFloat(result.anchorX) - point.x) * pageSize.width
+        let dy = (CGFloat(result.anchorY) - point.y) * pageSize.height
+        return sqrt(dx * dx + dy * dy)
+    }
+}
+
+/// The continuous vertical page stack now lives inside `PageZoomScroller`
+/// (PageZoomScroller.swift), a native UIScrollView that zooms, pans and
+/// scrolls the pages GoodNotes-style.
+
+/// Bookmark-tool capture surface: tracks the drag to draw a draft rectangle,
+/// then persists it as a `BookmarkRect` on release.
+private struct CaptureLayer: View {
+    let pageWidth: CGFloat
+    let pageHeight: CGFloat
+    let onCreate: (CGRect) -> Void
+
+    @State private var draft: CGRect?
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture {
+                NSLog("BM-TAP probe")
+            }
+            .overlay {
+                if let draft {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(MABookmark.fill)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(MABookmark.ink, style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
+                        }
+                        .frame(width: draft.width * pageWidth, height: draft.height * pageHeight)
+                        .position(
+                            x: (draft.midX) * pageWidth,
+                            y: (draft.midY) * pageHeight
+                        )
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        let start = value.startLocation
+                        let current = value.location
+                        let rect = CGRect(
+                            x: min(start.x, current.x),
+                            y: min(start.y, current.y),
+                            width: abs(current.x - start.x),
+                            height: abs(current.y - start.y)
+                        )
+                        draft = CGRect(
+                            x: max(rect.origin.x / max(pageWidth, 1), 0),
+                            y: max(rect.origin.y / max(pageHeight, 1), 0),
+                            width: min(rect.width / max(pageWidth, 1), 1),
+                            height: min(rect.height / max(pageHeight, 1), 1)
+                        )
+                    }
+                    .onEnded { _ in
+                        if let draft, draft.width * pageWidth > 24, draft.height * pageHeight > 24 {
+                            onCreate(draft)
+                        }
+                        self.draft = nil
+                    }
+            )
+    }
+}

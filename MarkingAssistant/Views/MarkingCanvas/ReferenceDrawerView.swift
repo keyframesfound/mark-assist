@@ -1,0 +1,318 @@
+import PDFKit
+import SwiftUI
+
+/// The right-hand reference sidebar. Tab one jumps between the AI's marks —
+/// question by question; tab two shows the marking scheme PDF. A drag handle
+/// in the workspace resizes it: widen the sidebar and the paper shrinks.
+struct ReferenceSidebar: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case markings = "Markings"
+        case scheme = "Scheme"
+
+        var id: String { rawValue }
+    }
+
+    let results: [QuestionResult]
+    let specs: [QuestionSpec]
+    let schemeURL: URL?
+    let onJump: (Int) -> Void
+    let onClose: () -> Void
+
+    @State private var tab: Tab = .markings
+    /// Questions whose mark reasoning is expanded.
+    @State private var expanded: Set<UUID> = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(MAColor.hairline)
+            Group {
+                switch tab {
+                case .markings: questionsList
+                case .scheme: schemeViewer
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(MAColor.surfaceLowest)
+        .clipShape(RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
+                .strokeBorder(MAColor.outlineVariant.opacity(0.35), lineWidth: 0.5)
+        }
+        .padding(.vertical, 10)
+        .padding(.trailing, 10)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("referenceSidebarTabs")
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hide reference sidebar")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: AI marks — jump question to question
+
+    private var questionsList: some View {
+        Group {
+            if results.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(MAColor.outline)
+                    Text("No marks yet")
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text("Once this paper is marked, every question appears here so you can jump straight to its mark.")
+                        .font(.maCaption)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(24)
+            } else {
+                List {
+                    ForEach(results) { result in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                MAHaptic.fire(.light)
+                                onJump(result.pageIndex)
+                                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                                    _ = expanded.insert(result.id)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(tint(for: result).opacity(0.14))
+                                            .frame(width: 36, height: 36)
+                                        Image(systemName: icon(for: result))
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(tint(for: result))
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(result.questionRef)
+                                                .font(.maLabelMD)
+                                                .foregroundStyle(MAColor.onSurface)
+                                            Text(markText(for: result))
+                                                .font(.maScore(13).monospacedDigit())
+                                                .foregroundStyle(tint(for: result))
+                                        }
+                                        HStack(spacing: 5) {
+                                            if result.state == .suggested {
+                                                Text("AI")
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(MAColor.onPrimary)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(MAInk.ai, in: Capsule())
+                                            }
+                                            Text("Page \(result.pageIndex + 1)")
+                                                .font(.maCaption)
+                                                .foregroundStyle(MAColor.onSurfaceVariant)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    Image(systemName: expanded.contains(result.id) ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(MAColor.outline)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if expanded.contains(result.id) {
+                                reasoningPanel(for: result)
+                                    .padding(.leading, 46)
+                                    .padding(.bottom, 2)
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
+
+    private func tint(for result: QuestionResult) -> Color {
+        switch result.state {
+        case .suggested: MAInk.ai
+        case .confirmed: MAInk.pen
+        case .rejected: MAColor.outline
+        }
+    }
+
+    private func icon(for result: QuestionResult) -> String {
+        switch result.state {
+        case .suggested: "sparkles"
+        case .confirmed: result.finalMark > 0 ? "checkmark" : "xmark"
+        case .rejected: result.markedByHand ? "xmark" : "minus"
+        }
+    }
+
+    private func markText(for result: QuestionResult) -> String {
+        if result.state == .rejected && !result.markedByHand {
+            return "– / \(Format.mark(result.maxMark))"
+        }
+        let value = result.state == .suggested ? result.aiMark : result.finalMark
+        return "\(Format.mark(value)) / \(Format.mark(result.maxMark))"
+    }
+
+    // MARK: Reasoning
+
+    @ViewBuilder
+    private func reasoningPanel(for result: QuestionResult) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Reasoning")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+                Spacer(minLength: 4)
+                Button {
+                    MAHaptic.fire(.light)
+                    withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                        _ = expanded.remove(result.id)
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                        .frame(width: 22, height: 22)
+                        .background(MAColor.surfaceContainer, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close reasoning")
+            }
+
+            if !result.aiFeedback.isEmpty {
+                reasoningBlock(title: "AI reasoning", body: result.aiFeedback)
+            }
+            if !result.teacherFeedback.isEmpty {
+                reasoningBlock(title: "Your note", body: result.teacherFeedback)
+            }
+            if let spec = spec(for: result) {
+                if !spec.markingCriteria.isEmpty {
+                    reasoningBlock(title: "Marking criteria", body: spec.markingCriteria)
+                }
+                if !spec.modelAnswer.isEmpty {
+                    reasoningBlock(title: "Model answer", body: spec.modelAnswer)
+                }
+            }
+
+            HStack(spacing: 6) {
+                Text(stateLabel(for: result))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tint(for: result))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tint(for: result).opacity(0.12), in: Capsule())
+                Text("\(result.confidence.rawValue.capitalized) confidence")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            MAColor.surfaceContainer.opacity(0.6),
+            in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+        )
+    }
+
+    private func reasoningBlock(title: String, body: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(MAColor.onSurfaceVariant)
+            Text(body)
+                .font(.maBodySM)
+                .foregroundStyle(MAColor.onSurface)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func stateLabel(for result: QuestionResult) -> String {
+        switch result.state {
+        case .suggested: "Suggested"
+        case .confirmed: "Confirmed"
+        case .rejected: result.markedByHand ? "Marked by hand" : "Declined"
+        }
+    }
+
+    private func spec(for result: QuestionResult) -> QuestionSpec? {
+        if let id = result.questionSpecId, let match = specs.first(where: { $0.id == id }) {
+            return match
+        }
+        return specs.first { $0.questionRef == result.questionRef }
+    }
+
+    // MARK: Scheme
+
+    private var schemeViewer: some View {
+        Group {
+            if let schemeURL {
+                SchemePDFView(url: schemeURL)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(MAColor.outline)
+                    Text("No marking scheme")
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text("This assignment has no scheme PDF attached.")
+                        .font(.maCaption)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(24)
+            }
+        }
+    }
+}
+
+/// The scheme stays a real PDF so it can be panned and zoomed inside the
+/// sidebar instead of being flattened to static images.
+private struct SchemePDFView: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = .clear
+        view.document = PDFDocument(url: url)
+        return view
+    }
+
+    func updateUIView(_ uiView: PDFView, context: Context) {
+        if uiView.document?.documentURL != url {
+            uiView.document = PDFDocument(url: url)
+        }
+    }
+}

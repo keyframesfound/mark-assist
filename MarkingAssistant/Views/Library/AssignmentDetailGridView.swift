@@ -1,0 +1,985 @@
+import SwiftData
+import SwiftUI
+
+/// Assignment detail: marking control + Drive refresh, master documents,
+/// review bookmarks, and the student submission grid. The paper-pipeline
+/// stages (import → rubric → marking) surface through the queue monitor.
+struct AssignmentDetailGridView: View {
+    @Environment(\.modelContext) private var modelContext
+    @ObservedObject private var queueMonitor = MarkingQueueMonitor.shared
+
+    let assignment: Assignment
+
+    @State private var editingDetails = false
+    @State private var confirmingDelete = false
+    @State private var pickingBlankPaper = false
+    @State private var pickingScheme = false
+    @State private var importingDoc: AssignmentDocumentLoader.DocKind?
+    @State private var importError: String?
+    @State private var showingRubricSheet = false
+    @State private var showingDrivePicker = false
+    @State private var isSyncing = false
+    @State private var syncError: String?
+    @State private var syncSummary: String?
+    @State private var shareItems: [Any]?
+    @State private var isExporting = false
+    /// Bumped on bookmark store changes — relationship-array mutations from
+    /// the workspace don't invalidate this view's Observation, so the Review
+    /// Bookmarks list (and card count capsules) would otherwise go stale.
+    @State private var bookmarkRevision = 0
+
+    private var submissions: [Submission] {
+        assignment.submissions.sorted { $0.studentName.compare($1.studentName, options: .caseInsensitive, locale: nil) == .orderedAscending }
+    }
+
+    private var reviewedCount: Int {
+        assignment.submissions.filter { $0.status == .reviewed || $0.status == .exported }.count
+    }
+
+    private var queuedCount: Int {
+        assignment.submissions.filter { $0.status == .queued }.count
+    }
+
+    private var queuePhase: MarkingQueueMonitor.Phase {
+        queueMonitor.phase(for: assignment.id)
+    }
+
+    /// Every review bookmark across the class, in reading order.
+    private var bookmarkRows: [(submission: Submission, bookmark: BookmarkRect)] {
+        var rows: [(Submission, BookmarkRect)] = []
+        for submission in submissions {
+            for bookmark in submission.bookmarks.sorted(by: {
+                $0.pageIndex == $1.pageIndex ? $0.createdAt < $1.createdAt : $0.pageIndex < $1.pageIndex
+            }) {
+                rows.append((submission, bookmark))
+            }
+        }
+        return rows
+    }
+
+    var body: some View {
+        Group {
+            if assignment.submissions.isEmpty {
+                emptyState
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        controlStrip
+                        masterDocsRow
+                        rubricStrip
+                        if !bookmarkRows.isEmpty {
+                            bookmarkSection
+                        }
+                        submissionGrid
+                    }
+                    .padding(20)
+                }
+            }
+        }
+        .background(MAColor.surface)
+        .onReceive(NotificationCenter.default.publisher(for: .bookmarkStoreChanged)) { _ in
+            bookmarkRevision += 1
+        }
+        .navigationTitle(assignment.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                actionCluster
+            }
+        }
+        .sheet(isPresented: $showingDrivePicker) {
+            DriveFolderPickerSheet { folderID, folderName in
+                assignment.driveSubmissionsFolderId = folderID
+                assignment.driveSubmissionsFolderName = folderName
+                Task {
+                    await runRefresh()
+                }
+            }
+        }
+        .alert("Sync Failed", isPresented: Binding(
+            get: { syncError != nil },
+            set: { if !$0 { syncError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(syncError ?? "")
+        }
+        .sheet(isPresented: Binding(
+            get: { shareItems != nil },
+            set: { if !$0 { shareItems = nil } }
+        )) {
+            if let shareItems {
+                ActivityView(items: shareItems)
+            }
+        }
+        .sheet(isPresented: $editingDetails) {
+            AssignmentEditorSheet(mode: .edit(assignment))
+        }
+        .confirmationDialog(
+            "Delete “\(assignment.title)”?",
+            isPresented: $confirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Assignment", role: .destructive) {
+                FileStorageManager.shared.removeAssignment(assignment.id)
+                if let folder = assignment.classFolder {
+                    modelContext.delete(assignment)
+                    _ = folder // keep reference alive during delete
+                } else {
+                    modelContext.delete(assignment)
+                }
+                try? modelContext.save()
+                MAHaptic.fire(.warning)
+            }
+        } message: {
+            Text("The assignment, its student papers, and all marks are permanently deleted.")
+        }
+        .sheet(isPresented: $showingRubricSheet) {
+            RubricConfirmationSheet(assignment: assignment)
+        }
+        .fileImporter(isPresented: $pickingBlankPaper, allowedContentTypes: [.pdf]) {
+            handleDocPick($0, kind: .blankPaper)
+        }
+        .fileImporter(isPresented: $pickingScheme, allowedContentTypes: [.pdf]) {
+            handleDocPick($0, kind: .scheme)
+        }
+        .alert("Couldn't Import PDF", isPresented: Binding(
+            get: { importError != nil },
+            set: { if !$0 { importError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importError ?? "")
+        }
+    }
+
+    private var emptyState: some View {
+        Group {
+            if assignment.driveSubmissionsFolderId == nil && assignment.blankPaperRelativePath == nil {
+                EmptyStateView(
+                    symbol: "icloud.and.arrow.down",
+                    title: "No Student Papers Yet",
+                    message: "Upload student PDFs, the blank version, and the marking scheme to a Drive folder, then add work from it. Everything imports and marking starts on its own."
+                )
+            } else {
+                EmptyStateView(
+                    symbol: "person.2",
+                    title: "Waiting for Student Work",
+                    message: "This folder has no student PDFs yet. Tap Refresh once the papers are uploaded."
+                )
+            }
+        }
+    }
+
+    // MARK: Marking control + refresh
+
+    /// The guidelines' marking-engine banner: a deep navy container carrying
+    /// progress, phase, and the primary control for the pipeline.
+    private var controlStrip: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MAColor.onPrimary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        MAColor.onPrimaryContainer.opacity(0.2),
+                        in: RoundedRectangle(cornerRadius: MARadius.sm, style: .continuous)
+                    )
+                Text("Marking Engine")
+                    .font(.maLabelSM)
+                    .tracking(0.8)
+                    .foregroundStyle(MAColor.onPrimaryContainer)
+                Spacer()
+                phaseChip
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(bannerTitle)
+                    .font(.maHeadlineSM)
+                    .foregroundStyle(MAColor.onPrimary)
+                Text(bannerSubtitle)
+                    .font(.maBodySM)
+                    .foregroundStyle(MAColor.onPrimaryContainer)
+            }
+
+            if let (done, total) = progressValue {
+                progressBar(done: done, total: total)
+            } else if let syncSummary {
+                Text(syncSummary)
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.onPrimaryContainer)
+            }
+
+            markingControl
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            MAColor.primaryContainer,
+            in: RoundedRectangle(cornerRadius: MARadius.xl, style: .continuous)
+        )
+        .shadow(color: MAShadow.tint.opacity(0.18), radius: 10, x: 0, y: 4)
+    }
+
+    private var bannerTitle: String {
+        if let (done, total) = progressValue {
+            return "\(done) of \(total) Submissions Graded"
+        }
+        switch queuePhase {
+        case .idle:
+            return reviewedCount == assignment.submissions.count && !assignment.submissions.isEmpty
+                ? "All Submissions Reviewed"
+                : "Marking Engine Ready"
+        default:
+            return "Marking"
+        }
+    }
+
+    private var isMarkingPhase: Bool {
+        if case .marking = queuePhase { return true }
+        return false
+    }
+
+    private var bannerSubtitle: String {
+        if isMarkingPhase { return "Analyzing papers and placing rubric marks in real time." }
+        if case .paused = queuePhase { return "Paused — resume whenever you're ready." }
+        switch assignment.schemeStatus {
+        case .extracting: return "Reading the marking scheme…"
+        case .ready, .needsConfirmation:
+            return "\(assignment.questionSpecs.count) questions · \(reviewedCount) of \(assignment.submissions.count) reviewed"
+        case .draft:
+            return "Rubric not extracted yet — tap Refresh or review the scheme below."
+        }
+    }
+
+    private var phaseChip: some View {
+        let (label, dot): (String, Color) = {
+            switch queuePhase {
+            case .marking: return ("Active", MAColor.secondaryFixed)
+            case .paused: return ("Paused", MAColor.tertiaryFixedDim)
+            case .idle: return ("Idle", MAColor.onPrimaryContainer)
+            }
+        }()
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(dot)
+                .frame(width: 7, height: 7)
+                .opacity(isMarkingPhase ? (phasePulsing ? 1 : 0.35) : 1)
+                .animation(
+                    isMarkingPhase
+                        ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true)
+                        : nil,
+                    value: phasePulsing
+                )
+            Text(label)
+                .font(.maLabelSM)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .foregroundStyle(MAColor.onPrimary)
+        .background(MAColor.surfaceLowest.opacity(0.15), in: Capsule())
+        .onAppear { phasePulsing = true }
+    }
+
+    @State private var phasePulsing = false
+
+    private func progressBar(done: Int, total: Int) -> some View {
+        let fraction = Double(done) / Double(max(total, 1))
+        return VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(MAColor.onPrimaryContainer.opacity(0.25))
+                    Capsule()
+                        .fill(MAColor.surfaceTint)
+                        .frame(width: max(10, geo.size.width * fraction))
+                }
+            }
+            .frame(height: 8)
+            HStack {
+                Text("\(Int((fraction * 100).rounded()))% completed")
+                Spacer()
+                Text("\(total - done) remaining")
+            }
+            .font(.maCaption.monospacedDigit())
+            .foregroundStyle(MAColor.onPrimaryContainer)
+        }
+    }
+
+    private var progressValue: (Int, Int)? {
+        switch queuePhase {
+        case .marking(let done, let total), .paused(let done, let total):
+            return (done, total)
+        case .idle:
+            return nil
+        }
+    }
+
+    /// Banner control button: solid surface for Pause (guidelines' white
+    /// tactile button), glassy for Resume/Start on the navy container.
+    @ViewBuilder
+    private var markingControl: some View {
+        switch queuePhase {
+        case .marking:
+            bannerButton(
+                "Pause Marking", symbol: "pause.fill",
+                bg: MAColor.surface, fg: MAColor.primary,
+                id: "markingControl"
+            ) {
+                Task { await MarkingQueueActor.shared.pause() }
+            }
+        case .paused(let done, let total):
+            bannerButton(
+                "Resume (\(total - done) left)", symbol: "play.fill",
+                bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
+                id: "markingControl"
+            ) {
+                startMarking()
+            }
+        case .idle:
+            if assignment.schemeStatus == .draft,
+               assignment.blankPaperRelativePath != nil,
+               assignment.schemeRelativePath != nil {
+                bannerButton(
+                    "Extract Rubric & Mark", symbol: "sparkles",
+                    bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
+                    id: "extractRubric"
+                ) {
+                    Task {
+                        await AssignmentImportPipeline.extractRubricAndStartMarking(
+                            assignment: assignment,
+                            in: modelContext
+                        )
+                    }
+                }
+            } else if assignment.schemeStatus == .ready && queuedCount > 0 {
+                bannerButton(
+                    "Mark \(queuedCount) Queued", symbol: "play.fill",
+                    bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
+                    id: "markingControl"
+                ) {
+                    startMarking()
+                }
+            }
+        }
+    }
+
+    private func bannerButton(
+        _ title: String, symbol: String, bg: Color, fg: Color, id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.maLabelMD)
+                .foregroundStyle(fg)
+                .frame(maxWidth: 320, alignment: .center)
+                .padding(.vertical, 11)
+                .background(bg, in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous))
+        }
+        .buttonStyle(.pressable)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier(id)
+    }
+
+    /// Refresh + more, fused into one floating L2 capsule — a designed
+    /// control cluster instead of two bare toolbar glyphs.
+    private var actionCluster: some View {
+        HStack(spacing: 2) {
+            refreshButton
+                .frame(width: 36, height: 36)
+            Rectangle()
+                .fill(MAColor.paperEdge)
+                .frame(width: 1, height: 16)
+            detailMenu
+        }
+        .padding(4)
+        .background(MAColor.surfaceLowest, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(MAColor.paperEdge, lineWidth: 1)
+        }
+        .maElevation(.floating)
+    }
+
+    private var detailMenu: some View {
+        Menu {
+            Button {
+                editingDetails = true
+            } label: {
+                Label("Edit Details", systemImage: "pencil")
+            }
+            Divider()
+            if assignment.driveSubmissionsFolderId == nil {
+                Button {
+                    showingDrivePicker = true
+                } label: {
+                    Label("Link Drive Folder…", systemImage: "externaldrive.badge.icloud")
+                }
+            } else {
+                Button(role: .destructive) {
+                    assignment.driveSubmissionsFolderId = nil
+                    assignment.driveSubmissionsFolderName = nil
+                    assignment.driveMarkedFolderId = nil
+                } label: {
+                    Label("Unlink Drive Folder", systemImage: "unlink")
+                }
+            }
+            Divider()
+            Menu {
+                Button {
+                    exportCSV()
+                } label: {
+                    Label("Marks CSV", systemImage: "tablecells")
+                }
+                Button {
+                    exportZip()
+                } label: {
+                    Label("Marked PDFs (.zip)", systemImage: "doc.badge.arrow.up")
+                }
+                if assignment.driveSubmissionsFolderId != nil {
+                    Button {
+                        exportAndUploadToDrive()
+                    } label: {
+                        Label("Upload to Drive Marked/", systemImage: "icloud.and.arrow.up")
+                    }
+                }
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+            }
+            Divider()
+            Button(role: .destructive) {
+                confirmingDelete = true
+            } label: {
+                Label("Delete Assignment", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(MAColor.onSurfaceVariant)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .accessibilityIdentifier("detailMenu")
+    }
+
+    private var refreshButton: some View {
+        Button {
+            Task { await runRefresh() }
+        } label: {
+            if isSyncing {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MAColor.primary)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(isSyncing || assignment.driveSubmissionsFolderId == nil)
+        .accessibilityLabel("Refresh from Google Drive")
+        .accessibilityIdentifier("refreshButton")
+    }
+
+    // MARK: Master documents (local replacement fallback)
+
+    private var masterDocsRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Master Documents")
+                .font(.maLabelSM)
+                .tracking(0.8)
+                .textCase(.uppercase)
+                .foregroundStyle(MAColor.onSurfaceVariant)
+            HStack(spacing: 14) {
+                MasterDocCard(
+                    title: "Blank Version",
+                    symbol: "doc.plaintext",
+                    isAdded: assignment.blankPaperRelativePath != nil,
+                    pageCount: assignment.blankPaperPageCount,
+                    thumbnailRelativePath: assignment.blankPaperRelativePath.map { path in
+                        path.replacingOccurrences(of: "blank_paper.pdf", with: "page_0.jpg")
+                    },
+                    isBusy: importingDoc == .blankPaper
+                ) {
+                    pickingBlankPaper = true
+                }
+                MasterDocCard(
+                    title: "Marking Scheme",
+                    symbol: "checklist",
+                    isAdded: assignment.schemeRelativePath != nil,
+                    pageCount: nil,
+                    thumbnailRelativePath: assignment.schemeRelativePath.map { path in
+                        path.replacingOccurrences(of: "scheme.pdf", with: "page_0.jpg")
+                    },
+                    isBusy: importingDoc == .scheme
+                ) {
+                    pickingScheme = true
+                }
+            }
+        }
+    }
+
+    // MARK: Rubric state
+
+    @ViewBuilder
+    private var rubricStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                switch assignment.schemeStatus {
+                case .extracting:
+                    AIThinkingRow(message: "Reading the marking scheme…")
+                case .needsConfirmation:
+                    Button {
+                        showingRubricSheet = true
+                    } label: {
+                        Label(
+                            "Review Rubric · \(assignment.questionSpecs.count) questions",
+                            systemImage: "list.bullet.rectangle"
+                        )
+                        .font(.maLabelMD)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(MAColor.primary)
+                case .ready:
+                    Button {
+                        showingRubricSheet = true
+                    } label: {
+                        Label("Review Rubric · \(assignment.questionSpecs.count) questions", systemImage: "list.bullet.rectangle")
+                            .font(.maBodyMD)
+                    }
+                    .buttonStyle(.bordered)
+                case .draft:
+                    Label("\(assignment.questionSpecs.count) questions · rubric not extracted", systemImage: "sparkles")
+                        .font(.maBodySM)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                }
+                Spacer()
+                if reviewedCount > 0 {
+                    Text(averageScoreText)
+                        .font(.maScore(14))
+                        .foregroundStyle(MAColor.primary)
+                    Text("\(reviewedCount) of \(assignment.submissions.count) reviewed")
+                        .font(.maCaption)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                }
+            }
+            if let error = assignment.lastPipelineError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.maBodySM)
+                    .foregroundStyle(MAColor.onErrorContainer)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(MAColor.errorContainer, in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var averageScoreText: String {
+        let reviewed = assignment.submissions.filter { $0.status == .reviewed || $0.status == .exported }
+        let average = reviewed.map(\.totalFinalMark).reduce(0, +) / Double(reviewed.count)
+        return "Avg \(Format.score(average, max: assignment.maxTotal))"
+    }
+
+    // MARK: Review bookmarks
+
+    private var bookmarkSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "bookmark.fill")
+                    .font(.footnote)
+                    .foregroundStyle(MABookmark.ink)
+                Text("Review Bookmarks")
+                    .font(.maHeadlineSM)
+                    .foregroundStyle(MAColor.onSurface)
+                Text("· areas to revisit")
+                    .font(.maBodySM)
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(bookmarkRows.enumerated()), id: \.element.1.id) { index, row in
+                    bookmarkRow(row)
+                    if index < bookmarkRows.count - 1 {
+                        Divider().overlay(MAColor.hairline)
+                    }
+                }
+            }
+            .background(MAColor.surfaceLowest)
+            .clipShape(RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
+                    .strokeBorder(MAColor.hairline, lineWidth: 0.5)
+            }
+            .shadow(color: MAShadow.tint.opacity(0.06), radius: 4, x: 0, y: 2)
+            .id(bookmarkRevision)
+        }
+    }
+
+    private func bookmarkRow(_ row: (submission: Submission, bookmark: BookmarkRect)) -> some View {
+        NavigationLink {
+            MarkingWorkspaceView(
+                assignment: assignment,
+                startSubmission: row.submission,
+                focusPage: row.bookmark.pageIndex
+            )
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if let page = row.submission.pages.sorted(by: { $0.pageIndex < $1.pageIndex })
+                        .first(where: { $0.pageIndex == row.bookmark.pageIndex }),
+                        let image = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 34, height: 44)
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, height: 44)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.submission.studentName)
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text("Page \(row.bookmark.pageIndex + 1) · \(Format.date(row.bookmark.createdAt))")
+                        .font(.maCaption)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                }
+                Spacer()
+                if !row.bookmark.note.isEmpty {
+                    Text(row.bookmark.note)
+                        .font(.maCaption)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+                Image(systemName: "bookmark.fill")
+                    .font(.caption)
+                    .foregroundStyle(MABookmark.ink)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+
+    // MARK: Submissions
+
+    /// Queue filter pills from the guidelines (All / Needs Review / Marking / Queued).
+    private enum SubmissionFilter: CaseIterable, Identifiable {
+        case all
+        case needsReview
+        case marking
+        case queued
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .all: "All"
+            case .needsReview: "Needs Review"
+            case .marking: "Marking"
+            case .queued: "Queued"
+            }
+        }
+
+        func matches(_ submission: Submission) -> Bool {
+            switch self {
+            case .all: true
+            case .needsReview: submission.status == .needsReview
+            case .marking: submission.status == .marking
+            case .queued: submission.status == .queued
+            }
+        }
+    }
+
+    @State private var submissionFilter: SubmissionFilter = .all
+
+    private var filteredSubmissions: [Submission] {
+        submissionFilter == .all ? submissions : submissions.filter(submissionFilter.matches)
+    }
+
+    private var submissionGrid: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("Students")
+                    .font(.maHeadlineSM)
+                    .foregroundStyle(MAColor.onSurface)
+                Text("\(submissions.count)")
+                    .font(.maLabelSM.monospacedDigit())
+                    .foregroundStyle(MAColor.onSecondaryContainer)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(MAColor.secondaryContainer, in: Capsule())
+            }
+            HStack(spacing: 8) {
+                ForEach(SubmissionFilter.allCases) { filter in
+                    let isSelected = submissionFilter == filter
+                    Button {
+                        withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                            submissionFilter = filter
+                        }
+                    } label: {
+                        Text(filter.title)
+                            .font(.maLabelMD)
+                            .foregroundStyle(isSelected ? MAColor.onPrimary : MAColor.onSurfaceVariant)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(
+                                isSelected ? MAColor.primary : MAColor.surfaceContainer,
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityIdentifier("filter-\(filter.title)")
+                }
+            }
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 158, maximum: 172), spacing: 18)],
+                spacing: 24
+            ) {
+                ForEach(filteredSubmissions) { submission in
+                    NavigationLink {
+                        MarkingWorkspaceView(assignment: assignment, startSubmission: submission)
+                    } label: {
+                        SubmissionCard(submission: submission)
+                    }
+                    .buttonStyle(.pressable)
+                }
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func startMarking() {
+        Task {
+            await MarkingQueueActor.shared.processQueued(assignment: assignment, in: modelContext)
+        }
+    }
+
+    private func runRefresh() {
+        isSyncing = true
+        Task {
+            defer { isSyncing = false }
+            do {
+                let summary = try await AssignmentImportPipeline.refresh(assignment: assignment, in: modelContext)
+                let message = "Synced: \(summary.downloaded) new, \(summary.updated) updated, \(summary.unchanged) unchanged"
+                syncSummary = message
+                MAHaptic.fire(summary.failed == 0 ? .success : .warning)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    if syncSummary == message {
+                        syncSummary = nil
+                    }
+                }
+            } catch {
+                syncError = error.localizedDescription
+                MAHaptic.fire(.error)
+            }
+        }
+    }
+
+    private func handleDocPick(_ result: Result<URL, Error>, kind: AssignmentDocumentLoader.DocKind) {
+        switch result {
+        case .success(let url):
+            importingDoc = kind
+            Task {
+                defer { importingDoc = nil }
+                do {
+                    _ = try await AssignmentDocumentLoader.importMasterDoc(from: url, kind: kind, assignment: assignment)
+                    MAHaptic.fire(.success)
+                } catch {
+                    importError = error.localizedDescription
+                    MAHaptic.fire(.error)
+                }
+            }
+        case .failure(let error):
+            importError = error.localizedDescription
+        }
+    }
+
+    private func exportCSV() {
+        isExporting = true
+        Task {
+            defer { isExporting = false }
+            do {
+                let data = CSVExportService.csvData(for: assignment)
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(CSVExportService.fileName(for: assignment))
+                try data.write(to: url, options: .atomic)
+                shareItems = [url]
+                MAHaptic.fire(.light)
+            } catch {
+                syncError = error.localizedDescription
+            }
+        }
+    }
+
+    private func exportZip() {
+        isExporting = true
+        Task {
+            defer { isExporting = false }
+            do {
+                let result = try await ExportService.exportAll(for: assignment)
+                shareItems = [result.zipURL]
+                MAHaptic.fire(.success)
+            } catch {
+                syncError = error.localizedDescription
+            }
+        }
+    }
+
+    private func exportAndUploadToDrive() {
+        isExporting = true
+        Task {
+            defer { isExporting = false }
+            do {
+                let count = try await ExportService.uploadAllToDrive(for: assignment)
+                syncSummary = "Uploaded \(count) file\(count == 1 ? "" : "s") to Drive Marked/"
+                MAHaptic.fire(.success)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    syncSummary = nil
+                }
+            } catch {
+                syncError = error.localizedDescription
+                MAHaptic.fire(.error)
+            }
+        }
+    }
+}
+
+// MARK: - Master document card
+
+struct MasterDocCard: View {
+    let title: String
+    let symbol: String
+    let isAdded: Bool
+    var pageCount: Int?
+    var thumbnailRelativePath: String?
+    var isBusy: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Group {
+                    if isBusy {
+                        AILoaderView(style: .dots)
+                            .frame(width: 52, height: 66)
+                    } else if let thumbnailRelativePath,
+                              let image = PDFProcessingService.shared.loadPageImage(relativePath: thumbnailRelativePath) {
+                        // Miniature of the same 3:4 paper stack as the cards.
+                        PaperGlyphView(image: image, width: 48)
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(isAdded ? MAColor.primary : MAColor.onSurfaceVariant)
+                            .frame(width: 48, height: 64)
+                            .background(
+                                isAdded ? MAColor.secondaryContainer : MAColor.surfaceContainer,
+                                in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+                            )
+                    }
+                }
+                .frame(height: 66)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text(statusText)
+                        .font(.maCaption)
+                        .foregroundStyle(isAdded ? MAColor.primary : MAColor.onSurfaceVariant)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: isAdded ? "checkmark.circle.fill" : "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(isAdded ? MAColor.surfaceTint : MAColor.outline)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MAColor.surfaceLowest)
+            .clipShape(RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
+                    .strokeBorder(MAColor.hairline, lineWidth: 0.5)
+            }
+            .shadow(color: MAShadow.tint.opacity(0.06), radius: 4, x: 0, y: 2)
+        }
+        .buttonStyle(.pressable)
+    }
+
+    private var statusText: String {
+        if let pageCount, pageCount > 0 {
+            return "\(pageCount) page\(pageCount == 1 ? "" : "s")"
+        }
+        return isAdded ? "Added" : "Choose PDF"
+    }
+}
+
+// MARK: - Submission card
+
+/// Goodnotes-style card: the student's actual first page, name, and status.
+struct SubmissionCard: View {
+    let submission: Submission
+
+    private var maxTotal: Double {
+        submission.assignment?.maxTotal ?? 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            pageThumbnail
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(submission.studentName)
+                    .font(.maLabelMD)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
+                    .accessibilityIdentifier("submission-\(submission.studentName)")
+
+                HStack {
+                    StatusChip(status: submission.status)
+                    Spacer()
+                    if submission.status == .reviewed || submission.status == .exported {
+                        // Score pill from the queue cards: bold Manrope score
+                        // on a soft secondary fill.
+                        Text(Format.score(submission.totalFinalMark, max: maxTotal))
+                            .font(.maScore(13))
+                            .foregroundStyle(MAColor.onSecondaryFixed)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(MAColor.secondaryFixedDim.opacity(0.4), in: Capsule())
+                    }
+                }
+            }
+        }
+    }
+
+    /// The student's first page as a 3:4 paper stack, bookmark count riding
+    /// its bottom corner — same file icon language as the library cards.
+    private var pageThumbnail: some View {
+        PaperGlyphView(
+            image: submission.pages.sorted(by: { $0.pageIndex < $1.pageIndex }).first.flatMap {
+                PDFProcessingService.shared.loadPageImage(relativePath: $0.imageRelativePath)
+            },
+            width: 128
+        )
+        .overlay(alignment: .bottomTrailing) {
+            if !submission.bookmarks.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "bookmark.fill")
+                    Text("\(submission.bookmarks.count)")
+                }
+                .font(.maLabelSM)
+                .foregroundStyle(MAColor.inverseOnSurface)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(MAColor.inverseSurface.opacity(0.8), in: Capsule())
+                .padding(2)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}

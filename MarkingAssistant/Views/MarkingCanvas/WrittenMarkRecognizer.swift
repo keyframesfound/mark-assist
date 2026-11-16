@@ -1,0 +1,155 @@
+import Foundation
+import UIKit
+import Vision
+
+/// Reads a hand-written mark — "2" or "2/3" — from the teacher's fresh ink
+/// and hands back the number. Only the recent strokes are rendered (never
+/// the printed worksheet beneath them), so recognition sees one clean
+/// gesture on a blank card; anything it cannot read confidently stays ink.
+///
+/// Sister to `MarkGestureClassifier`: that one settles questions with ticks
+/// and crosses, this one with the number itself.
+enum WrittenMarkRecognizer {
+    /// A recognized mark. `outOf` is set when the teacher wrote the fraction
+    /// form ("2/3"); a bare digit carries just the value.
+    struct Candidate: Equatable {
+        var mark: Double
+        var outOf: Double?
+    }
+
+    static func recognize(_ strokes: [[CGPoint]]) async -> Candidate? {
+        guard isCompactCluster(strokes),
+              let cgImage = render(strokes)?.cgImage else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                // Both engines, then pick: fractions ("2/3") are the most
+                // specific form, and .fast reads lone digits more willingly
+                // than .accurate (which dismisses single glyphs entirely).
+                var readings: [String] = []
+                for level in [VNRequestTextRecognitionLevel.fast, .accurate] {
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = level
+                    // Raw characters, not words — a lone "2" must never be
+                    // "corrected" into prose.
+                    request.usesLanguageCorrection = false
+                    request.recognitionLanguages = ["en-US"]
+                    let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                    do {
+                        try handler.perform([request])
+                        readings.append((request.results ?? [])
+                            .compactMap { $0.topCandidates(1).first?.string }
+                            .joined(separator: " "))
+                    } catch {
+                        // One engine failing is fine; the other may read it.
+                    }
+                }
+                continuation.resume(returning: pick(from: readings))
+            }
+        }
+    }
+
+    // MARK: Parsing
+
+    /// Classic single-glyph confusions Vision makes on isolated digits —
+    /// mapped back so a bare "1" read as "I" still counts.
+    private static let ocrConfusions: [Character: Character] = [
+        "O": "0", "o": "0", "I": "1", "l": "1", "L": "1", "|": "1",
+        "S": "5", "s": "5", "B": "8", "Z": "2", "G": "6", "g": "9",
+    ]
+
+    /// Chooses the mark from the engine readings: a fraction form ("2/3")
+    /// wins over a bare digit — it carries its own evidence — and the first
+    /// engine to produce any valid form is trusted.
+    private static func pick(from readings: [String]) -> Candidate? {
+        var bare: Candidate?
+        for reading in readings {
+            guard let candidate = parse(reading) else { continue }
+            if candidate.outOf != nil { return candidate }
+            if bare == nil { bare = candidate }
+        }
+        return bare
+    }
+
+    /// Accepts exactly the forms a teacher writes beside an answer: "2",
+    /// "2/3", "2 / 3". Anything else — prose, letters, stray punctuation —
+    /// is not a mark and returns nil.
+    static func parse(_ text: String) -> Candidate? {
+        let cleaned = String(
+            text.replacingOccurrences(of: " ", with: "").map { ocrConfusions[$0] ?? $0 }
+        )
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard (1...7).contains(cleaned.count) else { return nil }
+
+        if cleaned.contains("/") {
+            let parts = cleaned.split(separator: "/")
+            guard parts.count == 2,
+                  let mark = Double(parts[0]),
+                  let outOf = Double(parts[1]),
+                  mark >= 0, outOf > 0 else { return nil }
+            return Candidate(mark: mark, outOf: outOf)
+        }
+        guard cleaned.allSatisfy(\.isNumber),
+              let mark = Double(cleaned), mark >= 0 else { return nil }
+        return Candidate(mark: mark, outOf: nil)
+    }
+
+    // MARK: Gating
+
+    /// A written mark is a small, roughly square cluster of a few strokes.
+    /// Wide lines of prose or tall marginalia never qualify, so ordinary
+    /// annotation ink never gets read as a score.
+    static func isCompactCluster(_ strokes: [[CGPoint]]) -> Bool {
+        guard (1...5).contains(strokes.count) else { return false }
+        let all = strokes.flatMap { $0 }
+        guard all.count > 4,
+              let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
+              let minY = all.map(\.y).min(), let maxY = all.map(\.y).max() else { return false }
+        let width = maxX - minX
+        let height = maxY - minY
+        guard width >= 10, height >= 14, width <= 240, height <= 170 else { return false }
+        let ratio = width / max(height, 1)
+        return ratio > 0.25 && ratio < 3.4
+    }
+
+    // MARK: Rendering
+
+    /// The strokes alone on a white card, scaled up so single digits are
+    /// thick and legible for Vision.
+    private static func render(_ strokes: [[CGPoint]]) -> UIImage? {
+        let all = strokes.flatMap { $0 }
+        guard let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
+              let minY = all.map(\.y).min(), let maxY = all.map(\.y).max() else { return nil }
+
+        let pad: CGFloat = 14
+        let rawWidth = max(maxX - minX, 1) + pad * 2
+        let rawHeight = max(maxY - minY, 1) + pad * 2
+        let scale = min(5, max(1.5, 140 / rawHeight))
+
+        let size = CGSize(width: rawWidth * scale, height: rawHeight * scale)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+
+            let path = UIBezierPath()
+            for stroke in strokes {
+                guard let first = stroke.first else { continue }
+                path.move(to: CGPoint(
+                    x: (first.x - minX + pad) * scale,
+                    y: (first.y - minY + pad) * scale
+                ))
+                for point in stroke.dropFirst() {
+                    path.addLine(to: CGPoint(
+                        x: (point.x - minX + pad) * scale,
+                        y: (point.y - minY + pad) * scale
+                    ))
+                }
+            }
+            path.lineWidth = 4.5 * scale
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            UIColor.black.setStroke()
+            path.stroke()
+        }
+    }
+}

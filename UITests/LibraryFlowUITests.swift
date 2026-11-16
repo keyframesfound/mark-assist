@@ -1,0 +1,801 @@
+import XCTest
+
+/// Walks the library flow with seeded demo data and captures screenshots at
+/// every stop. Attachments are exported from the xcresult bundle afterwards.
+final class LibraryFlowUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    /// iPadOS 26 restores navigation state between launches; unwind any
+    /// leftover canvas so tests start from the library.
+    private func settleLaunch(_ app: XCUIApplication) {
+        sleep(2)
+        for _ in 0..<4 {
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            guard back.exists else { break }
+            back.tap()
+            sleep(1)
+        }
+    }
+
+    /// Assignment cards render as one aggregated accessibility label
+    /// ("title, N papers · date") — match by prefix, not exact staticText.
+    private func cardButton(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
+    /// Drag-scroll (scroll mode is on) until the badge sits clear of the nav
+    /// bar and the floating tool strip — the zone ink can be drawn into.
+    private func scrollBadgeIntoReach(_ app: XCUIApplication, element: XCUIElement) {
+        for _ in 0..<4 {
+            let midY = element.frame.midY
+            if midY > 180 && midY < app.frame.maxY - 300 { return }
+            app.swipeUp()
+            sleep(1)
+        }
+    }
+
+    /// One V tick as two drags that share the corner point — PencilKit
+    /// merges them into a single stroke; even unmerged the pair reads as a
+    /// joined V (the two-stroke tick path).
+    private func drawTick(_ app: XCUIApplication, near frame: CGRect) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let top = origin.withOffset(CGVector(dx: frame.midX - 22, dy: frame.midY + 30))
+        let bottom = origin.withOffset(CGVector(dx: frame.midX + 2, dy: frame.midY + 64))
+        let end = origin.withOffset(CGVector(dx: frame.midX + 40, dy: frame.midY + 22))
+        top.press(forDuration: 0.05, thenDragTo: bottom)
+        Thread.sleep(forTimeInterval: 0.3)
+        bottom.press(forDuration: 0.05, thenDragTo: end)
+        sleep(2)
+    }
+
+    /// An X beside the badge: two diagonals that meet mid-stroke, drawn
+    /// below-left where neither the badge nor the strip can eat the touch.
+    private func drawCross(_ app: XCUIApplication, near frame: CGRect) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: frame.midX - 110, dy: frame.midY + 24))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX - 62, dy: frame.midY + 72)))
+        Thread.sleep(forTimeInterval: 0.35)
+        origin.withOffset(CGVector(dx: frame.midX - 62, dy: frame.midY + 24))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX - 110, dy: frame.midY + 72)))
+        sleep(2)
+    }
+
+    /// A "2" traced as short chained segments below the badge — curves are
+    /// impossible with drag events, but the pixels still read as a 2 to OCR.
+    /// Segments stay under the gesture debounce apart so classification only
+    /// happens once the whole digit is down.
+    private func drawBlockyTwo(_ app: XCUIApplication, near frame: CGRect) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func point(_ dx: CGFloat, _ dy: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: frame.midX + dx, dy: frame.midY + dy))
+        }
+        let segments: [(CGPoint, CGPoint)] = [
+            (CGPoint(x: -32, y: 32), CGPoint(x: -20, y: 24)),   // up into the hook
+            (CGPoint(x: -20, y: 24), CGPoint(x: -8, y: 32)),     // over the top, down right
+            (CGPoint(x: -8, y: 32), CGPoint(x: -20, y: 58)),     // diagonal to the base
+            (CGPoint(x: -20, y: 58), CGPoint(x: -4, y: 60)),     // base stroke right
+        ]
+        for (start, end) in segments {
+            point(start.x, start.y).press(forDuration: 0.05, thenDragTo: point(end.x, end.y))
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        sleep(2)
+    }
+
+    /// Navigate to the physics class grid through the Goodnotes-style shell.
+    private func openPhysicsClass(_ app: XCUIApplication) {
+        let physicsRow = app.buttons["sidebarClass-S.4 Physics (A)"]
+        XCTAssertTrue(physicsRow.waitForExistence(timeout: 8), "Seeded class folder should appear in the sidebar")
+        physicsRow.tap()
+
+        let assignmentCard = cardButton(app, "HW 3 — Newton's Laws")
+        if !assignmentCard.waitForExistence(timeout: 8) {
+            // Cold-launch accessibility trees can lag the first push — retry once.
+            physicsRow.tap()
+            XCTAssertTrue(assignmentCard.waitForExistence(timeout: 10), "Assignment card should appear in the grid")
+        }
+    }
+
+    /// Navigate to the assignment detail for HW 3 (imported master docs).
+    private func openNewtonDetail(_ app: XCUIApplication) {
+        openPhysicsClass(app)
+        let assignmentCard = cardButton(app, "HW 3 — Newton's Laws")
+        XCTAssertTrue(assignmentCard.waitForExistence(timeout: 8), "Assignment card should appear in the grid")
+        assignmentCard.tap()
+        let studentCard = app.staticTexts["submission-Chan Tai Man"]
+        XCTAssertTrue(studentCard.waitForExistence(timeout: 10), "Student card should appear in the detail grid")
+        let pagesCaption = app.staticTexts["2 pages"]
+        XCTAssertTrue(pagesCaption.waitForExistence(timeout: 10), "Blank paper page count should show after import")
+        sleep(1) // let the push animation settle before the next tap
+    }
+
+    func testLibraryFlow() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+
+        // Goodnotes-style home: folder cards + real assignment thumbnails.
+        let folderCard = app.buttons["folderCard-S.4 Physics (A)"]
+        XCTAssertTrue(folderCard.waitForExistence(timeout: 8), "Documents grid should show the class folder card")
+        XCTAssertTrue(app.buttons["libraryNew"].waitForExistence(timeout: 4), "New button should exist on the home")
+        shot(app, "01-documents-home")
+
+        // Favorites tab shows the starred assignment.
+        let favoritesTab = app.buttons["sidebar-Favorites"]
+        XCTAssertTrue(favoritesTab.waitForExistence(timeout: 4), "Sidebar favorites entry should exist")
+        favoritesTab.tap()
+        let favoriteCard = cardButton(app, "HW 3 — Newton's Laws")
+        XCTAssertTrue(favoriteCard.waitForExistence(timeout: 6), "Starred assignment should be listed under Favorites")
+        shot(app, "02-favorites")
+        app.buttons["sidebar-Documents"].tap()
+
+        // Open the class -> assignment grid.
+        openPhysicsClass(app)
+        shot(app, "03-class-grid")
+
+        // Open the wizard from the class grid.
+        let addWork = app.buttons["classAddWork"]
+        XCTAssertTrue(addWork.waitForExistence(timeout: 4), "Add Work button should exist in the class grid")
+        addWork.tap()
+        // The wizard's title lives in its step-navigator card now — the
+        // sheet is proven open by its Next control.
+        let wizardNext = app.buttons["wizardNext"]
+        XCTAssertTrue(wizardNext.waitForExistence(timeout: 6), "Drive-first wizard should open")
+        shot(app, "04-wizard-step1")
+        app.buttons["Cancel"].tap()
+
+        // Open the assignment -> detail grid.
+        openNewtonDetail(app)
+        shot(app, "05-assignment-detail")
+
+        // Marking control + refresh live here even before any marking starts.
+        XCTAssertTrue(app.buttons["refreshButton"].waitForExistence(timeout: 10), "Refresh button should exist")
+        shot(app, "06-detail-controls")
+    }
+
+    /// Regression: with a detail screen pushed, tapping a sidebar row must
+    /// unwind the stack. Selection alone used to swap only the root view
+    /// underneath the pushed entries, so the opened detail stayed on top.
+    func testSidebarJumpUnwindsPushedDetail() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+
+        // Push the assignment detail (a view-based NavigationLink push).
+        openNewtonDetail(app)
+        XCTAssertTrue(app.buttons["refreshButton"].waitForExistence(timeout: 6), "Detail should be open before the sidebar jump")
+        shot(app, "08a-detail-open-before-jump")
+
+        // A sidebar tap while the detail is up must land on the new root.
+        app.buttons["sidebar-Favorites"].tap()
+        let favoriteCard = cardButton(app, "HW 3 — Newton's Laws")
+        XCTAssertTrue(favoriteCard.waitForExistence(timeout: 8), "Favorites should become the visible root")
+        let refreshGone = expectation(for: NSPredicate(format: "exists == false"),
+                                      evaluatedWith: app.buttons["refreshButton"])
+        wait(for: [refreshGone], timeout: 5)
+        shot(app, "08-sidebar-jump-unwinds")
+
+        // Same jump from Favorites: back to Documents.
+        app.buttons["sidebar-Documents"].tap()
+        XCTAssertTrue(app.buttons["folderCard-S.4 Physics (A)"].waitForExistence(timeout: 8),
+                      "Documents should become the visible root")
+        let refreshStillGone = expectation(for: NSPredicate(format: "exists == false"),
+                                           evaluatedWith: app.buttons["refreshButton"])
+        wait(for: [refreshStillGone], timeout: 5)
+        shot(app, "09-documents-after-jump")
+    }
+
+    /// Regression: with a class folder open (a view-based push), tapping a
+    /// sidebar destination must replace the detail column — not leave the
+    /// pushed grid covering it.
+    func testSidebarSettingsUnwindsOpenClassFolder() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+
+        openPhysicsClass(app)
+        let assignmentCard = cardButton(app, "HW 3 — Newton's Laws")
+        XCTAssertTrue(assignmentCard.waitForExistence(timeout: 8), "Class grid should be open")
+        shot(app, "10a-folder-open-before-settings")
+
+        app.buttons["sidebar-Settings"].tap()
+
+        XCTAssertTrue(app.staticTexts["School AI service"].waitForExistence(timeout: 8),
+                      "Settings should become the visible detail root")
+
+        let gridGone = expectation(for: NSPredicate(format: "exists == false"),
+                                   evaluatedWith: assignmentCard)
+        wait(for: [gridGone], timeout: 5)
+        shot(app, "10-settings-after-folder")
+    }
+
+    /// New Class sheet: opens at full height (the color grid must not clip)
+    /// and the shell behind it stays pinned to the screen while the sheet's
+    /// keyboard is up — the main window never avoids a sheet's keyboard.
+    func testNewClassSheetLayout() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+
+        let newMenu = app.buttons["libraryNew"]
+        XCTAssertTrue(newMenu.waitForExistence(timeout: 8), "New button should exist on the home")
+        let documentsRow = app.buttons["sidebar-Documents"]
+        XCTAssertTrue(documentsRow.waitForExistence(timeout: 6), "Sidebar should be visible")
+        let shellFrameBefore = documentsRow.frame
+
+        newMenu.tap()
+        let newClassItem = app.buttons["New Class Folder"]
+        XCTAssertTrue(newClassItem.waitForExistence(timeout: 4), "New menu should offer a class folder")
+        newClassItem.tap()
+
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 6), "New Class sheet should open")
+        sleep(2) // let the detent animation and the auto-focus keyboard settle
+
+        // The sheet must show ALL of its content — the old medium detent
+        // clipped the bottom color row and the footer off the sheet.
+        let lastColor = app.buttons["Color 455A64"]
+        XCTAssertTrue(lastColor.waitForExistence(timeout: 4), "Last color swatch should render")
+        XCTAssertTrue(lastColor.isHittable, "Color grid should be fully on screen")
+        let footer = app.staticTexts["The folder keeps this color in the library and sidebar."]
+        XCTAssertTrue(footer.waitForExistence(timeout: 4), "Color section footer should render")
+        XCTAssertTrue(footer.isHittable, "Sheet should be tall enough to show the color footer")
+
+        // The keyboard is up for the auto-focused name field — the shell
+        // behind the sheet must not lift off the screen bottom.
+        XCTAssertEqual(documentsRow.frame.minY, shellFrameBefore.minY, accuracy: 2,
+                       "Main shell must stay put while a sheet's keyboard is up")
+        shot(app, "07-new-class-sheet")
+    }
+
+    func testMarkingCanvasFlow() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        openNewtonDetail(app)
+
+        // Wong Siu Ling carries seeded AI suggestions + one bookmark on page 0.
+        // The marking-engine banner is tall — scroll the lazy grid so her
+        // card materializes before waiting on it.
+        app.swipeUp()
+        let wongCard = app.staticTexts["submission-Wong Siu Ling"]
+        XCTAssertTrue(wongCard.waitForExistence(timeout: 10))
+        if !wongCard.isHittable { app.swipeUp() }
+        sleep(1) // ensure the detail push has settled before tapping the card
+        wongCard.tap()
+
+        // Canvas shows the page and AI suggestion badges.
+        let sparklesMenu = app.buttons.matching(NSPredicate(format: "label CONTAINS 'AI suggestions'")).firstMatch
+        XCTAssertTrue(sparklesMenu.waitForExistence(timeout: 10), "AI suggestion badges should be visible")
+        shot(app, "10-canvas-badges")
+
+        // Seeded bookmark overlays are already on the paper.
+        let seededBookmarks = app.descendants(matching: .any).matching(identifier: "bookmarkOverlay")
+        XCTAssertTrue(seededBookmarks.firstMatch.waitForExistence(timeout: 8), "Seeded review bookmark should render")
+        XCTAssertEqual(seededBookmarks.count, 1, "Wong Siu Ling has one seeded bookmark")
+        shot(app, "11-bookmark-overlay")
+
+        // Confirm-all high-confidence via the sparkles menu.
+        if sparklesMenu.waitForExistence(timeout: 4) {
+            sparklesMenu.tap()
+            let confirmItem = app.buttons["Confirm All High-Confidence"]
+            if confirmItem.waitForExistence(timeout: 4) {
+                confirmItem.tap()
+            }
+            sleep(1)
+            shot(app, "12-canvas-confirmed")
+        }
+
+        // Tap the 1(b) ghost ink to open the decision bubble, then accept.
+        let oneB = app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(b)").firstMatch
+        if oneB.waitForExistence(timeout: 4) {
+            shot(app, "12b-ghost-ink")
+            oneB.tap()
+            let acceptButton = app.buttons
+                .matching(NSPredicate(format: "label CONTAINS 'Accept 1(b)'")).firstMatch
+            XCTAssertTrue(acceptButton.waitForExistence(timeout: 5), "Decision bubble should open from the ghost ink")
+            shot(app, "12b-decision-bubble")
+            acceptButton.tap()
+            sleep(1)
+            let remaining = app.buttons.matching(NSPredicate(format: "label CONTAINS '3 AI suggestions'")).firstMatch
+            XCTAssertTrue(remaining.waitForExistence(timeout: 6), "Accepting 1(b) should leave 3 suggestions")
+
+            // Ink marking settles questions by hand now: each drawn tick
+            // earns ONE mark. Lift 2(a) off the bottom edge first (still in
+            // scroll mode), then switch to the pen and count.
+            let twoA = app.descendants(matching: .any).matching(identifier: "aiSuggestion-2(a)").firstMatch
+            XCTAssertTrue(twoA.waitForExistence(timeout: 6), "2(a) badge should exist")
+            scrollBadgeIntoReach(app, element: twoA)
+            let redPenButton = app.buttons
+                .matching(NSPredicate(format: "label CONTAINS 'Red Pen'")).firstMatch
+            XCTAssertTrue(redPenButton.waitForExistence(timeout: 3), "Red pen tool should exist")
+            redPenButton.tap()
+            sleep(1)
+
+            drawTick(app, near: twoA.frame)
+            let oneOfThree = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 1 of 3'")).firstMatch
+            XCTAssertTrue(oneOfThree.waitForExistence(timeout: 8), "One drawn tick should earn exactly one mark")
+            XCTAssertTrue(
+                app.buttons.matching(NSPredicate(format: "label CONTAINS '2 AI suggestions'")).firstMatch
+                    .waitForExistence(timeout: 8),
+                "Hand-marking settles the suggestion"
+            )
+            shot(app, "12c-first-tick")
+
+            // Ticks stack — a second one runs it to 2 of 3.
+            drawTick(app, near: twoA.frame)
+            let twoOfThree = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 2 of 3'")).firstMatch
+            XCTAssertTrue(twoOfThree.waitForExistence(timeout: 8), "A second tick should add one more mark")
+            shot(app, "12d-second-tick")
+
+            // A drawn cross zeroes the question: 3(a) on page 2.
+            let scrollMode = app.buttons["Scroll mode"]
+            XCTAssertTrue(scrollMode.waitForExistence(timeout: 3), "Scroll mode toggle should exist")
+            scrollMode.tap()
+            sleep(1)
+            let pageNext = app.buttons["PageNext"]
+            if pageNext.waitForExistence(timeout: 3) {
+                pageNext.tap()
+                sleep(1)
+            }
+            let threeA = app.descendants(matching: .any).matching(identifier: "aiSuggestion-3(a)").firstMatch
+            XCTAssertTrue(threeA.waitForExistence(timeout: 6), "3(a) badge should exist on page 2")
+            scrollBadgeIntoReach(app, element: threeA)
+            redPenButton.tap()
+            sleep(1)
+            drawCross(app, near: threeA.frame)
+            let crossed = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Rejected 3(a), 0 of 2'")).firstMatch
+            XCTAssertTrue(crossed.waitForExistence(timeout: 8), "A drawn cross should zero the question")
+            XCTAssertTrue(
+                app.buttons.matching(NSPredicate(format: "label CONTAINS '1 AI suggestion'")).firstMatch
+                    .waitForExistence(timeout: 8),
+                "Crossing settles the suggestion"
+            )
+            shot(app, "12e-cross-drawn")
+
+            // Written mark: a blocky "2" traced beside question 4 — the
+            // handwriting reader should settle it at 2 of 3. Best-effort:
+            // a misread must do nothing, so nothing hard is asserted here.
+            let questionFour = app.descendants(matching: .any).matching(identifier: "aiSuggestion-4").firstMatch
+            if questionFour.waitForExistence(timeout: 4) {
+                app.buttons["Scroll mode"].tap()
+                sleep(1)
+                scrollBadgeIntoReach(app, element: questionFour)
+                redPenButton.tap()
+                sleep(1)
+                drawBlockyTwo(app, near: questionFour.frame)
+                sleep(4)
+                if app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label CONTAINS 'Confirmed 4, 2 of 3'")).firstMatch.exists {
+                    print("WRITTEN-MARK-READ: blocky 2 recognized")
+                } else {
+                    print("WRITTEN-MARK-READ: not recognized (acceptable — ink stays ink)")
+                }
+                shot(app, "12f-written-mark")
+            }
+        }
+
+        // Bookmark tool: drag a rectangle onto the paper — a second overlay appears.
+        let bookmarkTool = app.buttons["bookmarkTool"]
+        XCTAssertTrue(bookmarkTool.waitForExistence(timeout: 4), "Bookmark tool should exist in the tool strip")
+        bookmarkTool.tap()
+        sleep(1)
+        shot(app, "12d-bookmark-mode")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: 430, dy: 430)).press(
+            forDuration: 0.15,
+            thenDragTo: origin.withOffset(CGVector(dx: 700, dy: 570))
+        )
+        sleep(3)
+        shot(app, "13-bookmark-drawn")
+        let afterDraw = app.descendants(matching: .any).matching(identifier: "bookmarkOverlay")
+        XCTAssertEqual(afterDraw.count, 2, "Drawing a rectangle should add a bookmark overlay")
+
+        // Drawing a highlight immediately opens the note composer.
+        let noteDone = app.buttons["noteDone"]
+        XCTAssertTrue(noteDone.waitForExistence(timeout: 4), "Note composer should open right after drawing a highlight")
+        let noteField = app.textViews.firstMatch
+        if noteField.waitForExistence(timeout: 4) {
+            noteField.tap()
+            noteField.typeText("Revisit this derivation")
+        }
+        shot(app, "13b-note-sheet")
+        noteDone.tap()
+        sleep(1)
+
+        // Reference drawer still available alongside the minimal review UI.
+        let drawerButton = app.buttons["referenceToggle"]
+        if drawerButton.waitForExistence(timeout: 4) {
+            drawerButton.tap()
+            sleep(1)
+            shot(app, "14-canvas-drawer")
+        }
+    }
+
+    /// The PDF must navigate like GoodNotes: native scrolling in scroll mode,
+    /// pinch + double-tap zoom, and panning while zoomed — all without
+    /// dropping ink strokes onto the paper.
+    func testZoomAndScrollNavigation() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        openNewtonDetail(app)
+
+        // The tall marking-engine banner pushes the lower grid rows out of
+        // the lazy viewport — scroll so Wong Siu Ling's card materializes.
+        app.swipeUp()
+        let wongCard = app.staticTexts["submission-Wong Siu Ling"]
+        XCTAssertTrue(wongCard.waitForExistence(timeout: 10))
+        if !wongCard.isHittable { app.swipeUp() }
+        sleep(1)
+        wongCard.tap()
+
+        // The workspace is proven open by its stable chrome — NOT the Review
+        // pill: the canvas test's handwritten-2 sometimes OCRs and settles
+        // the last suggestion, which removes the pill entirely.
+        let studentNext = app.buttons["studentNext"]
+        XCTAssertTrue(studentNext.waitForExistence(timeout: 10), "Workspace switcher should prove the canvas opened")
+        shot(app, "20-zoom-fit-page")
+
+        let pageChip = app.descendants(matching: .any).matching(identifier: "pageChip").firstMatch
+        XCTAssertTrue(pageChip.waitForExistence(timeout: 6), "Page indicator should show for a 2-page document")
+
+        // Scroll mode is the default — swiping must move the pages, and the
+        // indicator must follow. Two swipes clear a page boundary.
+        let startPage = pageChip.label
+        app.swipeUp()
+        sleep(1)
+        shot(app, "21-scrolled-down")
+        app.swipeUp()
+        sleep(1)
+        let afterScrollPage = pageChip.label
+        XCTAssertNotEqual(afterScrollPage, startPage, "Swiping up should advance the visible page")
+        app.swipeDown()
+        app.swipeDown()
+        sleep(1)
+
+        // Double-tap zooms in to ~250% — aim at an empty right margin so no
+        // ghost-ink badge swallows the gesture.
+        let zoomPoint = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.42))
+        zoomPoint.doubleTap()
+        let zoomLabel = app.descendants(matching: .any).matching(identifier: "zoomLabel").firstMatch
+        XCTAssertTrue(zoomLabel.waitForExistence(timeout: 8), "Zoom label should exist")
+        XCTAssertFalse(zoomLabel.label.contains("100"), "Zoom should have left 100% after double-tap")
+        shot(app, "22-zoomed-in")
+
+        // Panning while zoomed must move the content natively.
+        app.swipeUp()
+        sleep(1)
+        shot(app, "23-zoomed-panned")
+
+        // Pinch adds more zoom on top (best effort — screenshot only).
+        app.pinch(withScale: 2, velocity: 2)
+        sleep(1)
+        shot(app, "24-pinch-zoomed")
+
+        // Double-tap again resets to fit width. At deep zoom the leftover
+        // canvas-test bookmark can fill the viewport and its tap gesture
+        // races the scroll view's double-tap — fall back to the ZoomOut
+        // stepper so the reset itself stays deterministic.
+        zoomPoint.doubleTap()
+        sleep(2)
+        XCTAssertTrue(zoomLabel.waitForExistence(timeout: 4))
+        let zoomOutStepper = app.buttons["ZoomOut"]
+        for _ in 0..<8 where !zoomLabel.label.contains("100") {
+            if !zoomOutStepper.exists { break }
+            zoomOutStepper.tap()
+            sleep(1)
+        }
+        XCTAssertTrue(zoomLabel.label.contains("100"), "Double-tap/stepper should reset zoom to 100%")
+        shot(app, "25-zoom-reset")
+
+        // Drawing still lands on the paper after all that navigation:
+        // switch to the pen and ink a short stroke (well inside the page,
+        // clear of the sidebar).
+        let redPenButton = app.buttons
+            .matching(NSPredicate(format: "label CONTAINS 'Red Pen'")).firstMatch
+        XCTAssertTrue(redPenButton.waitForExistence(timeout: 4))
+        redPenButton.tap()
+        sleep(1)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: 520, dy: 500))
+        let end = origin.withOffset(CGVector(dx: 610, dy: 560))
+        start.press(forDuration: 0.02, thenDragTo: end)
+        sleep(2)
+        shot(app, "26-ink-after-zoom")
+
+        // Zoom stepper buttons work too.
+        let zoomInButton = app.buttons["ZoomIn"]
+        XCTAssertTrue(zoomInButton.waitForExistence(timeout: 4), "Zoom In button should exist in the chip")
+        zoomInButton.tap()
+        sleep(1)
+        let stepperLabel = app.descendants(matching: .any).matching(identifier: "zoomLabel").firstMatch
+        XCTAssertTrue(stepperLabel.waitForExistence(timeout: 4))
+        XCTAssertFalse(stepperLabel.label.contains("100"), "Zoom In should leave 100%")
+        let zoomOutButton = app.buttons["ZoomOut"]
+        zoomOutButton.tap()
+        sleep(1)
+        XCTAssertTrue(stepperLabel.waitForExistence(timeout: 4))
+        XCTAssertTrue(stepperLabel.label.contains("100"), "Zoom Out should return to 100%")
+        shot(app, "27-zoom-stepper")
+    }
+
+    func testMockMarkingPipeline() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-mockMarking", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        // Maths class -> WS 5 assignment (draft): the fully automatic path —
+        // one tap extracts the rubric, marks it ready, and starts the queue.
+        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
+        XCTAssertTrue(mathsRow.waitForExistence(timeout: 8))
+        mathsRow.tap()
+        sleep(1)
+
+        let wsCard = cardButton(app, "WS 5 — Quadratic Equations")
+        XCTAssertTrue(wsCard.waitForExistence(timeout: 10))
+        wsCard.tap()
+        sleep(1)
+
+        let extractButton = app.buttons["extractRubric"]
+        XCTAssertTrue(extractButton.waitForExistence(timeout: 30), "Extract button should appear once docs import")
+        sleep(1)
+        extractButton.tap()
+
+        let needsReviewChip = app.staticTexts["Needs Review"]
+        XCTAssertTrue(needsReviewChip.waitForExistence(timeout: 40), "Submission should be marked by the mock provider")
+        shot(app, "32-mock-marked")
+
+        // Canvas shows the fresh AI badges.
+        let studentCard = app.staticTexts["submission-Cheung Wing Yan"]
+        XCTAssertTrue(studentCard.waitForExistence(timeout: 6))
+        studentCard.tap()
+        let sparklesMenu = app.buttons.matching(NSPredicate(format: "label CONTAINS 'AI suggestions'")).firstMatch
+        XCTAssertTrue(sparklesMenu.waitForExistence(timeout: 10), "Fresh AI badges should appear on the canvas")
+        shot(app, "33-mock-marked-canvas")
+
+        // Back out and export.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        sleep(1)
+        let ellipsis = app.buttons["detailMenu"]
+        if ellipsis.waitForExistence(timeout: 6) {
+            ellipsis.tap()
+            let exportItem = app.buttons["Export"]
+            if exportItem.waitForExistence(timeout: 4) {
+                exportItem.tap()
+                let zipItem = app.buttons["Marked PDFs (.zip)"]
+                if zipItem.waitForExistence(timeout: 4) {
+                    zipItem.tap()
+                    sleep(2)
+                    shot(app, "34-export-share-sheet")
+                }
+            }
+        }
+
+        // Unwind fully to Documents. Dismiss any share sheet first, and never
+        // treat the home toolbar's "Toggle Sidebar" / "New" as back buttons —
+        // a blind element(boundBy: 0) tap toggled the sidebar away once the
+        // sheet had eaten a tap.
+        let sheetClose = app.buttons["Close"]
+        if sheetClose.waitForExistence(timeout: 2) {
+            sheetClose.tap()
+            sleep(1)
+        } else {
+            app.swipeDown() // sheet drag-to-dismiss fallback
+            sleep(1)
+        }
+        let backable = NSPredicate(format: "label != 'Toggle Sidebar' AND label != 'New'")
+        for _ in 0..<5 {
+            let back = app.navigationBars.buttons.matching(backable).firstMatch
+            guard back.exists else { break }
+            back.tap()
+            sleep(1)
+        }
+
+        // Physics HW 3 is rubric-ready with 3 queued students — exercise the
+        // marking control: start, pause mid-run, resume to completion.
+        openNewtonDetail(app)
+
+        let startButton = app.buttons["markingControl"]
+        XCTAssertTrue(startButton.waitForExistence(timeout: 6), "Mark control should offer to mark the queued papers")
+        startButton.tap()
+
+        // Wait for the phase flip by label — the shared identifier matches
+        // whatever state the control is currently in.
+        let pauseButton = app.buttons["Pause Marking"]
+        XCTAssertTrue(pauseButton.waitForExistence(timeout: 8), "Queue should expose the pause control while running")
+        pauseButton.tap()
+
+        let resumeButton = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Resume'")).firstMatch
+        XCTAssertTrue(resumeButton.waitForExistence(timeout: 10), "Queue should report paused once in-flight jobs finish")
+        shot(app, "30-queue-paused")
+        resumeButton.tap()
+
+        // Back to idle: the marking-engine banner's phase chip reads "Idle"
+        // once nothing is queued or in flight.
+        let idleState = app.staticTexts["Idle"]
+        XCTAssertTrue(idleState.waitForExistence(timeout: 30), "Resuming should finish the remaining paper and return to idle")
+        shot(app, "31-queue-drained")
+
+    }
+
+    /// The teacher's Drive-first flow, end to end with the mock Drive:
+    /// sign in → pick the student-work folder → pick scheme + blank →
+    /// create → everything imports → marking runs itself.
+    func testMockDriveWizardFlow() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-mockDrive", "-mockMarking", "-uiTesting"]
+        app.launch()
+
+        // Documents home -> maths class grid -> Add Work.
+        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
+        XCTAssertTrue(mathsRow.waitForExistence(timeout: 8), "Class should be reachable from the sidebar")
+        mathsRow.tap()
+        sleep(1)
+
+        let addWork = app.buttons["classAddWork"]
+        XCTAssertTrue(addWork.waitForExistence(timeout: 6), "Add Work button should exist in the class grid")
+        addWork.tap()
+
+        // Step 1: sign in (mock) and pick the work folder. The wizard's
+        // title lives in its step-navigator card — wait on its Next control.
+        let wizardHeader = app.buttons["wizardNext"]
+        XCTAssertTrue(wizardHeader.waitForExistence(timeout: 6))
+        shot(app, "40-wizard-signin")
+        let signIn = app.buttons["wizardSignIn"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 6), "Sign-in card should show before Drive is available")
+        signIn.tap()
+
+        let pickFolder = app.buttons["wizardPickFolder"]
+        XCTAssertTrue(pickFolder.waitForExistence(timeout: 6), "Folder picker card should appear after sign-in")
+        pickFolder.tap()
+
+        let workFolder = app.buttons["S.4 Physics HW"]
+        XCTAssertTrue(workFolder.waitForExistence(timeout: 8), "Mock Drive should list the work folder")
+        workFolder.tap()
+
+        let useFolder = app.buttons["useThisFolder"]
+        XCTAssertTrue(useFolder.waitForExistence(timeout: 6))
+        useFolder.tap()
+        sleep(1)
+        shot(app, "41-wizard-folder-picked")
+
+        let next = app.buttons["wizardNext"]
+        XCTAssertTrue(next.waitForExistence(timeout: 4))
+        XCTAssertTrue(next.isEnabled, "Next should enable once the folder is picked")
+        next.tap()
+
+        // Step 2: pick scheme and blank from the same Drive folder.
+        let pickScheme = app.buttons["wizardPickScheme"]
+        XCTAssertTrue(pickScheme.waitForExistence(timeout: 6))
+        pickScheme.tap()
+        let schemeFile = app.buttons["Marking Scheme.pdf"]
+        XCTAssertTrue(schemeFile.waitForExistence(timeout: 8), "Mock Drive should list the scheme PDF")
+        schemeFile.tap()
+
+        let pickBlank = app.buttons["wizardPickBlank"]
+        XCTAssertTrue(pickBlank.waitForExistence(timeout: 6))
+        pickBlank.tap()
+        let blankFile = app.buttons["Blank Version.pdf"]
+        XCTAssertTrue(blankFile.waitForExistence(timeout: 8), "Mock Drive should list the blank PDF")
+        blankFile.tap()
+        shot(app, "42-wizard-docs-picked")
+
+        next.tap()
+
+        // Step 3: details, title prefilled from the folder name.
+        let titleField = app.textFields["Assignment Title"]
+        XCTAssertTrue(titleField.waitForExistence(timeout: 6))
+        XCTAssertEqual(titleField.value as? String, "S.4 Physics HW", "Title should default to the folder name")
+        shot(app, "43-wizard-details")
+
+        let create = app.buttons["wizardNext"]
+        XCTAssertEqual(create.label, "Create")
+        create.tap()
+        sleep(1)
+
+        // The new assignment appears in the class grid; open it.
+        let newCard = cardButton(app, "S.4 Physics HW")
+        XCTAssertTrue(newCard.waitForExistence(timeout: 8), "Created assignment should appear in the grid")
+        newCard.tap()
+
+        // Three students import; the automatic queue marks them.
+        let needsReviewChip = app.staticTexts["Needs Review"]
+        XCTAssertTrue(needsReviewChip.waitForExistence(timeout: 40), "Imported submissions should be marked automatically")
+        shot(app, "44-auto-marked")
+
+        XCTAssertTrue(app.buttons["refreshButton"].waitForExistence(timeout: 4), "Refresh button should exist on a Drive-linked assignment")
+        let reviewRubric = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Review Rubric'")).firstMatch
+        XCTAssertTrue(reviewRubric.waitForExistence(timeout: 6), "Auto-extracted rubric should stay reviewable")
+        shot(app, "45-detail-final")
+    }
+
+    /// Real API run against the configured school provider (deepseek-flash).
+    /// Costs tokens — skipped unless invoked with TEST_RUNNER_MA_LIVE=1.
+    func testLiveMarkingPipeline() throws {
+        guard ProcessInfo.processInfo.environment["MA_LIVE"] != nil else {
+            throw XCTSkip("Live API test — run with TEST_RUNNER_MA_LIVE=1")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-uiTesting"]
+        app.launch()
+
+        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
+        XCTAssertTrue(mathsRow.waitForExistence(timeout: 8))
+        mathsRow.tap()
+
+        let wsCard = cardButton(app, "WS 5 — Quadratic Equations")
+        XCTAssertTrue(wsCard.waitForExistence(timeout: 8))
+        wsCard.tap()
+
+        let extractButton = app.buttons["Extract Rubric & Mark"]
+        XCTAssertTrue(extractButton.waitForExistence(timeout: 30), "Extract button should appear once docs import")
+        sleep(1)
+        extractButton.tap()
+
+        // With no confirmation gate, the next visible milestone is marking:
+        // the finished submission flips to Needs Review.
+        let needsReviewChip = app.staticTexts["Needs Review"]
+        XCTAssertTrue(needsReviewChip.waitForExistence(timeout: 300), "Live pipeline should finish within 5 minutes")
+        shot(app, "L2-live-marked")
+        sleep(1)
+
+        // Open the canvas so the real AI badges are visible, then linger.
+        let studentCard = app.staticTexts["submission-Cheung Wing Yan"]
+        if studentCard.waitForExistence(timeout: 6) {
+            studentCard.tap()
+            sleep(3)
+            shot(app, "L3-live-canvas")
+            sleep(12)
+        }
+    }
+
+    /// Screenshots the results of the live run that just finished in the same
+    /// session — no API calls of its own. Only runs in the live scheme
+    /// (MarkingAssistantLive), right after testLiveMarkingPipeline.
+    func testSnapshotLiveResults() throws {
+        guard ProcessInfo.processInfo.environment["MA_LIVE"] != nil else {
+            throw XCTSkip("Screenshot companion for the live scheme only")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
+        guard mathsRow.waitForExistence(timeout: 6) else {
+            throw XCTSkip("No live results in the store — run testLiveMarkingPipeline first")
+        }
+        mathsRow.tap()
+        sleep(1)
+
+        let wsCard = cardButton(app, "WS 5 — Quadratic Equations")
+        XCTAssertTrue(wsCard.waitForExistence(timeout: 8))
+        wsCard.tap()
+        sleep(1)
+        shot(app, "L3-live-detail")
+
+        let studentCard = app.staticTexts["submission-Cheung Wing Yan"]
+        XCTAssertTrue(studentCard.waitForExistence(timeout: 6))
+        studentCard.tap()
+        sleep(2)
+        shot(app, "L4-live-canvas")
+    }
+}

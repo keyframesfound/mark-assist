@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Google Sign-In OAuth client (type "iOS"). Structure matters: the key
+	     is CLIENT_ID / REVERSED_CLIENT_ID, the string below it is the value. -->
+	<key>CLIENT_ID</key>
+	<string>277441650797-612kmcjko5cmtne1l4kp3ndd0cskat1o.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.277441650797-612kmcjko5cmtne1l4kp3ndd0cskat1o</string>
+</dict>
+</plist>

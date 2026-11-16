@@ -1,0 +1,214 @@
+import Foundation
+import SwiftData
+import UIKit
+
+/// Background queue that marks submissions, two at a time (plan §5.2).
+/// The teacher can pause it — dispatching stops and the ≤2 in-flight jobs
+/// finish naturally — and resume later with the same call that starts a run.
+actor MarkingQueueActor {
+    static let shared = MarkingQueueActor()
+
+    private var isRunning = false
+    private var isPaused = false
+    private let maxConcurrent = 2
+
+    /// Stops dispatching new jobs once the in-flight ones finish. No-op when idle.
+    func pause() {
+        isPaused = true
+    }
+
+    /// Marks all queued submissions of an assignment, then updates statuses
+    /// on the main actor. Reports progress back through the closure and to
+    /// `MarkingQueueMonitor`. Re-entry while paused clears the pause and
+    /// continues with whatever is still queued.
+    func processQueued(
+        assignment: Assignment,
+        in context: ModelContext,
+        progress: (@MainActor (Int, Int) -> Void)? = nil
+    ) async {
+        guard !isRunning else { return }
+        isRunning = true
+        isPaused = false
+        defer { isRunning = false }
+
+        // A previous session (or a paused run killed by relaunch) can leave
+        // rows stuck in `.marking` — they were dispatched but never finished.
+        let stale = assignment.submissions.filter { $0.status == .marking }
+        if !stale.isEmpty {
+            await MainActor.run {
+                for submission in stale {
+                    submission.status = .queued
+                }
+            }
+        }
+
+        let queued = assignment.submissions.filter { $0.status == .queued }
+        guard !queued.isEmpty else {
+            await MainActor.run {
+                MarkingQueueMonitor.shared.setPhase(.idle, for: assignment.id)
+            }
+            return
+        }
+
+        let provider = MarkingProviderFactory.make()
+        let rubric = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }.map { spec in
+            ExtractedQuestion(
+                questionRef: spec.questionRef,
+                blankPageIndex: spec.blankPageIndex,
+                anchorX: spec.anchorX,
+                anchorY: spec.anchorY,
+                questionText: spec.questionText,
+                markingCriteria: spec.markingCriteria,
+                modelAnswer: spec.modelAnswer,
+                maxMark: spec.maxMark
+            )
+        }
+
+        let profileMarkdown = Self.markingInstructions(for: assignment.profile)
+        let feedbackLanguage = assignment.profile?.feedbackLanguage.rawValue ?? "en"
+        let layoutMode = assignment.layoutMode.rawValue
+        let assignmentID = assignment.id
+
+        await MainActor.run {
+            UIApplication.shared.isIdleTimerDisabled = true
+            MarkingQueueMonitor.shared.setPhase(.marking(done: 0, total: queued.count), for: assignmentID)
+        }
+        defer {
+            Task { @MainActor in
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+        }
+
+        var completed = 0
+        let total = queued.count
+
+        await withTaskGroup(of: Void.self) { group in
+            var iterator = queued.makeIterator()
+            var finished = false
+
+            // Seed up to maxConcurrent jobs. Snapshot model values first —
+            // SwiftData models are main-actor bound.
+            func addNext(_ group: inout TaskGroup<Void>) async {
+                guard !isPaused, let submission = iterator.next() else {
+                    finished = true
+                    return
+                }
+                let submissionID = submission.id
+                let studentName = submission.studentName
+                let pdfRelativePath = submission.localPdfRelativePath
+                let pageCount = submission.pages.count
+                await MainActor.run {
+                    submission.status = .marking
+                }
+                group.addTask {
+                    let output: MarkingOutput?
+                    do {
+                        let payloads = MarkingPayload.pagePayloads(relativeDir: pdfRelativePath, pageCount: nil)
+                        if payloads.isEmpty {
+                            output = nil
+                        } else {
+                            output = try await provider.markSubmission(
+                                studentPages: payloads,
+                                layoutMode: layoutMode,
+                                rubric: rubric,
+                                profileMarkdown: profileMarkdown,
+                                feedbackLanguage: feedbackLanguage,
+                                studentName: studentName
+                            )
+                        }
+                    } catch {
+                        output = nil
+                    }
+
+                    // OCR ground truth for anchor placement — off-main while
+                    // the marking result is already in hand.
+                    let ocrPages: [OCRPageResult] = output != nil
+                        ? LocalOCRService.shared.loadResults(
+                            directory: FileStorageManager.shared.resolve(pdfRelativePath).deletingLastPathComponent(),
+                            pageCount: pageCount)
+                        : []
+
+                    await MainActor.run {
+                        guard let target = assignment.submissions.first(where: { $0.id == submissionID }) else { return }
+                        guard let output else {
+                            target.status = .failed
+                            target.errorMessage = "The AI provider could not mark this paper. Check Settings."
+                            return
+                        }
+                        let placements = AnchorPlacementService.place(
+                            questions: output.questions,
+                            rubric: rubric,
+                            ocrPages: ocrPages,
+                            pageCount: pageCount,
+                            layoutMode: LayoutMode(rawValue: layoutMode) ?? .onWorksheet
+                        )
+                        target.results = []
+                        for (marked, placement) in zip(output.questions, placements) {
+                            let result = QuestionResult(
+                                questionRef: marked.questionRef,
+                                questionSpecId: nil,
+                                pageIndex: placement.pageIndex,
+                                anchorX: placement.anchorX,
+                                anchorY: placement.anchorY,
+                                aiMark: marked.awardedMark,
+                                maxMark: marked.maxMark,
+                                aiFeedback: marked.feedback,
+                                confidence: MarkingConfidence(rawValue: marked.confidence) ?? .medium,
+                                state: .suggested
+                            )
+                            result.submission = target
+                            target.results.append(result)
+                        }
+                        target.overallComment = output.overallComment
+                        target.totalAIMark = output.questions.map(\.awardedMark).reduce(0, +)
+                        target.status = .needsReview
+                    }
+                }
+            }
+
+            await addNext(&group)
+            if !finished {
+                await addNext(&group)
+            }
+
+            while await group.next() != nil {
+                completed += 1
+                if let progress {
+                    await MainActor.run { progress(completed, total) }
+                }
+                await MainActor.run {
+                    MarkingQueueMonitor.shared.setPhase(.marking(done: completed, total: total), for: assignmentID)
+                }
+                await addNext(&group)
+            }
+        }
+
+        let pausedAtEnd = isPaused
+        await MainActor.run {
+            if pausedAtEnd, completed < total {
+                MarkingQueueMonitor.shared.setPhase(.paused(done: completed, total: total), for: assignmentID)
+            } else {
+                MarkingQueueMonitor.shared.setPhase(.idle, for: assignmentID)
+            }
+        }
+    }
+
+    /// The teacher's profile instructions plus the guide distilled from the
+    /// uploaded past marking schemes. The guide sits under its own heading so
+    /// the model treats it as evidence of convention, never as an override of
+    /// the confirmed rubric.
+    private static func markingInstructions(for profile: MarkingProfile?) -> String {
+        let instructions = profile?.contentMarkdown ?? ""
+        let reference = profile?.referenceGuidance.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !reference.isEmpty else { return instructions }
+        return """
+        \(instructions)
+
+        ## REFERENCE GUIDE DISTILLED FROM PAST MARKING SCHEMES
+        Follow these conventions from previous years' schemes where they agree with the \
+        confirmed rubric. The rubric and its max marks always take precedence.
+
+        \(reference)
+        """
+    }
+}

@@ -1,0 +1,348 @@
+import Foundation
+import SwiftData
+import UIKit
+
+/// Seeds realistic sample data when launched with `-seedDemoData`,
+/// used for simulator testing before the Drive/PDF pipeline is wired up.
+enum DemoData {
+    @MainActor
+    static func seedIfNeeded(_ container: ModelContainer) {
+        guard ProcessInfo.processInfo.arguments.contains("-seedDemoData") else { return }
+        let context = container.mainContext
+
+        let folderFetch = FetchDescriptor<ClassFolder>()
+        if let existing = try? context.fetch(folderFetch), !existing.isEmpty { return }
+
+        let physics = ClassFolder(name: "S.4 Physics (A)", colorHex: "0288D1", sortOrder: 0)
+        let maths = ClassFolder(name: "S.2 Mathematics (C)", colorHex: "2E7D32", sortOrder: 1)
+        context.insert(physics)
+        context.insert(maths)
+
+        let newton = Assignment(title: "HW 3 — Newton's Laws", maxTotal: 35)
+        newton.classFolder = physics
+        newton.schemeStatus = .ready
+        newton.isFavorite = true
+        physics.assignments.append(newton)
+
+        let kinematics = Assignment(title: "HW 1 — Kinematics Basics", maxTotal: 20)
+        kinematics.classFolder = physics
+        kinematics.schemeStatus = .draft
+        physics.assignments.append(kinematics)
+
+        let algebra = Assignment(title: "WS 5 — Quadratic Equations", maxTotal: 28)
+        algebra.classFolder = maths
+        algebra.schemeStatus = .draft
+        maths.assignments.append(algebra)
+
+        let physicsProfile = MarkingProfile(
+            name: "Physics — Working Marks First",
+            contentMarkdown: "## Marking approach\n- Award method marks even when the final numeric answer slips.\n- Show ECF clearly: carry the error forward, don't double-penalise.\n- Keep written feedback to one actionable sentence per part.",
+            feedbackLanguage: .english
+        )
+        let mathsProfile = MarkingProfile(
+            name: "Maths — Step Checking",
+            contentMarkdown: "## Marking approach\n- Check each algebraic step; a wrong step with a correct answer still loses the method mark.\n- Praise neat working explicitly once per script.",
+            feedbackLanguage: .matchStudent
+        )
+        context.insert(physicsProfile)
+        context.insert(mathsProfile)
+        newton.profile = physicsProfile
+        kinematics.profile = physicsProfile
+        algebra.profile = mathsProfile
+
+        let names = [
+            "Chan Tai Man", "Wong Siu Ling", "Lee Ka Ho", "Cheung Wing Yan",
+            "Lam Chi Kit", "Ng Hoi Ching", "Ho Tsz Kwan", "Yip Chun Hei",
+        ]
+        let statuses: [SubmissionStatus] = [
+            .reviewed, .needsReview, .needsReview, .queued,
+            .queued, .reviewed, .queued, .failed,
+        ]
+        for (index, name) in names.enumerated() {
+            let submission = Submission(
+                studentName: name,
+                originalFilename: "\(name).pdf",
+                localPdfRelativePath: "Assignments/demo/\(name).pdf",
+                status: statuses[index]
+            )
+            submission.assignment = newton
+            newton.submissions.append(submission)
+            if statuses[index] == .reviewed || statuses[index] == .exported {
+                submission.totalFinalMark = [28, 31.5, 24, 33][index % 4]
+                submission.totalAIMark = submission.totalFinalMark
+            }
+            if statuses[index] == .failed {
+                submission.errorMessage = "OCR timed out on page 2."
+            }
+        }
+
+        seedResults(
+            into: newton,
+            for: "Chan Tai Man",
+            state: .confirmed,
+            marks: [2, 2, 1, 3, 1, 2, 3, 3, 2, 2, 3, 4],
+            page1Extras: true
+        )
+        seedResults(
+            into: newton,
+            for: "Wong Siu Ling",
+            state: .suggested,
+            marks: [2, 1, 1, 2, 1, 2, 0, 3],
+            feedbackVariants: true
+        )
+        seedResults(
+            into: newton,
+            for: "Lee Ka Ho",
+            state: .suggested,
+            marks: [2, 2, 1, 3, 0, 1, 3, 2],
+            feedbackVariants: true
+        )
+
+        seedBookmarks(into: newton)
+        seedSpecs(into: newton)
+    }
+
+    /// Question specs matching the seeded sample paper, so "Review Rubric"
+    /// and the AI payload have real content in demo runs.
+    private static func seedSpecs(into assignment: Assignment) {
+        guard assignment.questionSpecs.isEmpty else { return }
+        // Blank-paper anchors per question — page splits match the sample
+        // paper (1(a)–2(a) on page 1, the rest on page 2).
+        let specs: [(ref: String, page: Int, y: Double, max: Double)] = [
+            ("1(a)", 0, 0.119, 2), ("1(b)", 0, 0.185, 2), ("1(c)", 0, 0.216, 1),
+            ("2(a)", 0, 0.244, 3), ("2(b)", 1, 0.097, 1), ("3(a)", 1, 0.125, 2),
+            ("3(b)", 1, 0.151, 3), ("4", 1, 0.358, 3),
+        ]
+        for (index, item) in specs.enumerated() {
+            let spec = QuestionSpec(
+                sortOrder: index,
+                questionRef: item.ref,
+                blankPageIndex: item.page,
+                anchorX: 0.14,
+                anchorY: item.y,
+                questionText: "Question \(item.ref)",
+                markingCriteria: "1M for correct method, 1A for correct value with unit.",
+                modelAnswer: "",
+                maxMark: item.max
+            )
+            spec.assignment = assignment
+            assignment.questionSpecs.append(spec)
+        }
+    }
+
+    /// Review-back rectangles over seeded answers, so the assignment screen's
+    /// bookmark list and the canvas overlay have content in demo runs.
+    private static func seedBookmarks(into assignment: Assignment) {
+        let seeds: [(student: String, pageIndex: Int, rect: CGRect, note: String)] = [
+            ("Chan Tai Man", 0, CGRect(x: 0.08, y: 0.27, width: 0.7, height: 0.09), "Good wrong answer"),
+            ("Chan Tai Man", 1, CGRect(x: 0.08, y: 0.44, width: 0.6, height: 0.1), "Model answer"),
+            ("Wong Siu Ling", 0, CGRect(x: 0.08, y: 0.57, width: 0.65, height: 0.1), "Whole class struggled here"),
+        ]
+        for seed in seeds {
+            guard let submission = assignment.submissions.first(where: { $0.studentName == seed.student }) else { continue }
+            let bookmark = BookmarkRect(
+                pageIndex: seed.pageIndex,
+                originX: seed.rect.origin.x,
+                originY: seed.rect.origin.y,
+                width: seed.rect.width,
+                height: seed.rect.height,
+                note: seed.note
+            )
+            bookmark.submission = submission
+            submission.bookmarks.append(bookmark)
+        }
+    }
+
+    /// Sample QuestionResults anchored to the sample question paper layout,
+    /// so the marking canvas has content before the AI pipeline runs.
+    private static func seedResults(
+        into assignment: Assignment,
+        for studentName: String,
+        state: QuestionResultState,
+        marks: [Double],
+        page1Extras: Bool = false,
+        feedbackVariants: Bool = false
+    ) {
+        guard let submission = assignment.submissions.first(where: { $0.studentName == studentName }) else { return }
+
+        // Anchors measured on the sample student paper — the same spots the
+        // OCR-grounded placement computes — so demo marks sit under the
+        // answers instead of floating over empty space.
+        let questions: [(page: Int, ref: String, y: Double, max: Double)] = [
+            (0, "1(a)", 0.224, 2), (0, "1(b)", 0.303, 2), (0, "1(c)", 0.385, 1), (0, "2(a)", 0.487, 3),
+            (1, "2(b)", 0.163, 1), (1, "3(a)", 0.243, 2), (1, "3(b)", 0.345, 3), (1, "4", 0.444, 3),
+        ]
+        // The scheme's 5(a)–5(d) extended response has no printed section on
+        // the sample paper — park the extras in the empty lower half of page 2.
+        let page1Questions: [(page: Int, ref: String, y: Double, max: Double)] = [
+            (1, "5(a)", 0.54, 2), (1, "5(b)", 0.61, 2), (1, "5(c)", 0.68, 3), (1, "5(d)", 0.76, 4),
+        ]
+
+        let feedbacks: [String] = [
+            "Correct F = ma stated; full marks.",
+            "Method mark awarded; arithmetic slip in the final line.",
+            "Correct approach, units missing.",
+            "Answer blank — no working shown.",
+        ]
+        let confidences: [MarkingConfidence] = [.high, .medium, .high, .low]
+
+        var all: [(page: Int, ref: String, y: Double, max: Double)] =
+            questions.map { ($0.page, $0.ref, $0.y, $0.max) }
+        if page1Extras {
+            all += page1Questions.map { ($0.page, $0.ref, $0.y, $0.max) }
+        }
+
+        let marksNeeded = all.count
+        var marksSource = marks
+        while marksSource.count < marksNeeded {
+            marksSource.append(marksSource[marksSource.count % max(marks.count, 1)])
+        }
+
+        for (index, item) in all.enumerated() {
+            let awarded = min(marksSource[index], item.max)
+            let feedback = feedbacks[index % feedbacks.count]
+            let result = QuestionResult(
+                questionRef: item.ref,
+                questionSpecId: nil,
+                pageIndex: item.page,
+                anchorX: 0.207,
+                anchorY: item.y,
+                aiMark: awarded,
+                maxMark: item.max,
+                aiFeedback: feedback,
+                confidence: confidences[index % confidences.count],
+                state: state,
+                finalMark: state == .suggested ? 0 : awarded,
+                teacherFeedback: state == .suggested ? "" : feedback
+            )
+            if state == .rejected { result.markedByHand = true }
+            result.submission = submission
+            submission.results.append(result)
+        }
+        if state != .suggested {
+            submission.totalAIMark = submission.results.map(\.finalMark).reduce(0, +)
+            submission.totalFinalMark = submission.totalAIMark
+        }
+    }
+
+    /// Loads the bundled sample PDFs through the real import pipeline:
+    /// master docs onto the first assignment, plus one student submission.
+    @MainActor
+    static func loadSampleDocsIfNeeded(_ container: ModelContainer) async {
+        guard ProcessInfo.processInfo.arguments.contains("-loadSampleDocs") else { return }
+        let context = container.mainContext
+
+        let assignmentFetch = FetchDescriptor<Assignment>(
+            predicate: #Predicate { $0.title == "HW 3 — Newton's Laws" }
+        )
+        guard let assignment = try? context.fetch(assignmentFetch).first else { return }
+
+        let bundle = Bundle.main
+        guard let blankURL = bundle.url(forResource: "SampleBlankPaper", withExtension: "pdf"),
+              let schemeURL = bundle.url(forResource: "SampleMarkingScheme", withExtension: "pdf"),
+              let studentURL = bundle.url(forResource: "Chan Tai Man", withExtension: "pdf")
+        else { return }
+
+        _ = try? await AssignmentDocumentLoader.importMasterDoc(from: blankURL, kind: .blankPaper, assignment: assignment)
+        _ = try? await AssignmentDocumentLoader.importMasterDoc(from: schemeURL, kind: .scheme, assignment: assignment)
+
+        // Student submissions: the bundled filled paper stands in for each
+        // student who should have rendered pages. Rasterise everything first
+        // (pages appear immediately), then OCR.
+        let skipOCR = ProcessInfo.processInfo.arguments.contains("-skipDemoOCR")
+        let candidates = assignment.submissions.filter {
+            $0.pages.isEmpty && ($0.status == .queued || $0.status == .needsReview || $0.status == .reviewed || $0.status == .exported)
+        }
+
+        var rasterized: [(submission: Submission, images: [UIImage], directory: URL)] = []
+        for submission in candidates {
+            let submissionDir = FileStorageManager.shared.assignmentDirectory(assignment.id)
+                .appendingPathComponent("submissions/\(submission.id.uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: submissionDir, withIntermediateDirectories: true)
+            let destination = submissionDir.appendingPathComponent("original.pdf")
+            try? FileManager.default.copyItem(at: studentURL, to: destination)
+            submission.localPdfRelativePath = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/original.pdf"
+
+            let images = (try? PDFProcessingService.shared.rasterizePages(of: destination)) ?? []
+            for (index, image) in images.enumerated() {
+                let relative = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
+                try? PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+                let page = SubmissionPage(
+                    pageIndex: index,
+                    imageRelativePath: relative,
+                    width: Double(image.size.width),
+                    height: Double(image.size.height)
+                )
+                page.submission = submission
+                submission.pages.append(page)
+            }
+            rasterized.append((submission, images, submissionDir))
+        }
+
+        if !skipOCR {
+            for item in rasterized {
+                let ocrResults = (try? await LocalOCRService.shared.recognizePages(item.images)) ?? []
+                try? LocalOCRService.shared.save(ocrResults, directory: item.directory)
+            }
+        }
+
+        // The maths assignment runs the full AI pipeline in mock tests:
+        // master docs + one queued student, still in draft.
+        let mathsFetch = FetchDescriptor<Assignment>(
+            predicate: #Predicate { $0.title == "WS 5 — Quadratic Equations" }
+        )
+        if let maths = try? context.fetch(mathsFetch).first,
+           maths.blankPaperRelativePath == nil,
+           let blankURL = bundle.url(forResource: "SampleBlankPaper", withExtension: "pdf"),
+           let schemeURL = bundle.url(forResource: "SampleMarkingScheme", withExtension: "pdf"),
+           let studentURL = bundle.url(forResource: "Chan Tai Man", withExtension: "pdf")
+        {
+            _ = try? await AssignmentDocumentLoader.importMasterDoc(from: blankURL, kind: .blankPaper, assignment: maths)
+            _ = try? await AssignmentDocumentLoader.importMasterDoc(from: schemeURL, kind: .scheme, assignment: maths)
+
+            let submission = Submission(
+                studentName: "Cheung Wing Yan",
+                originalFilename: "Cheung Wing Yan.pdf",
+                localPdfRelativePath: "",
+                status: .queued
+            )
+            submission.assignment = maths
+            maths.submissions.append(submission)
+
+            let submissionDir = FileStorageManager.shared.assignmentDirectory(maths.id)
+                .appendingPathComponent("submissions/\(submission.id.uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: submissionDir, withIntermediateDirectories: true)
+            let destination = submissionDir.appendingPathComponent("original.pdf")
+            try? FileManager.default.copyItem(at: studentURL, to: destination)
+            submission.localPdfRelativePath = "Assignments/\(maths.id.uuidString)/submissions/\(submission.id.uuidString)/original.pdf"
+
+            let images = (try? PDFProcessingService.shared.rasterizePages(of: destination)) ?? []
+            for (index, image) in images.enumerated() {
+                let relative = "Assignments/\(maths.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
+                try? PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+                let page = SubmissionPage(
+                    pageIndex: index,
+                    imageRelativePath: relative,
+                    width: Double(image.size.width),
+                    height: Double(image.size.height)
+                )
+                page.submission = submission
+                submission.pages.append(page)
+            }
+            let ocrResults = (try? await LocalOCRService.shared.recognizePages(images)) ?? []
+            try? LocalOCRService.shared.save(ocrResults, directory: submissionDir)
+        }
+
+        // Exercise the export pipeline when asked (verifies CSV/ZIP/PDF rendering).
+        if ProcessInfo.processInfo.arguments.contains("-exportAfterLoad") {
+            let physicsFetch = FetchDescriptor<Assignment>(
+                predicate: #Predicate { $0.title == "HW 3 — Newton's Laws" }
+            )
+            if let newton = try? context.fetch(physicsFetch).first {
+                if let result = try? ExportService.exportAll(for: newton) {
+                    NSLog("EXPORT-OK csv=%@ zip=%@ pdfs=%d", result.csvURL.path, result.zipURL.path, result.pdfCount)
+                }
+            }
+        }
+    }
+}

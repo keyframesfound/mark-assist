@@ -1,0 +1,351 @@
+import Foundation
+import SwiftData
+import UIKit
+
+/// Google Drive REST v3 client: folder browsing, student-PDF sync, and
+/// marked-PDF write-back (plan §5.1 + §5.4).
+final class GoogleDriveService {
+    static let shared = GoogleDriveService()
+    private let apiBase = "https://www.googleapis.com/drive/v3"
+
+    private let decoder = JSONDecoder()
+    private let isoFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    // MARK: - Models
+
+    struct DriveFile: Codable, Hashable {
+        let id: String
+        let name: String
+        let mimeType: String?
+        let md5Checksum: String?
+        let modifiedTime: String?
+    }
+
+    struct FileListResponse: Codable {
+        let files: [DriveFile]
+        let nextPageToken: String?
+    }
+
+    // MARK: - Requests
+
+    /// `-mockDrive` launch arg routes listing/downloads to the in-memory
+    /// stand-in so tests and demos run without a Google account.
+    private var isMockDrive: Bool {
+        ProcessInfo.processInfo.arguments.contains("-mockDrive")
+    }
+
+    private func authorizedRequest(
+        _ path: String,
+        method: String = "GET",
+        query: [String: String] = [:],
+        body: Data? = nil,
+        contentType: String? = nil
+    ) async throws -> URLRequest {
+        let token = try await AuthService.shared.accessToken()
+        var components = URLComponents(string: apiBase + path)!
+        if !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let contentType {
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        request.httpBody = body
+        request.timeoutInterval = 60
+        return request
+    }
+
+    func listChildren(of folderID: String, mimeType: String? = nil, query: String? = nil) async throws -> [DriveFile] {
+        if isMockDrive {
+            return MockDriveService.shared.listChildren(of: folderID, mimeType: mimeType, query: query)
+                .map(\.asDriveFile)
+        }
+        var clauses = ["'\(folderID)' in parents", "trashed = false"]
+        if let mimeType {
+            clauses.append("mimeType = '\(mimeType)'")
+        }
+        if let query {
+            clauses.append("name contains '\(query)'")
+        }
+        let q = clauses.joined(separator: " and ")
+        var all: [DriveFile] = []
+        var pageToken: String?
+        repeat {
+            var queryItems: [String: String] = [
+                "q": q,
+                "fields": "nextPageToken, files(id, name, mimeType, md5Checksum, modifiedTime)",
+                "pageSize": "100",
+                "orderBy": "name_natural",
+            ]
+            if let pageToken {
+                queryItems["pageToken"] = pageToken
+            }
+            let request = try await authorizedRequest("/files", query: queryItems)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw DriveError.api(status: (response as? HTTPURLResponse)?.statusCode ?? -1)
+            }
+            let decoded = try decoder.decode(FileListResponse.self, from: data)
+            all.append(contentsOf: decoded.files)
+            pageToken = decoded.nextPageToken
+        } while pageToken != nil
+        return all
+    }
+
+    func downloadFile(id: String) async throws -> Data {
+        if isMockDrive {
+            return try MockDriveService.shared.downloadFile(id: id)
+        }
+        let request = try await authorizedRequest("/files/\(id)", query: ["alt": "media"])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw DriveError.api(status: (response as? HTTPURLResponse)?.statusCode ?? -1)
+        }
+        return data
+    }
+
+    func createFolder(named name: String, in parentID: String) async throws -> String {
+        let body: [String: Any] = [
+            "name": name,
+            "mimeType": "application/vnd.google-apps.folder",
+            "parents": [parentID],
+        ]
+        let request = try await authorizedRequest(
+            "/files",
+            method: "POST",
+            body: try JSONSerialization.data(withJSONObject: body),
+            contentType: "application/json"
+        )
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw DriveError.api(status: -1)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw DriveError.api(status: http.statusCode)
+        }
+        struct Created: Decodable { let id: String }
+        return try decoder.decode(Created.self, from: data).id
+    }
+
+    /// Upload (create or update) a file's contents in a folder.
+    @discardableResult
+    func upload(data: Data, name: String, mimeType: String, to parentID: String, replaceFileID: String?) async throws -> String {
+        if let replaceFileID {
+            let request = try await authorizedRequest(
+                "/files/\(replaceFileID)",
+                method: "PATCH",
+                query: ["uploadType": "media"],
+                body: data,
+                contentType: mimeType
+            )
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw DriveError.api(status: -1)
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw DriveError.api(status: http.statusCode)
+            }
+            return replaceFileID
+        }
+        // Multipart upload.
+        let boundary = "markassist-\(UUID().uuidString)"
+        var body = Data()
+        let metadata: [String: Any] = [
+            "name": name,
+            "parents": [parentID],
+            "mimeType": mimeType,
+        ]
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Type: application/json; charset=UTF-8\r\n\r\n".data(using: .utf8)!)
+        body.append(try JSONSerialization.data(withJSONObject: metadata))
+        body.append("\r\n--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        let request = try await authorizedRequest(
+            "/files",
+            method: "POST",
+            query: ["uploadType": "multipart"],
+            body: body,
+            contentType: "multipart/related; boundary=\(boundary)"
+        )
+        let (responseData, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw DriveError.api(status: -1)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw DriveError.api(status: http.statusCode)
+        }
+        struct Uploaded: Decodable { let id: String }
+        return try decoder.decode(Uploaded.self, from: responseData).id
+    }
+
+    // MARK: - Student sync (plan §5.1)
+
+    struct SyncSummary {
+        var downloaded = 0
+        var updated = 0
+        var unchanged = 0
+        var failed = 0
+    }
+
+    /// Syncs the linked Drive folder into the assignment. Runs rasterisation
+    /// + OCR per new/changed paper and queues them for marking.
+    @MainActor
+    func syncSubmissions(for assignment: Assignment, in context: ModelContext) async throws -> SyncSummary {
+        guard let folderID = assignment.driveSubmissionsFolderId else {
+            throw DriveError.notLinked
+        }
+        var summary = SyncSummary()
+        let files = try await listChildren(of: folderID, mimeType: "application/pdf")
+
+        for file in files {
+            // Master-doc exclusion (plan §5.1).
+            let lowered = file.name.lowercased()
+            if file.id == assignment.blankPaperDriveFileId
+                || file.id == assignment.schemeDriveFileId
+                || lowered.contains("blank")
+                || lowered.contains("marking_scheme") {
+                continue
+            }
+
+            let studentName = (file.name as NSString).deletingPathExtension
+            guard !studentName.isEmpty else { continue }
+
+            if let existing = assignment.submissions.first(where: { $0.driveFileId == file.id }) {
+                // Unchanged checksum → skip (plan: dedupe via md5Checksum).
+                if existing.driveMd5Checksum == file.md5Checksum {
+                    summary.unchanged += 1
+                    continue
+                }
+                // Changed → re-download and re-queue.
+                do {
+                    let data = try await downloadFile(id: file.id)
+                    try storeSubmissionData(data, for: existing, driveFile: file, assignment: assignment, isUpdate: true)
+                    summary.updated += 1
+                } catch {
+                    existing.status = .failed
+                    existing.errorMessage = error.localizedDescription
+                    summary.failed += 1
+                }
+            } else {
+                let submission = Submission(
+                    studentName: studentName,
+                    originalFilename: file.name,
+                    localPdfRelativePath: "",
+                    status: .queued
+                )
+                submission.driveFileId = file.id
+                submission.assignment = assignment
+                assignment.submissions.append(submission)
+                context.insert(submission)
+                do {
+                    let data = try await downloadFile(id: file.id)
+                    try storeSubmissionData(data, for: submission, driveFile: file, assignment: assignment, isUpdate: false)
+                    summary.downloaded += 1
+                } catch {
+                    submission.status = .failed
+                    submission.errorMessage = error.localizedDescription
+                    summary.failed += 1
+                }
+            }
+        }
+
+        assignment.lastSyncedAt = Date()
+        return summary
+    }
+
+    /// Stores a downloaded PDF: write file, rasterise pages, create page
+    /// records, run OCR, and queue the submission.
+    @MainActor
+    private func storeSubmissionData(
+        _ data: Data,
+        for submission: Submission,
+        driveFile: DriveFile,
+        assignment: Assignment,
+        isUpdate: Bool
+    ) throws {
+        let dir = FileStorageManager.shared.assignmentDirectory(assignment.id)
+            .appendingPathComponent("submissions/\(submission.id.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let pdfURL = dir.appendingPathComponent("original.pdf")
+        try data.write(to: pdfURL, options: .atomic)
+        submission.localPdfRelativePath = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/original.pdf"
+        submission.driveMd5Checksum = driveFile.md5Checksum
+        if let modified = driveFile.modifiedTime, let date = isoFormatter.date(from: modified) {
+            submission.driveModifiedTime = date
+        }
+
+        // Replace page records.
+        for page in submission.pages {
+            submission.pages.removeAll { $0.id == page.id }
+        }
+        let images = try PDFProcessingService.shared.rasterizePages(of: pdfURL)
+        for (index, image) in images.enumerated() {
+            let relative = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
+            try PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+            let page = SubmissionPage(
+                pageIndex: index,
+                imageRelativePath: relative,
+                width: Double(image.size.width),
+                height: Double(image.size.height)
+            )
+            page.submission = submission
+            submission.pages.append(page)
+        }
+
+        // Reset AI state and re-queue (plan: reset unconfirmed results).
+        submission.totalAIMark = 0
+        submission.totalFinalMark = 0
+        submission.status = .queued
+        submission.errorMessage = nil
+        _ = isUpdate
+
+        Task {
+            let ocrResults = (try? await LocalOCRService.shared.recognizePages(images)) ?? []
+            try? LocalOCRService.shared.save(ocrResults, directory: dir)
+        }
+    }
+
+    /// Ensures `<linked folder>/Marked` exists and uploads the marked PDF.
+    @MainActor
+    func uploadMarkedPDF(data: Data, studentName: String, assignment: Assignment) async throws {
+        guard let submissionsFolderID = assignment.driveSubmissionsFolderId else {
+            throw DriveError.notLinked
+        }
+        let markedFolderID: String
+        if let existing = assignment.driveMarkedFolderId {
+            markedFolderID = existing
+        } else {
+            markedFolderID = try await createFolder(named: "Marked", in: submissionsFolderID)
+            assignment.driveMarkedFolderId = markedFolderID
+        }
+        _ = try await upload(
+            data: data,
+            name: "\(studentName).pdf",
+            mimeType: "application/pdf",
+            to: markedFolderID,
+            replaceFileID: nil
+        )
+    }
+
+    enum DriveError: LocalizedError {
+        case notLinked
+        case api(status: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .notLinked: "This assignment is not linked to a Drive folder."
+            case .api(let status): "Google Drive error (HTTP \(status))."
+            }
+        }
+    }
+}

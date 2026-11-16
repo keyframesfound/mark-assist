@@ -1,0 +1,105 @@
+import XCTest
+
+/// Probes rotation on iPad: the app must follow the device into every
+/// declared orientation and keep its primary chrome on screen.
+final class OrientationUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
+    /// Reports the window frame after rotating, and whether the library
+    /// chrome survived the transition.
+    private func probe(_ app: XCUIApplication, _ orientation: UIDeviceOrientation, _ label: String) -> CGRect {
+        XCUIDevice.shared.orientation = orientation
+        sleep(2)
+        shot(app, label)
+        let frame = app.frame
+        print("[orientation] \(label): frame=\(frame)")
+
+        XCTAssertTrue(app.buttons["New"].waitForExistence(timeout: 5),
+                      "\(label): New button missing after rotation")
+
+        switch orientation {
+        case .portrait, .portraitUpsideDown:
+            XCTAssertLessThan(frame.width, frame.height, "\(label): expected a portrait window, got \(frame)")
+        case .landscapeLeft, .landscapeRight:
+            XCTAssertGreaterThan(frame.width, frame.height, "\(label): expected a landscape window, got \(frame)")
+        default:
+            break
+        }
+        return frame
+    }
+
+    func testRotatesThroughAllOrientations() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
+        app.launch()
+        sleep(3)
+        shot(app, "00-launch")
+
+        let portrait = probe(app, .portrait, "01-portrait")
+        let landscape = probe(app, .landscapeLeft, "02-landscape-left")
+        let landscapeFlipped = probe(app, .landscapeRight, "03-landscape-right")
+        let portraitUpsideDown = probe(app, .portraitUpsideDown, "04-portrait-upside-down")
+        _ = probe(app, .portrait, "05-back-to-portrait")
+
+        // Rotation must actually change the window's aspect.
+        XCTAssertNotEqual(portrait.size, landscape.size,
+                          "Window never changed size on rotation — the app is stuck in portrait")
+        XCTAssertEqual(landscape.size, landscapeFlipped.size,
+                       "Landscape-left and landscape-right should share a window size")
+        XCTAssertEqual(portrait.size, portraitUpsideDown.size,
+                       "Both portrait directions should share a window size")
+    }
+
+    /// The marking canvas is the screen most likely to break on rotation:
+    /// it hosts a paged scroll view, ink canvas and overlays.
+    func testMarkingCanvasSurvivesRotation() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
+        app.launch()
+        sleep(3)
+
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "HW 3")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "Assignment card not found")
+        card.tap()
+        sleep(3)
+        shot(app, "10-assignment-detail")
+
+        let paper = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "submission-"))
+            .firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 8), "No student paper on the detail screen")
+        paper.tap()
+        sleep(4)
+        shot(app, "11-canvas-portrait")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(6)
+        shot(app, "12-canvas-landscape")
+        let landscapeFrame = app.frame
+        XCTAssertGreaterThan(landscapeFrame.width, landscapeFrame.height,
+                             "Canvas stayed portrait after rotating: \(landscapeFrame)")
+        XCTAssertTrue(app.buttons["Back"].exists, "Canvas lost its Back control after rotating")
+
+        XCUIDevice.shared.orientation = .portraitUpsideDown
+        sleep(6)
+        shot(app, "13-canvas-upside-down")
+        let flippedFrame = app.frame
+        XCTAssertLessThan(flippedFrame.width, flippedFrame.height,
+                          "Canvas did not follow into portrait-upside-down: \(flippedFrame)")
+
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        XCTAssertTrue(app.buttons["Back"].exists, "Canvas went blank after rotating back")
+    }
+}

@@ -1,0 +1,341 @@
+import SwiftData
+import SwiftUI
+
+/// Top-level destinations in the library sidebar.
+enum LibrarySection: Hashable {
+    case documents
+    case favorites
+    case profiles
+    case settings
+}
+
+/// Shell state shared with root screens (the sidebar hide toggle).
+@MainActor
+final class LibraryShellModel: ObservableObject {
+    @Published var sidebarVisible = true
+}
+
+/// The library shell, Goodnotes-style: the menu is a **floating rounded
+/// panel** set into page gutters — not a flush edge strip. Navigation rows
+/// carry a full-width neutral selected pill (the icon keeps the color), the
+/// collapse toggle lives at the panel's top corner, and classes sit beneath
+/// with spacing instead of dividers. The detail column owns its width.
+struct LibrarySplitView: View {
+    @Environment(\.modelContext) private var modelContext
+    @EnvironmentObject private var activeProfile: ActiveProfileStore
+    @Query(sort: [SortDescriptor(\ClassFolder.sortOrder), SortDescriptor(\ClassFolder.createdAt)])
+    private var classFolders: [ClassFolder]
+    @Query(sort: [SortDescriptor(\MarkingProfile.updatedAt, order: .reverse)])
+    private var markingProfiles: [MarkingProfile]
+
+    @State private var selection: LibrarySection = .documents
+    /// Bound to the detail stack for programmatic unwinds. View-based
+    /// NavigationLinks don't record into this path, so section changes also
+    /// rebuild the stack (via `stackToken`) to drop whatever was pushed.
+    @State private var libraryPath = NavigationPath()
+    @State private var stackToken = 0
+    @State private var newClassPresented = false
+    /// Class folder pushed from the sidebar (plain button + item push —
+    /// NavigationLink can't live outside the detail NavigationStack).
+    @State private var pushedFolder: ClassFolder?
+
+    /// Held as StateObject — creating it inline in `body` would hand a fresh
+    /// instance to the environment on every render and reset the toggle.
+    @StateObject private var shell = LibraryShellModel()
+
+    /// The selected pill glides between sidebar rows.
+    @Namespace private var sidebarPill
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if shell.sidebarVisible {
+                sidebar
+                    .padding(.leading, 8)
+                    .padding(.vertical, 8)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+            detail
+        }
+        .background(MAColor.surface)
+        .animation(MASpring.resolved(.default, reduceMotion: false), value: shell.sidebarVisible)
+        .sheet(isPresented: $newClassPresented) {
+            NewClassSheet()
+        }
+        .environmentObject(shell)
+    }
+
+    // MARK: Sidebar panel
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // Panel header — just the collapse control at the top corner.
+            HStack {
+                Spacer()
+                Button {
+                    withAnimation(MASpring.resolved(.default, reduceMotion: false)) {
+                        shell.sidebarVisible = false
+                    }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            MAColor.surfaceContainer,
+                            in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+                        )
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("Hide Sidebar")
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+
+            ForEach(sidebarRows, id: \.section) { row in
+                sidebarRow(row)
+            }
+
+            // Class folders mirror into the sidebar for quick jumps, keeping
+            // the Documents shelf as the primary surface. They sit directly
+            // beneath the fixed nav rows in their own scroll area: a long
+            // class list scrolls here while Documents/Favorites/Settings and
+            // the profile switcher stay exactly where they are.
+            if !classFolders.isEmpty {
+                Text("Classes")
+                    .font(.maLabelSM)
+                    .tracking(0.8)
+                    .textCase(.uppercase)
+                    .foregroundStyle(MAColor.outline)
+                    .padding(.top, 14)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 6)
+            }
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(classFolders) { folder in
+                        classRow(folder)
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+            // No rubber-banding when every class already fits.
+            .scrollBounceBehavior(.basedOnSize)
+
+            // The switcher pins to the panel's bottom edge; the class scroll
+            // area above absorbs all leftover height.
+            profileSwitcher
+                .padding(.top, 16)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
+        }
+        .frame(width: 260)
+        .background(
+            MAColor.surfaceLow,
+            in: RoundedRectangle(cornerRadius: MARadius.xl, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: MARadius.xl, style: .continuous)
+                .strokeBorder(MAColor.paperSeam, lineWidth: 1)
+        }
+        .maElevation(.card)
+    }
+
+    private struct SidebarRow {
+        let section: LibrarySection
+        let title: String
+        let symbol: String
+    }
+
+    private var sidebarRows: [SidebarRow] {
+        [
+            SidebarRow(section: .documents, title: "Documents", symbol: "folder"),
+            SidebarRow(section: .favorites, title: "Favorites", symbol: "star"),
+            SidebarRow(section: .settings, title: "Settings", symbol: "gearshape"),
+        ]
+    }
+
+    /// Goodnotes row anatomy: plain icon + label, generous height, and a
+    /// full-width **neutral** pill for the selected row — elevated white on
+    /// the warm panel, with the icon carrying the color.
+    private func sidebarRow(_ row: SidebarRow) -> some View {
+        let isSelected = selection == row.section
+        return Button {
+            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                selection = row.section
+                // A pushed class grid would otherwise keep covering the new
+                // root — pop it whenever the section changes.
+                pushedFolder = nil
+                // Changing `selection` alone only swaps the view *under* the
+                // stack's pushed entries; emptying the path unwinds anything
+                // pushed from the old root (assignment detail, class grid).
+                libraryPath = NavigationPath()
+                stackToken += 1
+            }
+            MAHaptic.fire(.light)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: row.symbol)
+                    .font(.system(size: 17, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? MAColor.primary : MAColor.onSurfaceVariant)
+                    .frame(width: 24)
+                Text(row.title)
+                    .font(isSelected ? .maLabelMD : .maBodyMD)
+                    .foregroundStyle(isSelected ? MAColor.onSurface : MAColor.onSurfaceVariant)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity)
+            .background {
+                // One shared elevated pill that glides between rows.
+                if isSelected {
+                    RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+                        .fill(MAColor.surfaceLowest)
+                        .shadow(color: .black.opacity(0.05), radius: 3, x: 0, y: 1)
+                        .matchedGeometryEffect(id: "sidebar-selection", in: sidebarPill)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .accessibilityIdentifier("sidebar-\(row.title)")
+    }
+
+    /// Quick class jump: a miniature of the real folder shape in the class
+    /// color, name, and paper count.
+    private func classRow(_ folder: ClassFolder) -> some View {
+        Button {
+            // Unwind whatever the current root pushed (e.g. an open
+            // assignment detail) so the class grid lands on a clean stack
+            // instead of stacking on top of it.
+            libraryPath = NavigationPath()
+            pushedFolder = folder
+        } label: {
+            HStack(spacing: 10) {
+                MiniFolderGlyph(color: Color(hex: folder.colorHex))
+                Text(folder.name)
+                    .font(.maBodyMD)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Text("\(folder.assignments.count)")
+                    .font(.maCaption.monospacedDigit())
+                    .foregroundStyle(MAColor.outline)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .accessibilityIdentifier("sidebarClass-\(folder.name)")
+    }
+
+    // MARK: Profile switcher
+
+    /// The profile the picker should show: the stored choice when it still
+    /// exists, otherwise the most recently updated profile — so the switcher
+    /// (and the Add Work wizard) always names something sensible.
+    private var resolvedActiveProfile: MarkingProfile? {
+        if
+            let id = activeProfile.activeProfileID,
+            let match = markingProfiles.first(where: { $0.id == id })
+        {
+            return match
+        }
+        return markingProfiles.first
+    }
+
+    private var activeProfileBinding: Binding<UUID?> {
+        Binding(
+            get: { resolvedActiveProfile?.id },
+            set: { activeProfile.activeProfileID = $0 }
+        )
+    }
+
+    /// Bottom-of-panel profile switcher — a single row (icon + name + up/down
+    /// chevrons) that opens a menu of marking profiles. Chooser + shortcut to
+    /// the full editor in one place, replacing the old sidebar nav row.
+    private var profileSwitcher: some View {
+        Menu {
+            Picker("Marking Profile", selection: activeProfileBinding) {
+                Text("None").tag(UUID?.none)
+                ForEach(markingProfiles) { profile in
+                    Text(profile.name).tag(UUID?.some(profile.id))
+                }
+            }
+            Divider()
+            Button {
+                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                    selection = .profiles
+                    pushedFolder = nil
+                    libraryPath = NavigationPath()
+                    stackToken += 1
+                }
+            } label: {
+                Label("Manage Profiles", systemImage: "slider.horizontal.3")
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(MAColor.primary)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        MAColor.secondaryContainer,
+                        in: RoundedRectangle(cornerRadius: MARadius.sm, style: .continuous)
+                    )
+                Text(resolvedActiveProfile?.name ?? "No Marking Profile")
+                    .font(.maLabelMD)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(MAColor.outline)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
+            .background(
+                MAColor.surfaceLowest,
+                in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+                    .strokeBorder(MAColor.paperSeam, lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.05), radius: 3, x: 0, y: 1)
+            .contentShape(RoundedRectangle(cornerRadius: MARadius.md, style: .continuous))
+        }
+        .accessibilityIdentifier("sidebarProfilePicker")
+        .accessibilityLabel("Marking Profile: \(resolvedActiveProfile?.name ?? "None")")
+    }
+
+    // MARK: Detail
+
+    @ViewBuilder
+    private var detail: some View {
+        NavigationStack(path: $libraryPath) {
+            Group {
+                switch selection {
+                case .documents:
+                    DocumentsHomeView(newClassPresented: $newClassPresented)
+                case .favorites:
+                    FavoritesView(newClassPresented: $newClassPresented)
+                case .profiles:
+                    ProfileListView()
+                case .settings:
+                    SettingsView()
+                }
+            }
+            .navigationDestination(item: $pushedFolder) { folder in
+                ClassGridView(folder: folder)
+            }
+        }
+        .id("\(stackToken)-\(selection)")
+    }
+}
