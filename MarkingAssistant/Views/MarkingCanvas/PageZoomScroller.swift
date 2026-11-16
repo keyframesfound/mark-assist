@@ -225,7 +225,15 @@ final class PageScrollContainerVC: UIViewController {
         guard let hosting else { return }
         let width = scrollView.bounds.width
         guard width > 10 else { return }
-        let fit = hosting.view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+
+        // The stack's height is deterministic from the page aspect ratios
+        // (24pt padding, 18pt gaps, pages fitted to width - 48), so it is
+        // computed rather than measured. `sizeThatFits` lays the whole
+        // SwiftUI tree out, and doing that on every divider-drag update made
+        // the tear-off feel heavy; the final layout pass still happens when
+        // the frame below changes.
+        let fit = fitSize(forWidth: width)
+            ?? hosting.view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         // A hosting view can report garbage before its first SwiftUI layout
         // pass — never let that collapse the content to nothing.
         guard fit.width > 10, fit.height > 10 else {
@@ -244,6 +252,21 @@ final class PageScrollContainerVC: UIViewController {
         // all in place — and only once the width has stopped changing, so the
         // paper never rescales on screen while opening.
         scheduleRevealIfNeeded()
+    }
+
+    /// Height of the page stack at a given width, from the page aspect ratios
+    /// alone. Mirrors `PageStackView`'s layout exactly: 24pt vertical padding,
+    /// 18pt between pages, each page fitted to the width minus 24pt a side.
+    private func fitSize(forWidth width: CGFloat) -> CGSize? {
+        guard !pageSizes.isEmpty else { return nil }
+        let drawWidth = width - 48
+        guard drawWidth > 10 else { return nil }
+        var height: CGFloat = 48
+        for (index, size) in pageSizes.enumerated() {
+            height += drawWidth * size.height / Swift.max(size.width, 1)
+            if index > 0 { height += 18 }
+        }
+        return CGSize(width: width, height: height.rounded(.up))
     }
 
     /// Debounced first paint: every layout pass pushes the reveal out, so the

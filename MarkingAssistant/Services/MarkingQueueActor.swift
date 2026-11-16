@@ -10,11 +10,24 @@ actor MarkingQueueActor {
 
     private var isRunning = false
     private var isPaused = false
+    /// A Resume tap that arrived while the paused run was still finishing its
+    /// in-flight papers. The run restarts the queue as soon as it unwinds.
+    private var wantsRestart = false
+    private var activeAssignmentID: UUID?
+    private var completedCount = 0
+    private var totalCount = 0
     private let maxConcurrent = 2
 
-    /// Stops dispatching new jobs once the in-flight ones finish. No-op when idle.
+    /// Stops dispatching new jobs. In-flight papers finish naturally; the
+    /// banner flips to Resume straight away rather than waiting for them.
     func pause() {
         isPaused = true
+        guard isRunning, let id = activeAssignmentID else { return }
+        let done = completedCount
+        let total = totalCount
+        Task { @MainActor in
+            MarkingQueueMonitor.shared.setPhase(.paused(done: done, total: total), for: id)
+        }
     }
 
     /// Marks all queued submissions of an assignment, then updates statuses
@@ -26,9 +39,18 @@ actor MarkingQueueActor {
         in context: ModelContext,
         progress: (@MainActor (Int, Int) -> Void)? = nil
     ) async {
-        guard !isRunning else { return }
+        guard !isRunning else {
+            // Resume tapped while the paused run is still draining. Clear the
+            // pause and ask it to pick the queue back up when it ends.
+            if isPaused {
+                isPaused = false
+                wantsRestart = true
+            }
+            return
+        }
         isRunning = true
         isPaused = false
+        wantsRestart = false
         defer { isRunning = false }
 
         // A previous session (or a paused run killed by relaunch) can leave
@@ -81,6 +103,9 @@ actor MarkingQueueActor {
 
         var completed = 0
         let total = queued.count
+        activeAssignmentID = assignmentID
+        completedCount = 0
+        totalCount = total
 
         await withTaskGroup(of: Void.self) { group in
             var iterator = queued.makeIterator()
@@ -173,23 +198,37 @@ actor MarkingQueueActor {
 
             while await group.next() != nil {
                 completed += 1
+                completedCount = completed
                 if let progress {
                     await MainActor.run { progress(completed, total) }
                 }
+                let pausedNow = isPaused
                 await MainActor.run {
-                    MarkingQueueMonitor.shared.setPhase(.marking(done: completed, total: total), for: assignmentID)
+                    let phase: MarkingQueueMonitor.Phase = pausedNow
+                        ? .paused(done: completed, total: total)
+                        : .marking(done: completed, total: total)
+                    MarkingQueueMonitor.shared.setPhase(phase, for: assignmentID)
                 }
                 await addNext(&group)
             }
         }
 
         let pausedAtEnd = isPaused
+        let restart = wantsRestart && !pausedAtEnd
+        wantsRestart = false
+        activeAssignmentID = nil
         await MainActor.run {
             if pausedAtEnd, completed < total {
                 MarkingQueueMonitor.shared.setPhase(.paused(done: completed, total: total), for: assignmentID)
             } else {
                 MarkingQueueMonitor.shared.setPhase(.idle, for: assignmentID)
             }
+        }
+
+        // A Resume tapped during the wind-down: continue with whatever is
+        // still queued, now that this run has released the queue.
+        if restart {
+            Task { await processQueued(assignment: assignment, in: context, progress: progress) }
         }
     }
 

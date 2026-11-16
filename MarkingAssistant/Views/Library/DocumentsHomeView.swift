@@ -14,6 +14,8 @@ struct DocumentsHomeView: View {
 
     @Binding var newClassPresented: Bool
     @State private var wizardFolder: ClassFolder?
+    /// Folder awaiting delete confirmation — set by long-pressing a folder.
+    @State private var folderToDelete: ClassFolder?
     @State private var assignmentToDelete: Assignment?
     /// Bumped on bookmark store changes — the assignment cards show bookmark
     /// count capsules, and relationship-array mutations from the workspace
@@ -61,6 +63,16 @@ struct DocumentsHomeView: View {
                                             .buttonStyle(.pressable)
                                             .hoverLift()
                                             .staggeredAppear(index: index)
+                                            // Hold the folder to delete it —
+                                            // the shelf is the only place a
+                                            // class can be removed.
+                                            .contextMenu {
+                                                Button(role: .destructive) {
+                                                    folderToDelete = folder
+                                                } label: {
+                                                    Label("Delete Class Folder…", systemImage: "trash")
+                                                }
+                                            }
                                             .accessibilityIdentifier("folderCard-\(folder.name)")
                                         }
                                     }
@@ -133,6 +145,38 @@ struct DocumentsHomeView: View {
         } message: {
             Text("The assignment, its student papers, and all marks are permanently deleted.")
         }
+        .confirmationDialog(
+            "Delete “\(folderToDelete?.name ?? "")”?",
+            isPresented: folderDeleteDialogPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Folder", role: .destructive) {
+                if let folder = folderToDelete {
+                    delete(folder)
+                }
+            }
+        } message: {
+            Text("The class folder and every assignment inside it — papers, marks, and highlights — are permanently deleted. Files in Google Drive are left untouched.")
+        }
+    }
+
+    private var folderDeleteDialogPresented: Binding<Bool> {
+        Binding(
+            get: { folderToDelete != nil },
+            set: { if !$0 { folderToDelete = nil } }
+        )
+    }
+
+    /// Deleting a class takes its assignments with it: SwiftData cascades the
+    /// records, so their paper folders on disk are removed here — nothing
+    /// will ever point at them again.
+    private func delete(_ folder: ClassFolder) {
+        for assignment in folder.assignments {
+            FileStorageManager.shared.removeAssignment(assignment.id)
+        }
+        modelContext.delete(folder)
+        try? modelContext.save()
+        MAHaptic.fire(.warning)
     }
 
     private var deleteDialogPresented: Binding<Bool> {

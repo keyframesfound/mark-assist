@@ -37,6 +37,7 @@ struct NewAssignmentWizardSheet: View {
     @State private var maxTotal: Double = 35
     @State private var markingMode: MarkingMode = .perStudent
     @State private var selectedProfileID: UUID?
+    @FocusState private var maxTotalFocused: Bool
     @Query private var profiles: [MarkingProfile]
     @EnvironmentObject private var activeProfile: ActiveProfileStore
 
@@ -434,6 +435,15 @@ struct NewAssignmentWizardSheet: View {
 
     /// Two side-by-side cards: mark whole papers, or mark one question across
     /// the class. Sits between the scoring field and the AI marking profile.
+    /// Keeps a typed total inside the valid range, to one decimal place.
+    /// Applied when the field loses focus (and again when the assignment is
+    /// created), never mid-keystroke.
+    private func clampMarks(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
+        let rounded = (value * 10).rounded() / 10
+        return min(max(rounded, 1), 500)
+    }
+
     private func markingModeOption(_ mode: MarkingMode) -> some View {
         let selected = markingMode == mode
         return Button {
@@ -480,17 +490,31 @@ struct NewAssignmentWizardSheet: View {
                 TextField("Assignment Title", text: $title)
             }
             Section {
-                Stepper(value: $maxTotal, in: 1...500, step: 0.5) {
-                    HStack {
-                        Text("Max Total")
-                        Spacer()
-                        Text(Format.mark(maxTotal))
-                            .font(.maScore(15))
-                            .foregroundStyle(MAColor.primary)
-                    }
+                HStack {
+                    Text("Max Total")
+                    Spacer()
+                    TextField("Max Total", value: $maxTotal, format: .number)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .font(.maScore(15))
+                        .monospacedDigit()
+                        .foregroundStyle(MAColor.primary)
+                        .frame(maxWidth: 110)
+                        .focused($maxTotalFocused)
+                        .onChange(of: maxTotalFocused) { _, focused in
+                            // Only tidy the value once the field is done —
+                            // clamping mid-typing would fight the keyboard.
+                            if !focused { maxTotal = clampMarks(maxTotal) }
+                        }
+                        .accessibilityLabel("Max Total")
+                        .accessibilityIdentifier("maxTotalField")
                 }
             } header: {
                 Text("Scoring")
+            } footer: {
+                Text("Type the paper's total — half marks are fine.")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.onSurfaceVariant)
             }
             Section {
                 HStack(spacing: 10) {
@@ -552,7 +576,7 @@ struct NewAssignmentWizardSheet: View {
               let schemeID = schemeFileID,
               let blankID = blankFileID else { return }
 
-        let assignment = Assignment(title: trimmed, maxTotal: maxTotal)
+        let assignment = Assignment(title: trimmed, maxTotal: clampMarks(maxTotal))
         assignment.markingMode = markingMode
         assignment.profile = profiles.first { $0.id == selectedProfileID }
         assignment.classFolder = folder

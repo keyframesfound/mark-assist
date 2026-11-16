@@ -21,6 +21,7 @@ struct AssignmentEditorSheet: View {
     @State private var maxTotal: Double = 35
     @State private var selectedProfileID: UUID?
     @FocusState private var titleFocused: Bool
+    @FocusState private var maxTotalFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -33,19 +34,27 @@ struct AssignmentEditorSheet: View {
                 }
 
                 Section {
-                    Stepper(value: $maxTotal, in: 1...500, step: 0.5) {
-                        HStack {
-                            Text("Max Total")
-                            Spacer()
-                            Text(Format.mark(maxTotal))
-                                .font(.maScore(15))
-                                .foregroundStyle(MAColor.primary)
-                        }
+                    HStack {
+                        Text("Max Total")
+                        Spacer()
+                        TextField("Max Total", value: $maxTotal, format: .number)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .font(.maScore(15))
+                            .monospacedDigit()
+                            .foregroundStyle(MAColor.primary)
+                            .frame(maxWidth: 110)
+                            .focused($maxTotalFocused)
+                            .onChange(of: maxTotalFocused) { _, focused in
+                                if !focused { maxTotal = clamped(maxTotal) }
+                            }
+                            .accessibilityLabel("Max Total")
+                            .accessibilityIdentifier("maxTotalField")
                     }
                 } header: {
                     Text("Scoring")
                 } footer: {
-                    Text("Supports half marks.")
+                    Text("Type the paper's total — half marks are fine.")
                 }
 
                 Section {
@@ -97,20 +106,28 @@ struct AssignmentEditorSheet: View {
         }
     }
 
+    /// Keeps a typed total inside the valid range, to one decimal place.
+    private func clamped(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
+        let rounded = (value * 10).rounded() / 10
+        return min(max(rounded, 1), 500)
+    }
+
     private func save() {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         let profile = profiles.first { $0.id == selectedProfileID }
+        let total = clamped(maxTotal)
 
         switch mode {
         case .create(let folder):
-            let assignment = Assignment(title: trimmed, maxTotal: maxTotal)
+            let assignment = Assignment(title: trimmed, maxTotal: total)
             assignment.profile = profile
             folder.assignments.append(assignment)
             MAHaptic.fire(.light)
         case .edit(let assignment):
             assignment.title = trimmed
-            assignment.maxTotal = maxTotal
+            assignment.maxTotal = total
             assignment.profile = profile
         }
         dismiss()

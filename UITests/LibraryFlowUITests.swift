@@ -521,6 +521,38 @@ final class LibraryFlowUITests: XCTestCase {
         )
         shot(app, "14b2-sidebar-highlights")
 
+        // The divider tracks the finger: dragging it left widens the sidebar
+        // and the paper gives up the space. The handle reports its width, so
+        // the drag can be checked without guessing at layout frames (XCUITest
+        // also doesn't deliver every point of a synthesized drag).
+        let handle = app.descendants(matching: .any).matching(identifier: "referenceResizeHandle").firstMatch
+        if handle.waitForExistence(timeout: 4) {
+            let widthBefore = Int((handle.value as? String ?? "").prefix(while: \.isNumber)) ?? 0
+            XCTAssertGreaterThan(widthBefore, 200, "Divider should report the sidebar width")
+            let handleFrame = settledFrame(of: handle)
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: handleFrame.midX, dy: handleFrame.midY))
+                .press(
+                    forDuration: 0.1,
+                    thenDragTo: origin.withOffset(CGVector(dx: handleFrame.midX - 70, dy: handleFrame.midY)),
+                    withVelocity: .slow,
+                    thenHoldForDuration: 0.25
+                )
+            sleep(1)
+            let widthAfter = Int((handle.value as? String ?? "").prefix(while: \.isNumber)) ?? 0
+            XCTAssertGreaterThan(widthAfter, widthBefore + 30,
+                                 "Dragging the divider left should widen the sidebar")
+            XCTAssertLessThan(widthAfter, widthBefore + 90,
+                              "The sidebar should widen by roughly the drag distance, not drift")
+
+            // Widening must not push the drawer's own chrome off the screen.
+            let drawerClose = app.buttons["Hide reference sidebar"]
+            XCTAssertTrue(drawerClose.waitForExistence(timeout: 4), "Drawer ✕ should survive the resize")
+            XCTAssertLessThanOrEqual(drawerClose.frame.maxX, app.frame.width + 1,
+                                     "The drawer ✕ should stay on screen — the sidebar overflowed")
+            shot(app, "14b2b-sidebar-resized")
+        }
+
         // A question row jumps to the answer itself, pinned near the top —
         // not merely to the page it happens to sit on.
         app.buttons["Markings"].tap()
@@ -539,6 +571,19 @@ final class LibraryFlowUITests: XCTestCase {
                                   "Question should land in the upper half of the screen")
             }
             shot(app, "14b3-question-jumped")
+
+            // The row's chevron is a toggle: a second tap folds the reasoning
+            // away instead of leaving it stuck open.
+            XCTAssertTrue(app.staticTexts["Reasoning"].waitForExistence(timeout: 4),
+                          "Opening a row should show its reasoning")
+            pageOneQuestion.tap()
+            sleep(1)
+            XCTAssertFalse(app.staticTexts["Reasoning"].exists,
+                           "Tapping the open row again should collapse it")
+            pageOneQuestion.tap()
+            sleep(1)
+            XCTAssertTrue(app.staticTexts["Reasoning"].waitForExistence(timeout: 4),
+                          "The row should open again on a third tap")
         }
         app.buttons["referenceToggle"].tap()
         sleep(1)
@@ -560,6 +605,21 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(rejectButton.waitForExistence(timeout: 5),
                       "Tapping a confirmed mark should offer to set it rejected")
         shot(app, "14c-settled-bubble")
+
+        // The card carries its own ✕ — dismissing it must not decide anything.
+        let close = app.buttons["closeSettled-1(a)"]
+        XCTAssertTrue(close.waitForExistence(timeout: 4), "Settled card should have a close button")
+        close.tap()
+        sleep(1)
+        XCTAssertFalse(rejectButton.exists, "Closing the card should fold it away")
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 1(a), 2 of 2'")).firstMatch.exists,
+            "Dismissing the card must leave the decision untouched"
+        )
+
+        settledBadge.tap()
+        XCTAssertTrue(rejectButton.waitForExistence(timeout: 5), "The card should reopen")
         rejectButton.tap()
         sleep(1)
 
@@ -854,6 +914,20 @@ final class LibraryFlowUITests: XCTestCase {
         let questionMode = app.buttons["markingMode-per_question"]
         XCTAssertTrue(questionMode.waitForExistence(timeout: 4), "Marking-order choice should sit above AI Marking")
         questionMode.tap()
+
+        // Max Total is typed, not stepped. Clear the prefilled 35 with
+        // backspaces (double-tap doesn't reliably select on a decimal pad),
+        // then type the new total.
+        let maxField = app.textFields["maxTotalField"]
+        XCTAssertTrue(maxField.waitForExistence(timeout: 4), "Max Total should be a numeric field")
+        maxField.tap()
+        maxField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
+        maxField.typeText("42")
+        XCTAssertEqual(maxField.value as? String, "42", "Typed total should replace the previous value")
+        shot(app, "43b-wizard-total-typed")
+        maxField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
+        maxField.typeText("35")
+        XCTAssertEqual(maxField.value as? String, "35", "Field should accept a second edit")
         shot(app, "43-wizard-details")
 
         let create = app.buttons["wizardNext"]
@@ -904,6 +978,47 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "46-drive-synced-paper")
     }
 
+    /// Long-pressing a class folder — on the shelf or in the sidebar — opens
+    /// the delete confirmation, because it takes every assignment inside it.
+    func testLongPressDeletesClassFolder() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        let mathsCard = app.descendants(matching: .any).matching(identifier: "folderCard-S.2 Mathematics (C)").firstMatch
+        XCTAssertTrue(mathsCard.waitForExistence(timeout: 8), "Class folder should sit on the shelf")
+        mathsCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.1)
+
+        let menuDelete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete Class Folder'")).firstMatch
+        XCTAssertTrue(menuDelete.waitForExistence(timeout: 5), "Holding a folder should offer deleting the class")
+        shot(app, "47-folder-context-menu")
+        menuDelete.tap()
+
+        let confirm = app.buttons["Delete Folder"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting a class should ask first")
+        shot(app, "47-folder-delete-confirm")
+        confirm.tap()
+        sleep(1)
+        XCTAssertFalse(mathsCard.exists, "The class folder should be gone from the shelf")
+        shot(app, "47b-folder-deleted")
+
+        // The sidebar's folder icons carry the same action. The rows moved up
+        // when maths went, so press the freshly resolved coordinate.
+        sleep(1)
+        let physicsRow = app.buttons["sidebarClass-S.4 Physics (A)"]
+        XCTAssertTrue(physicsRow.waitForExistence(timeout: 6), "Remaining class should stay in the sidebar")
+        physicsRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.1)
+        let sidebarDelete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete Class Folder'")).firstMatch
+        XCTAssertTrue(sidebarDelete.waitForExistence(timeout: 5), "Sidebar folders should offer the same delete")
+        sidebarDelete.tap()
+        let confirmAgain = app.buttons["Delete Folder"]
+        XCTAssertTrue(confirmAgain.waitForExistence(timeout: 5), "Deleting a class should ask first")
+        confirmAgain.tap()
+        sleep(1)
+        XCTAssertFalse(physicsRow.exists, "The sidebar row should disappear with its class")
+    }
+
     /// Question-by-question review: one screen per question, every student's
     /// page for it stacked, Previous/Next Question instead of students.
     func testQuestionByQuestionReview() throws {
@@ -923,6 +1038,18 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10), "Question mode should walk questions, not students")
         XCTAssertFalse(app.buttons["studentNext"].exists, "Student switcher should be replaced")
         XCTAssertEqual(app.buttons["questionNext"].label, "Next Question")
+
+        // Only the current question's mark is drawn: 1(a) here, and nothing
+        // from 1(b) even though both live on page 1.
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(a)").firstMatch
+                .waitForExistence(timeout: 6),
+            "The current question's marks should show"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(b)").firstMatch.exists,
+            "Other questions' marks should stay off a question-by-question screen"
+        )
         shot(app, "15-question-mode")
 
         // The whole class is on this screen: every student's page for the
@@ -942,6 +1069,15 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(2)
         XCTAssertEqual(app.staticTexts["2 of 8"].exists, true,
                        "Question counter should advance")
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(b)").firstMatch
+                .waitForExistence(timeout: 6),
+            "Next Question should show every student's 1(b) on this screen"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(a)").firstMatch.exists,
+            "The previous question's marks should be gone"
+        )
         shot(app, "15c-next-question")
     }
 

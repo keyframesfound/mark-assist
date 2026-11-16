@@ -122,6 +122,8 @@ struct AISuggestionBadgeView: View {
                     .font(.maScore(15))
                     .foregroundStyle(MAInk.ai)
                     .monospacedDigit()
+
+                dismissButton(identifier: "closeDecision-\(result.questionRef)")
             }
 
             Text(result.aiFeedback)
@@ -236,6 +238,8 @@ struct AISuggestionBadgeView: View {
                     .font(.maScore(15))
                     .foregroundStyle(confirmed ? MAInk.pen : MAColor.outline)
                     .monospacedDigit()
+
+                dismissButton(identifier: "closeSettled-\(result.questionRef)")
             }
 
             if !feedback.isEmpty {
@@ -296,6 +300,26 @@ struct AISuggestionBadgeView: View {
     }
 
     // MARK: Layout + interaction
+
+    /// The card's own ✕ — closes the popup without deciding anything. Both
+    /// cards need one: tapping the mark again is a hidden way out, and the
+    /// teacher shouldn't have to guess it.
+    private func dismissButton(identifier: String) -> some View {
+        Button {
+            MAHaptic.fire(.light)
+            collapse(withPulse: false)
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(MAColor.onSurfaceVariant)
+                .frame(width: 22, height: 22)
+                .background(MAColor.surfaceContainer, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close \(result.questionRef) card")
+        .accessibilityIdentifier(identifier)
+    }
 
     /// Half-width estimate so a mark trailing an answer can't be clipped by
     /// the page edge.

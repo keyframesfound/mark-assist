@@ -14,7 +14,8 @@ The full product plan lives in [`plan.md`](plan.md).
 2. In the app: **Add Work** → sign in → pick the student-work folder → **Next** → pick the
    marking scheme and blank version from Drive → details → **Create**.
 3. Everything imports by itself (download → rasterise → OCR), the rubric is extracted
-   automatically, and marking starts immediately — **Pause/Resume** any time, and
+   automatically, and marking starts immediately — **Pause** flips the banner to
+   **Resume** straight away (papers already in flight finish, no new ones start), and
    **Refresh** re-syncs with Drive (papers and master documents) and continues the pipeline.
 4. When the AI marker finishes, open each student's paper: semitransparent violet marks
    justify each grade at the answer — **accept or decline** (Copilot-style, no manual
@@ -24,10 +25,15 @@ The full product plan lives in [`plan.md`](plan.md).
    to rejected (and back). The assignment screen and the canvas's **Highlights** tab both
    list every bookmark with the reason it was flagged.
 5. Marking order is chosen when the assignment is created: **whole paper** (Previous/Next
-   Student) or **question by question** (Previous/Next Question, one screen per question
-   with every student's page stacked and labelled). The papers stay separate either way —
+   Student) or **question by question** (Previous/Next Question). In question mode one
+   screen holds every student's page for the current question, stacked top to bottom and
+   labelled with the student; only that question's mark is drawn, so next/previous walks
+   the class through 1(a), then 1(b), and so on. The papers stay separate either way —
    each student always exports as their own PDF.
-6. Accepted marks and the teacher's ink are flattened into each student's PDF and pushed
+6. Class folders can be removed by holding one on the Documents shelf or in the sidebar
+   (the confirmation spells out that its assignments go with it; the Drive files are left
+   alone). The wizard's **Max Total** is a typed number rather than a stepper.
+7. Accepted marks and the teacher's ink are flattened into each student's PDF and pushed
    to the linked Drive folder's `Marked/` — debounced a couple of seconds after the last
    decision, and replaced in place rather than duplicated. Suggestions still awaiting a
    decision, rejected questions, and review highlights are never drawn on the PDF.

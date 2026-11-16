@@ -56,13 +56,21 @@ struct ReferenceSidebar: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Picker("", selection: $tab) {
-                ForEach(Tab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+            // A hand-rolled tab strip, not a system segmented Picker: the
+            // system control refuses to compress below its title widths, so
+            // a wide drawer pushed the ✕ off the panel's edge. These segments
+            // share the space evenly and shrink with it.
+            HStack(spacing: 2) {
+                ForEach(Tab.allCases) { item in
+                    tabButton(item)
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .padding(3)
+            .background(
+                MAColor.surfaceContainer,
+                in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+            )
+            .frame(maxWidth: .infinity)
             .accessibilityIdentifier("referenceSidebarTabs")
 
             Button(action: onClose) {
@@ -73,10 +81,37 @@ struct ReferenceSidebar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .fixedSize()
             .accessibilityLabel("Hide reference sidebar")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    private func tabButton(_ item: Tab) -> some View {
+        let selected = tab == item
+        return Button {
+            guard !selected else { return }
+            MAHaptic.fire(.light)
+            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                tab = item
+            }
+        } label: {
+            Text(item.rawValue)
+                .font(.maLabelSM)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .foregroundStyle(selected ? MAColor.onSurface : MAColor.onSurfaceVariant)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(
+                    selected ? MAColor.surfaceLowest : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     // MARK: AI marks — jump question to question
@@ -104,9 +139,18 @@ struct ReferenceSidebar: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Button {
                                 MAHaptic.fire(.light)
-                                onJump(result)
-                                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                                    _ = expanded.insert(result.id)
+                                if expanded.contains(result.id) {
+                                    // Second tap on the same row folds it away
+                                    // again — the chevron is a toggle, not a
+                                    // one-way door.
+                                    withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                                        _ = expanded.remove(result.id)
+                                    }
+                                } else {
+                                    onJump(result)
+                                    withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                                        _ = expanded.insert(result.id)
+                                    }
                                 }
                             } label: {
                                 HStack(spacing: 10) {

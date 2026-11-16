@@ -80,6 +80,11 @@ struct MarkingWorkspaceView: View {
         }
     }
 
+    /// One screen per question: every student's page holding that question,
+    /// stacked top to bottom. Only the current question's mark is drawn on
+    /// each page — the rest of the paper belongs to the other questions, and
+    /// showing them here would just be noise while the class is marked
+    /// question by question.
     private var questionPages: [ReviewPage] {
         guard let spec = currentSpec else { return [] }
         return students.compactMap { student in
@@ -88,8 +93,10 @@ struct MarkingWorkspaceView: View {
             guard let page = student.pages.first(where: { $0.pageIndex == pageIndex }) else { return nil }
             return ReviewPage(
                 page: page,
-                results: student.results.filter { $0.pageIndex == pageIndex },
-                bookmarks: student.bookmarks.filter { $0.pageIndex == pageIndex },
+                results: student.results.filter {
+                    $0.pageIndex == pageIndex && $0.questionRef == spec.questionRef
+                },
+                bookmarks: [],
                 studentLabel: student.studentName
             )
         }
@@ -132,46 +139,64 @@ struct MarkingWorkspaceView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            content
-                .safeAreaInset(edge: .bottom) {
-                    toolStrip
-                }
+        GeometryReader { geo in
+            // The canvas is sized explicitly and the drawer is pinned to the
+            // trailing edge over it. Both are anchored, so neither can be
+            // pushed past the screen edge by the other: widening the drawer
+            // used to shove its own ✕ off the right of the display.
+            let sidebarSpace = drawerPresented ? drawerWidth + Self.resizeHandleWidth : 0
+            ZStack(alignment: .topLeading) {
+                content
+                    .frame(
+                        width: max(geo.size.width - sidebarSpace, 320),
+                        alignment: .leading
+                    )
+                    .safeAreaInset(edge: .bottom) {
+                        toolStrip
+                    }
+                    // Hold the canvas on the leading edge: a ZStack aligned
+                    // trailing would slide the paper under the drawer.
+                    .frame(width: geo.size.width, alignment: .leading)
 
-            if drawerPresented {
-                resizeHandle
-                ReferenceSidebar(
-                    results: sortedResults,
-                    specs: sortedSpecs,
-                    bookmarks: sortedBookmarks,
-                    schemeURL: schemeURL,
-                    onJump: { result in
-                        if isQuestionMode {
-                            if let index = sortedSpecs.firstIndex(where: { $0.questionRef == result.questionRef }) {
-                                questionIndex = index
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                    controller.pageCommands?.scrollToPage(0)
+                if drawerPresented {
+                    HStack(spacing: 0) {
+                        resizeHandle(maxWidth: geo.size.width)
+                        ReferenceSidebar(
+                            results: sortedResults,
+                            specs: sortedSpecs,
+                            bookmarks: sortedBookmarks,
+                            schemeURL: schemeURL,
+                            onJump: { result in
+                                if isQuestionMode {
+                                    if let index = sortedSpecs.firstIndex(where: { $0.questionRef == result.questionRef }) {
+                                        questionIndex = index
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                            controller.pageCommands?.scrollToPage(0)
+                                        }
+                                    }
+                                } else {
+                                    controller.pageCommands?.scrollToQuestion(
+                                        pageIndex: result.pageIndex,
+                                        anchorY: result.anchorY
+                                    )
                                 }
-                            }
-                        } else {
-                            controller.pageCommands?.scrollToQuestion(
-                                pageIndex: result.pageIndex,
-                                anchorY: result.anchorY
-                            )
-                        }
-                    },
-                    onJumpToBookmark: { bookmark in
-                        controller.pageCommands?.scrollToBookmark(bookmark)
-                    },
-                    onClose: { drawerPresented = false }
-                )
-                .frame(width: drawerWidth)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .move(edge: .trailing).combined(with: .opacity)
-                )
+                            },
+                            onJumpToBookmark: { bookmark in
+                                controller.pageCommands?.scrollToBookmark(bookmark)
+                            },
+                            onClose: { drawerPresented = false }
+                        )
+                        .frame(width: drawerWidth)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .trailing).combined(with: .opacity)
+                    )
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .background(MAColor.surfaceLow)
         .navigationBarTitleDisplayMode(.inline)
@@ -445,25 +470,41 @@ struct MarkingWorkspaceView: View {
 
     /// Drag handle between the paper and the sidebar. Dragging left widens
     /// the sidebar (and shrinks the paper), dragging right gives it back.
-    private var resizeHandle: some View {
-        ZStack {
-            Color.clear
+    ///
+    /// The drag itself is a UIKit pan (`ResizeHandleSurface`): a SwiftUI
+    /// drag restarted its translation whenever the width change re-rendered
+    /// the handle, so the divider moved at about half the finger's distance.
+    /// The paper debounces its own reflow, so the drag never re-renders a
+    /// page mid-gesture.
+    /// Width of the grab strip between paper and drawer.
+    private static let resizeHandleWidth: CGFloat = 22
+
+    private func resizeHandle(maxWidth: CGFloat) -> some View {
+        // Never let the drawer eat the canvas: cap it at 720, and leave at
+        // least 320 for the paper.
+        let ceiling = min(720, max(280, maxWidth - 320 - Self.resizeHandleWidth))
+        return ResizeHandleSurface(
+            onBegan: { drawerDragBase = drawerWidth },
+            onChanged: { translationX in
+                let base = drawerDragBase ?? drawerWidth
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    drawerWidth = min(max(base - translationX, 280), ceiling)
+                }
+            },
+            onEnded: { drawerDragBase = nil }
+        )
+        .frame(width: Self.resizeHandleWidth)
+        .overlay {
             Capsule()
                 .fill(MAColor.outlineVariant.opacity(0.65))
                 .frame(width: 4, height: 48)
+                .allowsHitTesting(false)
         }
-        .frame(width: 16)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture()
-                .onChanged { value in
-                    let base = drawerDragBase ?? drawerWidth
-                    if drawerDragBase == nil { drawerDragBase = drawerWidth }
-                    drawerWidth = min(max(base - value.translation.width, 280), 720)
-                }
-                .onEnded { _ in drawerDragBase = nil }
-        )
+        .animation(nil, value: drawerWidth)
         .accessibilityLabel("Resize reference sidebar")
+        .accessibilityValue("\(Int(drawerWidth)) points")
         .accessibilityIdentifier("referenceResizeHandle")
     }
 
