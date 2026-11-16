@@ -300,8 +300,15 @@ final class GoogleDriveService {
         for page in submission.pages {
             submission.pages.removeAll { $0.id == page.id }
         }
-        let images = try PDFProcessingService.shared.rasterizePages(of: pdfURL)
-        for (index, image) in images.enumerated() {
+        // One page at a time: render, store, record, release. A class import
+        // no longer holds every page image in memory.
+        let pageCount = PDFProcessingService.shared.pageCount(of: pdfURL)
+        for index in 0..<pageCount {
+            guard let image = PDFProcessingService.shared.rasterizePage(
+                of: pdfURL,
+                index: index,
+                longEdge: PDFProcessingService.storedLongEdge
+            ) else { continue }
             let relative = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
             try PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
             let page = SubmissionPage(
@@ -321,8 +328,13 @@ final class GoogleDriveService {
         submission.errorMessage = nil
         _ = isUpdate
 
-        Task {
-            let ocrResults = (try? await LocalOCRService.shared.recognizePages(images)) ?? []
+        // Recognition runs off the main actor at a higher resolution than the
+        // stored pages, one page at a time.
+        Task.detached(priority: .utility) {
+            let ocrResults = (try? await LocalOCRService.shared.recognizePages(
+                ofPDFAt: pdfURL,
+                pageCount: pageCount
+            )) ?? []
             try? LocalOCRService.shared.save(ocrResults, directory: dir)
         }
     }

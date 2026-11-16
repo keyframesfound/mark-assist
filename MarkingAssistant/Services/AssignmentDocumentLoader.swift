@@ -58,22 +58,25 @@ enum AssignmentDocumentLoader {
         try data.write(to: destination, options: .atomic)
 
         let pageCount = PDFProcessingService.shared.pageCount(of: destination)
-        let images = try PDFProcessingService.shared.rasterizePages(of: destination)
 
         // Replace stored page images.
         let imageFiles = (try? FileManager.default.contentsOfDirectory(at: masterDir, includingPropertiesForKeys: nil)) ?? []
         for item in imageFiles where item.pathExtension.lowercased() == "jpg" {
             try? FileManager.default.removeItem(at: item)
         }
-        for (index, image) in images.enumerated() {
+
+        // OCR now so the AI payload is ready later (also powers the rubric
+        // job). Pages are handled one at a time: recognised at handwriting
+        // resolution, stored at payload resolution, then released.
+        let ocrResults = try await LocalOCRService.shared.recognizePages(
+            ofPDFAt: destination,
+            pageCount: pageCount
+        ) { index, image, _ in
             try PDFProcessingService.shared.saveJPEG(
                 image,
                 toRelative: "Assignments/\(assignment.id.uuidString)/master/\(kind.directoryName)/page_\(index).jpg"
             )
         }
-
-        // OCR now so the AI payload is ready later (also powers the rubric job).
-        let ocrResults = try await LocalOCRService.shared.recognizePages(images)
         try LocalOCRService.shared.save(ocrResults, directory: masterDir)
 
         await MainActor.run {

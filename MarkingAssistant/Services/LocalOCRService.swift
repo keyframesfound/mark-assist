@@ -15,6 +15,10 @@ struct OCRPageResult: Codable, Hashable {
     let pageIndex: Int
     let blocks: [OCRTextBlock]
     let fullText: String
+    /// Mean Vision confidence for the page (0…1). Nil on results written
+    /// before this was recorded. Low values flag handwriting the recogniser
+    /// struggled with — a page not to trust for auto-marking.
+    var meanConfidence: Double?
 }
 
 /// On-device Vision OCR that assists the AI with exact page text and coordinates.
@@ -38,7 +42,11 @@ final class LocalOCRService {
             }
             request.recognitionLevel = .accurate
             request.recognitionLanguages = ["en-US", "zh-Hant"]
-            request.usesLanguageCorrection = true
+            // Off on purpose: language correction snaps handwriting toward
+            // dictionary words, which on maths work turns digits, operators
+            // and "x" into plausible English. Raw candidates are better for a
+            // marking prompt.
+            request.usesLanguageCorrection = false
 
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             DispatchQueue.global(qos: .userInitiated).async {
@@ -51,6 +59,7 @@ final class LocalOCRService {
         }
 
         var blocks: [OCRTextBlock] = []
+        var confidences: [Float] = []
         for observation in observations {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let box = observation.boundingBox // bottom-left origin, normalized
@@ -61,17 +70,74 @@ final class LocalOCRService {
                 width: Double(box.width),
                 height: Double(box.height)
             ))
+            confidences.append(candidate.confidence)
         }
         blocks.sort { $0.y < $1.y }
         let fullText = blocks.map(\.text).joined(separator: "\n")
-        return OCRPageResult(pageIndex: pageIndex, blocks: blocks, fullText: fullText)
+        let meanConfidence = confidences.isEmpty
+            ? 0
+            : Double(confidences.reduce(0, +)) / Double(confidences.count)
+        return OCRPageResult(
+            pageIndex: pageIndex,
+            blocks: blocks,
+            fullText: fullText,
+            meanConfidence: meanConfidence
+        )
     }
 
     /// Runs OCR over a list of page images, returning results in page order.
+    /// Demo/seed data uses this — it already holds the images for saving.
     func recognizePages(_ images: [UIImage]) async throws -> [OCRPageResult] {
         var results: [OCRPageResult] = []
         for (index, image) in images.enumerated() {
             results.append(try await recognizeText(in: image, pageIndex: index))
+        }
+        return results
+    }
+
+    /// OCRs a PDF one page at a time.
+    ///
+    /// Each page is rendered at `ocrLongEdge` for recognition, then handed to
+    /// `handlePage` at storage size (when a handler is supplied). Only that one
+    /// page is alive at any moment — a 30-script import no longer holds the
+    /// whole class in memory, and the extra recognition pixels are discarded
+    /// before the next page starts.
+    ///
+    /// Returns the OCR results so the caller can persist them once at the end.
+    @discardableResult
+    func recognizePages(
+        ofPDFAt url: URL,
+        pageCount: Int,
+        ocrLongEdge: CGFloat = PDFProcessingService.ocrLongEdge,
+        storedLongEdge: CGFloat = PDFProcessingService.storedLongEdge,
+        handlePage: ((Int, UIImage, OCRPageResult) throws -> Void)? = nil
+    ) async throws -> [OCRPageResult] {
+        var results: [OCRPageResult] = []
+        for index in 0..<pageCount {
+            let started = CFAbsoluteTimeGetCurrent()
+            guard let page = PDFProcessingService.shared.rasterizePage(
+                of: url,
+                index: index,
+                longEdge: ocrLongEdge
+            ) else { continue }
+
+            let ocr = try await recognizeText(in: page, pageIndex: index)
+            if let handlePage {
+                let stored = PDFProcessingService.shared.downscaled(page, longEdge: storedLongEdge)
+                try handlePage(index, stored, ocr)
+            }
+            results.append(ocr)
+
+            let ms = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
+            NSLog(
+                "OCR page=%d px=%dx%d ms=%d conf=%.2f",
+                index,
+                Int(page.size.width),
+                Int(page.size.height),
+                ms,
+                ocr.meanConfidence ?? -1
+            )
+            // `page` and `stored` fall out of scope here: one page in memory.
         }
         return results
     }

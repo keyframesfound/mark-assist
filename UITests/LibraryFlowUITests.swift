@@ -851,6 +851,7 @@ final class LibraryFlowUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-resetStore", "-seedDemoData", "-mockDrive", "-mockMarking", "-uiTesting"]
         app.launch()
+        settleLaunch(app)
 
         // Documents home -> maths class grid -> Add Work.
         let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
@@ -958,12 +959,13 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(studentCard.waitForExistence(timeout: 8), "Marked student should be listed")
         studentCard.tap()
 
-        // Question mode: the top bar walks questions, and the canvas shows
-        // one page per student for the current question.
+        // Question mode: the bar walks the question and the class, and the
+        // canvas shows one student's page for the current question.
         let nextQuestion = app.buttons["questionNext"]
         XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10),
-                      "Question mode should swap Previous/Next Student for Previous/Next Question")
-        XCTAssertFalse(app.buttons["studentNext"].exists, "Student switcher should be gone in question mode")
+                      "Question mode should expose question navigation")
+        XCTAssertTrue(app.buttons["studentNext"].exists,
+                      "Students are still walked inside each question")
         nextQuestion.tap()
         sleep(2)
         shot(app, "46-question-mode")
@@ -1025,6 +1027,51 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertFalse(physicsRow.exists, "The sidebar row should disappear with its class")
     }
 
+    /// Format menu: Select Items, Grid/List, and the sort order.
+    func testFormatMenuChangesLayoutAndSelection() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        let format = app.buttons["libraryFormat"]
+        XCTAssertTrue(format.waitForExistence(timeout: 8), "Format should sit beside New")
+        format.tap()
+        XCTAssertTrue(app.buttons["Select Items"].waitForExistence(timeout: 5),
+                      "Format should offer Select Items")
+        XCTAssertTrue(app.buttons["Date Created"].exists)
+        XCTAssertTrue(app.buttons["Last Modified"].exists)
+        XCTAssertTrue(app.buttons["Name"].exists)
+        XCTAssertTrue(app.buttons["Type"].exists)
+        shot(app, "49-format-menu")
+
+        // Grid -> List.
+        app.buttons["List"].tap()
+        XCTAssertTrue(app.buttons["folderRow-S.4 Physics (A)"].waitForExistence(timeout: 5),
+                      "List mode should show class rows")
+        XCTAssertTrue(app.buttons["assignmentRow-HW 3 — Newton's Laws"].exists,
+                      "List mode should show paper rows")
+        shot(app, "49b-library-list")
+
+        // Selection works in list mode too.
+        format.tap()
+        app.buttons["Select Items"].tap()
+        XCTAssertTrue(app.buttons["librarySelectionBar"].waitForExistence(timeout: 5),
+                      "Select Items should show the selection bar")
+        app.buttons["folderRow-S.4 Physics (A)"].tap()
+        XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 3),
+                      "Tapping a row should select it")
+        shot(app, "49c-selecting")
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.buttons["librarySelectionBar"].exists, "Done should leave Select mode")
+
+        // Back to Grid for the rest of the suite.
+        format.tap()
+        app.buttons["Grid"].tap()
+        XCTAssertTrue(app.buttons["folderActions-S.4 Physics (A)"].waitForExistence(timeout: 5),
+                      "Grid mode should restore the card captions")
+    }
+
     /// The name under a card is the menu handle: tapping it opens the dark
     /// actions menu, and deleting from there asks in a centred dialog.
     func testDocumentMenusOpenFromCaption() throws {
@@ -1067,8 +1114,9 @@ final class LibraryFlowUITests: XCTestCase {
                       "Cancelling should keep the paper")
     }
 
-    /// Question-by-question review: one screen per question, every student's
-    /// page for it stacked, Previous/Next Question instead of students.
+    /// Question-by-question review: the class is marked one question at a
+    /// time — every student's 1(a), then the next question from the top of the
+    /// class — with one whole page on screen.
     func testQuestionByQuestionReview() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting", "-questionModeDemo"]
@@ -1083,9 +1131,10 @@ final class LibraryFlowUITests: XCTestCase {
         chanCard.tap()
 
         let nextQuestion = app.buttons["questionNext"]
-        XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10), "Question mode should walk questions, not students")
-        XCTAssertFalse(app.buttons["studentNext"].exists, "Student switcher should be replaced")
+        XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10), "Question mode should walk questions")
         XCTAssertEqual(app.buttons["questionNext"].label, "Next Question")
+        XCTAssertTrue(app.buttons["studentNext"].exists,
+                      "The class is walked within each question")
 
         // Only the current question's mark is drawn: 1(a) here, and nothing
         // from 1(b) even though both live on page 1.
@@ -1100,27 +1149,35 @@ final class LibraryFlowUITests: XCTestCase {
         )
         shot(app, "15-question-mode")
 
-        // The whole class is on this screen: every student's page for the
-        // current question is stacked, each labelled with its student.
-        XCTAssertTrue(app.staticTexts["Chan Tai Man"].waitForExistence(timeout: 6))
-        app.swipeUp()
-        app.swipeUp()
-        sleep(1)
+        // One whole page: this student's 1(a). Next Student keeps the question
+        // and swaps the paper underneath it.
+        XCTAssertTrue(app.staticTexts["1 of 7"].waitForExistence(timeout: 6),
+                      "The question pass starts at the first paper")
+        XCTAssertTrue(app.staticTexts["Chan Tai Man"].firstMatch.exists,
+                      "The student on screen should be named")
+        app.buttons["studentNext"].tap()
+        sleep(2)
         XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label == 'Wong Siu Ling'")).firstMatch.exists ||
-            app.staticTexts.matching(NSPredicate(format: "label == 'Lee Ka Ho'")).firstMatch.exists,
-            "Stacking should continue with the next student's page"
+            app.staticTexts.matching(NSPredicate(format: "label == 'Cheung Wing Yan'")).firstMatch
+                .waitForExistence(timeout: 6),
+            "Next Student should swap the paper without leaving the question"
         )
-        shot(app, "15b-question-stack")
+        XCTAssertTrue(app.staticTexts["2 of 7"].exists, "The student counter should advance")
+        shot(app, "15b-question-next-student")
 
+        // Next question restarts at the top of the class.
         nextQuestion.tap()
         sleep(2)
-        XCTAssertEqual(app.staticTexts["2 of 8"].exists, true,
-                       "Question counter should advance")
+        XCTAssertTrue(app.staticTexts["Q 2 of 8"].exists, "Question counter should advance")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label == 'Chan Tai Man'")).firstMatch
+                .waitForExistence(timeout: 6),
+            "A new question should start from the first student"
+        )
         XCTAssertTrue(
             app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(b)").firstMatch
                 .waitForExistence(timeout: 6),
-            "Next Question should show every student's 1(b) on this screen"
+            "The next question's marks should be the ones on screen"
         )
         XCTAssertFalse(
             app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(a)").firstMatch.exists,

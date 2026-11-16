@@ -16,6 +16,13 @@ struct MarkingAssistantApp: App {
         if ProcessInfo.processInfo.arguments.contains("-resetStore") {
             Self.removeDefaultStore()
         }
+        if ProcessInfo.processInfo.arguments.contains("-uiTesting") {
+            // View-option choices persist between launches, so a test that
+            // left the library in List mode would leak into the next one.
+            for key in ["libraryLayout", "librarySortField", "librarySortAscending"] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
         do {
             container = try ModelContainer(
                 for: MarkingProfile.self, ClassFolder.self, Assignment.self,

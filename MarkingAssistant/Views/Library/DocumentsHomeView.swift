@@ -21,15 +21,56 @@ struct DocumentsHomeView: View {
     /// don't invalidate this view's Observation on their own.
     @State private var bookmarkRevision = 0
 
+    // Format menu choices, remembered between launches.
+    @AppStorage("libraryLayout") private var layoutRaw = LibraryLayout.grid.rawValue
+    @AppStorage("librarySortField") private var sortFieldRaw = LibrarySortField.dateCreated.rawValue
+    @AppStorage("librarySortAscending") private var sortAscending = false
+
+    // Select Items mode.
+    @State private var selecting = false
+    @State private var selectedFolders: Set<UUID> = []
+    @State private var selectedAssignments: Set<UUID> = []
+
+    private var layout: LibraryLayout {
+        LibraryLayout(rawValue: layoutRaw) ?? .grid
+    }
+
+    private var sortField: LibrarySortField {
+        LibrarySortField(rawValue: sortFieldRaw) ?? .dateCreated
+    }
+
     private var looseAssignments: [Assignment] {
         assignments.filter { $0.classFolder == nil }
     }
 
     /// The shelf: every class folder, quick-jump cards.
-    /// The stream below: every assignment, newest first — the App-Store
+    /// The stream below: every assignment in the chosen order — the App-Store
     /// "everything one tap away" home.
     private var recentWork: [Assignment] {
-        assignments.sorted { $0.createdAt > $1.createdAt }
+        assignments.sorted { lhs, rhs in
+            let order = compare(lhs, rhs)
+            if order == .orderedSame {
+                return lhs.createdAt > rhs.createdAt
+            }
+            return sortAscending ? order == .orderedAscending : order == .orderedDescending
+        }
+    }
+
+    private func compare(_ lhs: Assignment, _ rhs: Assignment) -> ComparisonResult {
+        switch sortField {
+        case .dateCreated:
+            return lhs.createdAt.compare(rhs.createdAt)
+        case .lastModified:
+            let lhsDate = lhs.lastSyncedAt ?? lhs.createdAt
+            let rhsDate = rhs.lastSyncedAt ?? rhs.createdAt
+            return lhsDate.compare(rhsDate)
+        case .name:
+            return lhs.title.localizedStandardCompare(rhs.title)
+        case .type:
+            let lhsType = lhs.classFolder?.name ?? ""
+            let rhsType = rhs.classFolder?.name ?? ""
+            return lhsType.localizedStandardCompare(rhsType)
+        }
     }
 
     var body: some View {
@@ -49,41 +90,26 @@ struct DocumentsHomeView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 sectionHeader("Classes", count: classFolders.count)
                                     .padding(.horizontal, 28)
-                                // The shelf scrolls edge-to-edge; its inner
-                                // padding aligns cards with the page margins.
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(alignment: .top, spacing: 18) {
-                                        ForEach(Array(classFolders.enumerated()), id: \.element.id) { index, folder in
-                                            VStack(alignment: .leading, spacing: 12) {
-                                                NavigationLink {
-                                                    ClassGridView(folder: folder)
-                                                } label: {
-                                                    FolderGlyphView(
-                                                        color: Color(hex: folder.colorHex),
-                                                        hasPapers: !folder.assignments.isEmpty,
-                                                        height: 108
-                                                    )
-                                                }
-                                                .buttonStyle(.pressable)
-                                                .hoverLift()
-                                                .accessibilityIdentifier("folderCard-\(folder.name)")
-
-                                                // The name under the card is the
-                                                // menu handle: tapping it opens
-                                                // the class's actions.
-                                                DocumentCaptionButton(
-                                                    title: folder.name,
-                                                    subtitle: folder.cardSubtitle,
-                                                    actions: folderActions(folder),
-                                                    accessibilityID: "folderActions-\(folder.name)"
-                                                )
+                                if layout == .grid {
+                                    // The shelf scrolls edge-to-edge; its inner
+                                    // padding aligns cards with the page margins.
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(alignment: .top, spacing: 18) {
+                                            ForEach(Array(classFolders.enumerated()), id: \.element.id) { index, folder in
+                                                folderGridItem(folder)
+                                                    .staggeredAppear(index: index)
                                             }
-                                            .frame(width: 160, alignment: .leading)
-                                            .staggeredAppear(index: index)
+                                        }
+                                        .padding(.horizontal, 28)
+                                        .padding(.vertical, 4)
+                                    }
+                                } else {
+                                    LazyVStack(spacing: 10) {
+                                        ForEach(classFolders) { folder in
+                                            folderListRow(folder)
                                         }
                                     }
                                     .padding(.horizontal, 28)
-                                    .padding(.vertical, 4)
                                 }
                             }
                         }
@@ -91,16 +117,25 @@ struct DocumentsHomeView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             sectionHeader("Recent Work", count: recentWork.count)
                                 .padding(.horizontal, 28)
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 168, maximum: 184), spacing: 22)],
-                                spacing: 28
-                            ) {
-                                ForEach(Array(recentWork.enumerated()), id: \.element.id) { index, assignment in
-                                    assignmentCell(assignment)
-                                        .staggeredAppear(index: index)
+                            if layout == .grid {
+                                LazyVGrid(
+                                    columns: [GridItem(.adaptive(minimum: 168, maximum: 184), spacing: 22)],
+                                    spacing: 28
+                                ) {
+                                    ForEach(Array(recentWork.enumerated()), id: \.element.id) { index, assignment in
+                                        assignmentCell(assignment)
+                                            .staggeredAppear(index: index)
+                                    }
                                 }
+                                .padding(.horizontal, 28)
+                            } else {
+                                LazyVStack(spacing: 10) {
+                                    ForEach(recentWork) { assignment in
+                                        assignmentListRow(assignment)
+                                    }
+                                }
+                                .padding(.horizontal, 28)
                             }
-                            .padding(.horizontal, 28)
                         }
                     }
                     .padding(.top, 4)
@@ -129,7 +164,38 @@ struct DocumentsHomeView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                newMenu
+                HStack(spacing: 10) {
+                    LibraryFormatButton(
+                        layout: Binding(
+                            get: { layout },
+                            set: { layoutRaw = $0.rawValue }
+                        ),
+                        sortField: Binding(
+                            get: { sortField },
+                            set: { sortFieldRaw = $0.rawValue }
+                        ),
+                        ascending: $sortAscending,
+                        onSelectItems: startSelecting
+                    )
+                    newMenu
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                LibrarySelectionBar(
+                    count: selectionCount,
+                    onSelectAll: selectAll,
+                    onDelete: deleteSelection,
+                    onDone: endSelecting
+                )
+            }
+        }
+        .onChange(of: shell.deleteRequest == nil) { _, isNil in
+            // The confirmation finished (deleted or cancelled): leave Select
+            // mode rather than leaving cards selected against new data.
+            if isNil, selecting {
+                endSelecting()
             }
         }
         .sheet(item: $wizardFolder) { folder in
@@ -199,20 +265,76 @@ struct DocumentsHomeView: View {
         .accessibilityIdentifier("libraryNew")
     }
 
+    // MARK: Cards
+
+    private func folderGridItem(_ folder: ClassFolder) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
+                if selecting {
+                    Button {
+                        toggle(folder)
+                    } label: {
+                        folderGlyph(folder)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        ClassGridView(folder: folder)
+                    } label: {
+                        folderGlyph(folder)
+                    }
+                    .buttonStyle(.pressable)
+                    .hoverLift()
+                }
+            }
+            .accessibilityIdentifier("folderCard-\(folder.name)")
+
+            // The name under the card is the menu handle: tapping it opens
+            // the class's actions.
+            DocumentCaptionButton(
+                title: folder.name,
+                subtitle: folder.cardSubtitle,
+                actions: folderActions(folder),
+                accessibilityID: "folderActions-\(folder.name)"
+            )
+        }
+        .frame(width: 160, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            if selecting {
+                LibrarySelectionBadge(isSelected: selectedFolders.contains(folder.id))
+            }
+        }
+    }
+
+    private func folderGlyph(_ folder: ClassFolder) -> some View {
+        FolderGlyphView(
+            color: Color(hex: folder.colorHex),
+            hasPapers: !folder.assignments.isEmpty,
+            height: 108
+        )
+    }
+
     private func assignmentCell(_ assignment: Assignment) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ZStack(alignment: .topTrailing) {
-                NavigationLink {
-                    AssignmentDetailGridView(assignment: assignment)
-                } label: {
-                    PaperGlyphView(
-                        image: AssignmentThumbnails.firstPage(for: assignment),
-                        width: 144
-                    )
-                    .frame(maxWidth: .infinity)
+                Group {
+                    if selecting {
+                        Button {
+                            toggle(assignment)
+                        } label: {
+                            assignmentGlyph(assignment)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        NavigationLink {
+                            AssignmentDetailGridView(assignment: assignment)
+                        } label: {
+                            assignmentGlyph(assignment)
+                        }
+                        .buttonStyle(.pressable)
+                        .hoverLift()
+                    }
                 }
-                .buttonStyle(.pressable)
-                .hoverLift()
                 .accessibilityIdentifier("assignmentCard-\(assignment.title)")
 
                 favoriteButton(assignment)
@@ -225,6 +347,162 @@ struct DocumentsHomeView: View {
                 accessibilityID: "assignmentActions-\(assignment.title)"
             )
         }
+        .overlay(alignment: .topLeading) {
+            if selecting {
+                LibrarySelectionBadge(isSelected: selectedAssignments.contains(assignment.id))
+            }
+        }
+    }
+
+    private func assignmentGlyph(_ assignment: Assignment) -> some View {
+        PaperGlyphView(
+            image: AssignmentThumbnails.firstPage(for: assignment),
+            width: 144
+        )
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: List rows
+
+    private func folderListRow(_ folder: ClassFolder) -> some View {
+        HStack(spacing: 12) {
+            Group {
+                if selecting {
+                    Button {
+                        toggle(folder)
+                    } label: {
+                        folderRowContent(folder)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        ClassGridView(folder: folder)
+                    } label: {
+                        folderRowContent(folder)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .accessibilityIdentifier("folderRow-\(folder.name)")
+
+            if !selecting {
+                DocumentActionsIconButton(title: folder.name, actions: folderActions(folder))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .cardStyle(radius: MARadius.md)
+        .overlay(alignment: .topLeading) {
+            if selecting {
+                LibrarySelectionBadge(isSelected: selectedFolders.contains(folder.id))
+            }
+        }
+    }
+
+    private func folderRowContent(_ folder: ClassFolder) -> some View {
+        HStack(spacing: 12) {
+            MiniFolderGlyph(color: Color(hex: folder.colorHex), width: 34, height: 25)
+            DocumentTitleBlock(title: folder.name, subtitle: folder.cardSubtitle)
+            Spacer(minLength: 8)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func assignmentListRow(_ assignment: Assignment) -> some View {
+        HStack(spacing: 12) {
+            Group {
+                if selecting {
+                    Button {
+                        toggle(assignment)
+                    } label: {
+                        assignmentRowContent(assignment)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        AssignmentDetailGridView(assignment: assignment)
+                    } label: {
+                        assignmentRowContent(assignment)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .accessibilityIdentifier("assignmentRow-\(assignment.title)")
+
+            if !selecting {
+                DocumentActionsIconButton(title: assignment.title, actions: assignmentActions(assignment))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .cardStyle(radius: MARadius.md)
+        .overlay(alignment: .topLeading) {
+            if selecting {
+                LibrarySelectionBadge(isSelected: selectedAssignments.contains(assignment.id))
+            }
+        }
+    }
+
+    private func assignmentRowContent(_ assignment: Assignment) -> some View {
+        HStack(spacing: 12) {
+            PaperGlyphView(
+                image: AssignmentThumbnails.firstPage(for: assignment),
+                width: 34
+            )
+            DocumentTitleBlock(title: assignment.title, subtitle: assignment.cardSubtitle)
+            Spacer(minLength: 8)
+        }
+        .contentShape(Rectangle())
+    }
+
+    // MARK: Selection
+
+    private var selectionCount: Int {
+        selectedFolders.count + selectedAssignments.count
+    }
+
+    private func startSelecting() {
+        selectedFolders = []
+        selectedAssignments = []
+        selecting = true
+        MAHaptic.fire(.light)
+    }
+
+    private func endSelecting() {
+        selecting = false
+        selectedFolders = []
+        selectedAssignments = []
+    }
+
+    private func toggle(_ folder: ClassFolder) {
+        if selectedFolders.contains(folder.id) {
+            selectedFolders.remove(folder.id)
+        } else {
+            selectedFolders.insert(folder.id)
+        }
+        MAHaptic.fire(.light)
+    }
+
+    private func toggle(_ assignment: Assignment) {
+        if selectedAssignments.contains(assignment.id) {
+            selectedAssignments.remove(assignment.id)
+        } else {
+            selectedAssignments.insert(assignment.id)
+        }
+        MAHaptic.fire(.light)
+    }
+
+    private func selectAll() {
+        selectedFolders = Set(classFolders.map(\.id))
+        selectedAssignments = Set(recentWork.map(\.id))
+        MAHaptic.fire(.light)
+    }
+
+    private func deleteSelection() {
+        let folders = classFolders.filter { selectedFolders.contains($0.id) }
+        let assignments = recentWork.filter { selectedAssignments.contains($0.id) }
+        guard !folders.isEmpty || !assignments.isEmpty else { return }
+        shell.requestDelete(.selection(folders: folders, assignments: assignments))
     }
 
     // MARK: Document menus

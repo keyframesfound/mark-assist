@@ -29,6 +29,10 @@ struct MarkingWorkspaceView: View {
     @State private var studentIndex = 0
     /// Position in reading order for question-by-question mode.
     @State private var questionIndex = 0
+    /// Whose paper is on screen in question mode. Question mode keeps its own
+    /// position so that walking a question never disturbs where the teacher
+    /// was in whole-paper review.
+    @State private var questionStudentID: UUID?
     @State private var switchDirection: Edge = .trailing
     @State private var visiblePage = 0
     @State private var zoomPercent = 100
@@ -52,7 +56,46 @@ struct MarkingWorkspaceView: View {
     }
 
     private var current: Submission {
-        students.indices.contains(studentIndex) ? students[studentIndex] : startSubmission
+        if isQuestionMode {
+            // Stay on the chosen student while their page is on screen; a new
+            // question moves the choice out of scope and we open on its first.
+            let pool = questionStudents
+            if let questionStudentID,
+               let match = pool.first(where: { $0.id == questionStudentID }) {
+                return match
+            }
+            return pool.first ?? startSubmission
+        }
+        return students.indices.contains(studentIndex) ? students[studentIndex] : startSubmission
+    }
+
+    /// The students a question can actually be marked on, in name order. A
+    /// paper with no page for the question is skipped — paging through blanks
+    /// only slows the pass down; the assignment screen is where missing work
+    /// is chased.
+    private var questionStudents: [Submission] {
+        guard let spec = currentSpec else { return students }
+        return students.filter { questionPageIndex(for: $0, spec: spec) != nil }
+    }
+
+    /// Which page of `student`'s paper holds `spec` — the AI's page when it
+    /// marked the question, otherwise the blank paper's page for it.
+    private func questionPageIndex(for student: Submission, spec: QuestionSpec) -> Int? {
+        let result = student.results.first { $0.questionRef == spec.questionRef }
+        let pageIndex = result?.pageIndex ?? spec.blankPageIndex
+        return student.pages.contains { $0.pageIndex == pageIndex } ? pageIndex : nil
+    }
+
+    /// 1-based position and total for the student counter.
+    private var studentPosition: Int {
+        if isQuestionMode {
+            return (questionStudents.firstIndex { $0.id == current.id } ?? 0) + 1
+        }
+        return studentIndex + 1
+    }
+
+    private var studentCount: Int {
+        isQuestionMode ? questionStudents.count : students.count
     }
 
     private var pages: [SubmissionPage] {
@@ -66,11 +109,10 @@ struct MarkingWorkspaceView: View {
         sortedSpecs.indices.contains(questionIndex) ? sortedSpecs[questionIndex] : nil
     }
 
-    /// What the canvas shows. In question mode this is one page per student —
-    /// their page holding the current question — so the whole class is marked
-    /// in a single pass down the screen.
+    /// What the canvas shows. Question mode shows one student's page for the
+    /// current question — full paper width, one student at a time.
     private var reviewPages: [ReviewPage] {
-        if isQuestionMode { return questionPages }
+        if isQuestionMode { return questionPage.map { [$0] } ?? [] }
         return pages.map { page in
             ReviewPage(
                 page: page,
@@ -80,26 +122,27 @@ struct MarkingWorkspaceView: View {
         }
     }
 
-    /// One screen per question: every student's page holding that question,
-    /// stacked top to bottom. Only the current question's mark is drawn on
-    /// each page — the rest of the paper belongs to the other questions, and
-    /// showing them here would just be noise while the class is marked
-    /// question by question.
-    private var questionPages: [ReviewPage] {
-        guard let spec = currentSpec else { return [] }
-        return students.compactMap { student in
-            let result = student.results.first { $0.questionRef == spec.questionRef }
-            let pageIndex = result?.pageIndex ?? spec.blankPageIndex
-            guard let page = student.pages.first(where: { $0.pageIndex == pageIndex }) else { return nil }
-            return ReviewPage(
-                page: page,
-                results: student.results.filter {
-                    $0.pageIndex == pageIndex && $0.questionRef == spec.questionRef
-                },
-                bookmarks: [],
-                studentLabel: student.studentName
-            )
-        }
+    /// The page on screen in question mode: *this* student's page holding the
+    /// current question.
+    ///
+    /// The class is walked twice over — first every student's 1(b), then every
+    /// student's 2 — so each screen is one question from one paper, and the
+    /// teacher never has half a dozen pages competing for attention. Only the
+    /// current question's mark is drawn: the rest of the paper belongs to the
+    /// other questions.
+    private var questionPage: ReviewPage? {
+        guard let spec = currentSpec,
+              let pageIndex = questionPageIndex(for: current, spec: spec),
+              let page = current.pages.first(where: { $0.pageIndex == pageIndex })
+        else { return nil }
+        return ReviewPage(
+            page: page,
+            results: current.results.filter {
+                $0.pageIndex == pageIndex && $0.questionRef == spec.questionRef
+            },
+            bookmarks: current.bookmarks.filter { $0.pageIndex == pageIndex },
+            studentLabel: current.studentName
+        )
     }
 
     /// Read in body so bookmark inserts/updates invalidate the workspace and
@@ -170,6 +213,12 @@ struct MarkingWorkspaceView: View {
                                 if isQuestionMode {
                                     if let index = sortedSpecs.firstIndex(where: { $0.questionRef == result.questionRef }) {
                                         questionIndex = index
+                                        // Question mode also lands on the
+                                        // student who owns the mark.
+                                        if let owner = result.submission,
+                                           let ownerIndex = students.firstIndex(where: { $0.id == owner.id }) {
+                                            studentIndex = ownerIndex
+                                        }
                                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                             controller.pageCommands?.scrollToPage(0)
                                         }
@@ -204,7 +253,7 @@ struct MarkingWorkspaceView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if isQuestionMode {
-                    questionSwitcher
+                    questionModeSwitcher
                 } else {
                     studentSwitcher
                 }
@@ -242,6 +291,7 @@ struct MarkingWorkspaceView: View {
         }
         .onAppear {
             studentIndex = students.firstIndex { $0.id == startSubmission.id } ?? 0
+            questionStudentID = startSubmission.id
             reanchorCurrent()
             if shell.sidebarVisible {
                 // Collapse instantly — the paper must lay out once, at its
@@ -267,58 +317,65 @@ struct MarkingWorkspaceView: View {
 
     // MARK: Top bar pieces
 
-    private var studentSwitcher: some View {
+    /// One stepper: ‹ label / title · position ›.
+    ///
+    /// `compact` drops the wordy label and keeps just the chevron — question
+    /// mode shows two steppers side by side, so both have to stay narrow.
+    private func stepperCapsule<Center: View>(
+        previousLabel: String,
+        nextLabel: String,
+        previousID: String,
+        nextID: String,
+        previousEnabled: Bool,
+        nextEnabled: Bool,
+        compact: Bool = false,
+        onPrevious: @escaping () -> Void,
+        onNext: @escaping () -> Void,
+        @ViewBuilder center: () -> Center
+    ) -> some View {
         HStack(spacing: 4) {
-            Button {
-                moveStudent(-1)
-            } label: {
+            Button(action: onPrevious) {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
                         .font(.caption.weight(.bold))
-                    Text("Previous Student")
-                        .font(.maLabelSM)
-                        .lineLimit(1)
+                    if !compact {
+                        Text(previousLabel)
+                            .font(.maLabelSM)
+                            .lineLimit(1)
+                    }
                 }
-                .foregroundStyle(studentIndex == 0 ? MAColor.outline : MAColor.onSurface)
-                .padding(.horizontal, 10)
+                .foregroundStyle(previousEnabled ? MAColor.onSurface : MAColor.outline)
+                .padding(.horizontal, compact ? 7 : 10)
                 .frame(height: 30)
                 .contentShape(Rectangle())
                 .fixedSize()
             }
-            .disabled(studentIndex == 0)
-            .accessibilityLabel("Previous Student")
-            .accessibilityIdentifier("studentPrev")
+            .disabled(!previousEnabled)
+            .accessibilityLabel(previousLabel)
+            .accessibilityIdentifier(previousID)
 
-            VStack(spacing: 1) {
-                Text(current.studentName)
-                    .font(.maLabelMD)
-                    .foregroundStyle(MAColor.onSurface)
-                    .lineLimit(1)
-                Text("\(studentIndex + 1) of \(students.count)")
-                    .font(.maCaption.monospacedDigit())
-                    .foregroundStyle(MAColor.onSurfaceVariant)
-            }
-            .frame(minWidth: 110, maxWidth: 160)
+            center()
+                .frame(minWidth: compact ? 64 : 110, maxWidth: compact ? 120 : 160)
 
-            Button {
-                moveStudent(1)
-            } label: {
+            Button(action: onNext) {
                 HStack(spacing: 4) {
-                    Text("Next Student")
-                        .font(.maLabelSM)
-                        .lineLimit(1)
+                    if !compact {
+                        Text(nextLabel)
+                            .font(.maLabelSM)
+                            .lineLimit(1)
+                    }
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
                 }
-                .foregroundStyle(studentIndex == students.count - 1 ? MAColor.outline : MAColor.onSurface)
-                .padding(.horizontal, 10)
+                .foregroundStyle(nextEnabled ? MAColor.onSurface : MAColor.outline)
+                .padding(.horizontal, compact ? 7 : 10)
                 .frame(height: 30)
                 .contentShape(Rectangle())
                 .fixedSize()
             }
-            .disabled(studentIndex == students.count - 1)
-            .accessibilityLabel("Next Student")
-            .accessibilityIdentifier("studentNext")
+            .disabled(!nextEnabled)
+            .accessibilityLabel(nextLabel)
+            .accessibilityIdentifier(nextID)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
@@ -329,68 +386,79 @@ struct MarkingWorkspaceView: View {
         .shadow(color: MAShadow.tint.opacity(0.1), radius: 8, x: 0, y: 3)
     }
 
-    /// Question-by-question mode swaps the student switcher for this: the
-    /// class stays on one screen, the question walks the paper.
-    private var questionSwitcher: some View {
-        HStack(spacing: 4) {
-            Button {
-                moveQuestion(-1)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.caption.weight(.bold))
-                    Text("Previous Question")
-                        .font(.maLabelSM)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(questionIndex == 0 ? MAColor.outline : MAColor.onSurface)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .contentShape(Rectangle())
-                .fixedSize()
-            }
-            .disabled(questionIndex == 0)
-            .accessibilityLabel("Previous Question")
-            .accessibilityIdentifier("questionPrev")
-
+    private var studentSwitcher: some View {
+        stepperCapsule(
+            previousLabel: "Previous Student",
+            nextLabel: "Next Student",
+            previousID: "studentPrev",
+            nextID: "studentNext",
+            previousEnabled: studentPosition > 1,
+            nextEnabled: studentPosition < studentCount,
+            onPrevious: { moveStudent(-1) },
+            onNext: { moveStudent(1) }
+        ) {
             VStack(spacing: 1) {
-                Text(currentSpec?.questionRef ?? "—")
+                Text(current.studentName)
                     .font(.maLabelMD)
                     .foregroundStyle(MAColor.onSurface)
                     .lineLimit(1)
-                Text("\(questionIndex + 1) of \(max(sortedSpecs.count, 1))")
+                Text("\(studentPosition) of \(studentCount)")
                     .font(.maCaption.monospacedDigit())
                     .foregroundStyle(MAColor.onSurfaceVariant)
             }
-            .frame(minWidth: 110, maxWidth: 160)
+        }
+    }
 
-            Button {
-                moveQuestion(1)
-            } label: {
-                HStack(spacing: 4) {
-                    Text("Next Question")
-                        .font(.maLabelSM)
+    /// Question-by-question mode walks two levels: the class down one
+    /// question, then the next question from the top of the class. Both
+    /// steppers sit in the bar, students first in visual weight because a
+    /// teacher moves through them far more often.
+    private var questionModeSwitcher: some View {
+        HStack(spacing: 8) {
+            stepperCapsule(
+                previousLabel: "Previous Question",
+                nextLabel: "Next Question",
+                previousID: "questionPrev",
+                nextID: "questionNext",
+                previousEnabled: questionIndex > 0,
+                nextEnabled: questionIndex < sortedSpecs.count - 1,
+                compact: true,
+                onPrevious: { moveQuestion(-1) },
+                onNext: { moveQuestion(1) }
+            ) {
+                VStack(spacing: 1) {
+                    Text(currentSpec?.questionRef ?? "—")
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
                         .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
+                    Text("Q \(questionIndex + 1) of \(max(sortedSpecs.count, 1))")
+                        .font(.maCaption.monospacedDigit())
+                        .foregroundStyle(MAColor.onSurfaceVariant)
                 }
-                .foregroundStyle(questionIndex >= sortedSpecs.count - 1 ? MAColor.outline : MAColor.onSurface)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .contentShape(Rectangle())
-                .fixedSize()
             }
-            .disabled(questionIndex >= sortedSpecs.count - 1)
-            .accessibilityLabel("Next Question")
-            .accessibilityIdentifier("questionNext")
+
+            stepperCapsule(
+                previousLabel: "Previous Student",
+                nextLabel: "Next Student",
+                previousID: "studentPrev",
+                nextID: "studentNext",
+                previousEnabled: studentPosition > 1,
+                nextEnabled: studentPosition < studentCount,
+                compact: true,
+                onPrevious: { moveStudent(-1) },
+                onNext: { moveStudent(1) }
+            ) {
+                VStack(spacing: 1) {
+                    Text(current.studentName)
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                        .lineLimit(1)
+                    Text("\(studentPosition) of \(studentCount)")
+                        .font(.maCaption.monospacedDigit())
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                }
+            }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(MAColor.hairline, lineWidth: 0.5)
-        }
-        .shadow(color: MAShadow.tint.opacity(0.1), radius: 8, x: 0, y: 3)
     }
 
     private var scorePill: some View {
@@ -521,8 +589,10 @@ struct MarkingWorkspaceView: View {
             if reviewPages.isEmpty {
                 EmptyStateView(
                     symbol: "photo.on.rectangle.angled",
-                    title: "No Pages Rendered",
-                    message: "This student's PDF has not been rasterised yet."
+                    title: isQuestionMode ? "No Page for This Question" : "No Pages Rendered",
+                    message: isQuestionMode
+                        ? "This student's paper has no page holding \(currentSpec?.questionRef ?? "the question")."
+                        : "This student's PDF has not been rasterised yet."
                 )
             } else {
                 PageZoomScroller(
@@ -593,14 +663,28 @@ struct MarkingWorkspaceView: View {
             visiblePage: visiblePage,
             zoomPercent: zoomPercent,
             onGotoPage: { controller.pageCommands?.scrollToPage($0) },
-            // Highlights are a per-student review aid; in question mode the
-            // stack mixes students on one screen, so the tool is hidden.
-            bookmarksEnabled: !isQuestionMode
+            // Question mode shows one student's page, so highlights belong to
+            // that paper exactly as they do in whole-paper review.
+            bookmarksEnabled: true
         )
         .padding(.bottom, 8)
     }
 
     private func moveStudent(_ direction: Int) {
+        if isQuestionMode {
+            // Walk the papers that have this question, not the whole roster.
+            let pool = questionStudents
+            guard let index = pool.firstIndex(where: { $0.id == current.id }) else { return }
+            let next = index + direction
+            guard pool.indices.contains(next) else { return }
+            MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
+            switchDirection = direction < 0 ? .leading : .trailing
+            MAHaptic.fire(.light)
+            withAnimation(MASpring.resolved(.default, reduceMotion: reduceMotion)) {
+                questionStudentID = pool[next].id
+            }
+            return
+        }
         let next = studentIndex + direction
         guard students.indices.contains(next) else { return }
         // Leaving this paper — push any debounced Drive upload now.
@@ -612,17 +696,23 @@ struct MarkingWorkspaceView: View {
         }
     }
 
-    /// One question at a time across the class. Every student's page for the
-    /// question replaces the stack — the papers themselves stay separate.
+    /// One question at a time across the class. Forward through the paper
+    /// restarts at the first student — every 1(b) is finished before 2 begins
+    /// — while stepping back keeps the teacher on the student they were
+    /// looking at, so a correction doesn't mean finding them again.
     private func moveQuestion(_ direction: Int) {
         let next = questionIndex + direction
         guard sortedSpecs.indices.contains(next) else { return }
+        if direction > 0 {
+            // Next question starts from the top of the class again.
+            studentIndex = 0
+            questionStudentID = nil
+        }
         MAHaptic.fire(.light)
         switchDirection = direction < 0 ? .leading : .trailing
         withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
             questionIndex = next
         }
-        // Start each question at the first student's page.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             controller.pageCommands?.scrollToPage(0)
         }

@@ -7,7 +7,19 @@ final class PDFProcessingService {
     static let shared = PDFProcessingService()
 
     /// Cap on the long edge of rasterised page images (plan: 150–200 DPI equivalent).
-    private let maxLongEdge: CGFloat = 1600
+    /// The size pages are stored and sent at. Sized for the model payload and
+    /// display, not for recognition — a vision API downscales anything bigger.
+    static let storedLongEdge: CGFloat = 1600
+
+    /// The size pages are rendered at *for OCR*. Handwriting needs more pixels
+    /// per glyph than printed text, but the bigger buffer costs memory on the
+    /// oldest iPads, so it steps down on low-RAM hardware. The extra pixels
+    /// never touch disk or the network.
+    static var ocrLongEdge: CGFloat {
+        ProcessInfo.processInfo.physicalMemory >= 6_000_000_000 ? 2400 : 2000
+    }
+
+    private let maxLongEdge: CGFloat = storedLongEdge
 
     private let imageCache = NSCache<NSString, UIImage>()
 
@@ -37,6 +49,39 @@ final class PDFProcessingService {
             images.append(page.thumbnail(of: target, for: .mediaBox))
         }
         return images
+    }
+
+    /// Renders a single page at `longEdge` (long side). Streaming callers use
+    /// this instead of `rasterizePages` so a class's pages are never all in
+    /// memory at once.
+    func rasterizePage(of url: URL, index: Int, longEdge: CGFloat) -> UIImage? {
+        guard
+            let document = PDFDocument(url: url),
+            let page = document.page(at: index)
+        else { return nil }
+        let bounds = page.bounds(for: .mediaBox)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = longEdge / max(bounds.width, bounds.height)
+        let target = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        return page.thumbnail(of: target, for: .mediaBox)
+    }
+
+    /// Scales an image down so its long edge is at most `longEdge`. Returns the
+    /// original when it already fits.
+    func downscaled(_ image: UIImage, longEdge: CGFloat) -> UIImage {
+        let longSide = max(image.size.width, image.size.height)
+        guard longSide > longEdge else { return image }
+        let scale = longEdge / longSide
+        let size = CGSize(
+            width: (image.size.width * scale).rounded(),
+            height: (image.size.height * scale).rounded()
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 
     // MARK: - Page image persistence

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// One row of a document's actions menu.
 struct DocumentAction: Identifiable {
@@ -29,27 +30,9 @@ struct DocumentCaptionButton: View {
         Button {
             menuShown = true
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                // The chevron marks the name as a menu handle — without it the
-                // caption reads as a plain label.
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.maHeadlineSM)
-                        .foregroundStyle(MAColor.onSurface)
-                        .lineLimit(1)
-                        .multilineTextAlignment(.leading)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(MAColor.onSurfaceVariant)
-                }
-                Text(subtitle)
-                    .font(.maBodySM)
-                    .foregroundStyle(MAColor.onSurfaceVariant)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            DocumentTitleBlock(title: title, subtitle: subtitle, showsChevron: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens actions for this item")
@@ -66,6 +49,83 @@ struct DocumentCaptionButton: View {
             .presentationCompactAdaptation(.popover)
             .presentationBackground(.clear)
         }
+    }
+}
+
+/// Compact ellipsis handle for list rows: a row has no caption to tap, so its
+/// actions live behind this button.
+struct DocumentActionsIconButton: View {
+    let title: String
+    let actions: [DocumentAction]
+
+    @State private var menuShown = false
+
+    var body: some View {
+        Button {
+            menuShown = true
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(MAColor.onSurfaceVariant)
+                .frame(width: 34, height: 34)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Actions for \(title)")
+        .accessibilityIdentifier("actionsIcon-\(title)")
+        .popover(isPresented: $menuShown) {
+            DocumentActionsMenu(title: title, actions: actions) { action in
+                menuShown = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    action.handler()
+                }
+            }
+            .presentationCompactAdaptation(.popover)
+            .presentationBackground(.clear)
+        }
+    }
+}
+
+/// A card's name and its subtitle, sized for two title lines up front.
+///
+/// The date sits directly beneath the title — never pushed down to the second
+/// line's height — while the block itself is always as tall as a two-line
+/// title plus its subtitle. Cards therefore keep equal heights and even grid
+/// gaps, and a long title simply wraps into the space that is already there.
+struct DocumentTitleBlock: View {
+    let title: String
+    let subtitle: String
+    var showsChevron = false
+
+    private static let titleLineHeight =
+        UIFont(name: "Manrope-SemiBold", size: 18)?.lineHeight ?? 22
+    private static let subtitleLineHeight =
+        UIFont(name: "PlusJakartaSans-Regular", size: 13)?.lineHeight ?? 17
+    /// Two title lines + the 2pt title/subtitle gap + one subtitle line.
+    private static let height =
+        (titleLineHeight * 2 + 2 + subtitleLineHeight).rounded(.up) + 1
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(title)
+                    .font(.maHeadlineSM)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if showsChevron {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                }
+            }
+            Text(subtitle)
+                .font(.maBodySM)
+                .foregroundStyle(MAColor.onSurfaceVariant)
+                .lineLimit(1)
+                .multilineTextAlignment(.leading)
+        }
+        .frame(height: Self.height, alignment: .topLeading)
     }
 }
 

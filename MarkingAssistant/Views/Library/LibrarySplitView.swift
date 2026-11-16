@@ -13,11 +13,15 @@ enum LibrarySection: Hashable {
 enum LibraryDeleteRequest: Identifiable {
     case folder(ClassFolder)
     case assignment(Assignment)
+    /// A multi-selection from Select Items.
+    case selection(folders: [ClassFolder], assignments: [Assignment])
 
     var id: String {
         switch self {
         case .folder(let folder): return "folder-\(folder.id)"
         case .assignment(let assignment): return "assignment-\(assignment.id)"
+        case .selection(let folders, let assignments):
+            return "selection-\(folders.count)-\(assignments.count)-\(folders.map { $0.id.uuidString }.joined())-\(assignments.map { $0.id.uuidString }.joined())"
         }
     }
 
@@ -25,6 +29,9 @@ enum LibraryDeleteRequest: Identifiable {
         switch self {
         case .folder(let folder): return "Delete “\(folder.name)”?"
         case .assignment(let assignment): return "Delete “\(assignment.title)”?"
+        case .selection(let folders, let assignments):
+            let count = folders.count + assignments.count
+            return count == 1 ? "Delete 1 Item?" : "Delete \(count) Items?"
         }
     }
 
@@ -34,6 +41,8 @@ enum LibraryDeleteRequest: Identifiable {
             return "The class folder and every assignment inside it — papers, marks, and highlights — are permanently deleted. Files in Google Drive are left untouched."
         case .assignment:
             return "The assignment, its student papers, and all marks are permanently deleted."
+        case .selection:
+            return "The selected folders and papers — with their marks and highlights — are permanently deleted. Files in Google Drive are left untouched."
         }
     }
 
@@ -41,6 +50,8 @@ enum LibraryDeleteRequest: Identifiable {
         switch self {
         case .folder: return "Delete Class Folder"
         case .assignment: return "Delete Assignment"
+        case .selection(let folders, let assignments):
+            return folders.count + assignments.count == 1 ? "Delete Item" : "Delete Items"
         }
     }
 }
@@ -312,6 +323,19 @@ struct LibrarySplitView: View {
         case .assignment(let assignment):
             FileStorageManager.shared.removeAssignment(assignment.id)
             modelContext.delete(assignment)
+        case .selection(let folders, let assignments):
+            let folderIDs = Set(folders.map(\.id))
+            for folder in folders {
+                for assignment in folder.assignments {
+                    FileStorageManager.shared.removeAssignment(assignment.id)
+                }
+                modelContext.delete(folder)
+            }
+            // An assignment inside a deleted class is already gone with it.
+            for assignment in assignments where !folderIDs.contains(assignment.classFolder?.id ?? UUID()) {
+                FileStorageManager.shared.removeAssignment(assignment.id)
+                modelContext.delete(assignment)
+            }
         }
         try? modelContext.save()
         MAHaptic.fire(.warning)
