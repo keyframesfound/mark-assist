@@ -40,7 +40,7 @@ final class OrientationUITests: XCTestCase {
     func testRotatesThroughAllOrientations() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
         app.launch()
         sleep(3)
         shot(app, "00-launch")
@@ -65,7 +65,7 @@ final class OrientationUITests: XCTestCase {
     func testMarkingCanvasSurvivesRotation() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
         app.launch()
         sleep(3)
 

@@ -15,6 +15,38 @@ enum SchemeStatus: String, Codable, CaseIterable {
     case ready
 }
 
+/// How the review canvas walks the class.
+enum MarkingMode: String, Codable, CaseIterable, Identifiable {
+    /// One paper at a time — Previous/Next Student, every question on it.
+    case perStudent = "per_student"
+    /// One question at a time — Previous/Next Question, every student's page
+    /// for that question stacked on one screen.
+    case perQuestion = "per_question"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .perStudent: "Whole paper"
+        case .perQuestion: "Question by question"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .perStudent: "Mark one student's entire paper, then the next student."
+        case .perQuestion: "Mark one question across the whole class, then the next question."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .perStudent: "doc.on.doc"
+        case .perQuestion: "list.number"
+        }
+    }
+}
+
 @Model
 final class Assignment {
     var id: UUID
@@ -22,6 +54,8 @@ final class Assignment {
     var maxTotal: Double
     var layoutModeRaw: String
     var schemeStatusRaw: String
+    /// How the review canvas walks the class (`whole paper` vs `per question`).
+    var markingModeRaw: String = MarkingMode.perStudent.rawValue
 
     // Master documents (relative paths inside Documents/, never binary blobs).
     var blankPaperRelativePath: String?
@@ -66,6 +100,11 @@ final class Assignment {
         set { schemeStatusRaw = newValue.rawValue }
     }
 
+    var markingMode: MarkingMode {
+        get { MarkingMode(rawValue: markingModeRaw) ?? .perStudent }
+        set { markingModeRaw = newValue.rawValue }
+    }
+
     init(
         id: UUID = UUID(),
         title: String,
@@ -78,6 +117,7 @@ final class Assignment {
         self.maxTotal = maxTotal
         self.layoutModeRaw = layoutMode.rawValue
         self.schemeStatusRaw = schemeStatus.rawValue
+        self.markingModeRaw = MarkingMode.perStudent.rawValue
         self.blankPaperPageCount = 0
         self.createdAt = Date()
     }

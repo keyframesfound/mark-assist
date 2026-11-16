@@ -120,7 +120,7 @@ final class LibraryFlowUITests: XCTestCase {
 
     func testLibraryFlow() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
 
         // Goodnotes-style home: folder cards + real assignment thumbnails.
@@ -167,7 +167,7 @@ final class LibraryFlowUITests: XCTestCase {
     /// underneath the pushed entries, so the opened detail stayed on top.
     func testSidebarJumpUnwindsPushedDetail() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
 
         // Push the assignment detail (a view-based NavigationLink push).
@@ -199,7 +199,7 @@ final class LibraryFlowUITests: XCTestCase {
     /// pushed grid covering it.
     func testSidebarSettingsUnwindsOpenClassFolder() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
 
         openPhysicsClass(app)
@@ -223,7 +223,7 @@ final class LibraryFlowUITests: XCTestCase {
     /// keyboard is up — the main window never avoids a sheet's keyboard.
     func testNewClassSheetLayout() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
 
         let newMenu = app.buttons["libraryNew"]
@@ -259,7 +259,7 @@ final class LibraryFlowUITests: XCTestCase {
 
     func testMarkingCanvasFlow() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
         settleLaunch(app)
 
@@ -426,12 +426,154 @@ final class LibraryFlowUITests: XCTestCase {
         }
     }
 
+    /// Reads an element's frame only once it has stopped moving — the paper
+    /// lays out after the sidebar collapses, so an early read is a different
+    /// (pre-rescale) coordinate space.
+    private func settledFrame(of element: XCUIElement, timeout: TimeInterval = 6) -> CGRect {
+        var last = element.frame
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            usleep(250_000)
+            let next = element.frame
+            if next == last { return next }
+            last = next
+        }
+        return last
+    }
+
+    /// Draws a fresh highlight with a note. Used when an earlier test in the
+    /// shared container has already deleted the seeded one.
+    private func createHighlight(_ app: XCUIApplication, note: String) {
+        let tool = app.buttons["bookmarkTool"]
+        guard tool.waitForExistence(timeout: 4) else { return }
+        tool.tap()
+        sleep(1)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: 330, dy: 620))
+            .press(
+                forDuration: 0.15,
+                thenDragTo: origin.withOffset(CGVector(dx: 690, dy: 720))
+            )
+        sleep(1)
+        if app.buttons["noteDone"].waitForExistence(timeout: 4) {
+            if let field = app.textViews.firstMatch as XCUIElement?, field.exists {
+                field.tap()
+                field.typeText(note)
+            }
+            app.buttons["noteDone"].tap()
+        }
+        // Back to scroll mode so the pickers take touches again.
+        if app.buttons["Scroll mode"].exists {
+            app.buttons["Scroll mode"].tap()
+        }
+        sleep(1)
+    }
+
+    /// Regressions for the review-paper interactions:
+    /// 1. A highlight follows the finger — the page scroller must not steal
+    ///    the drag and scroll the paper out from under it.
+    /// 2. A settled mark stays tappable and can be flipped back to rejected.
+    func testBookmarkDragAndSettledDecisionReopen() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        openNewtonDetail(app)
+        app.swipeUp()
+        let wongCard = app.staticTexts["submission-Wong Siu Ling"]
+        XCTAssertTrue(wongCard.waitForExistence(timeout: 10))
+        if !wongCard.isHittable { app.swipeUp() }
+        wongCard.tap()
+
+        // 1. Drag the seeded highlight and measure how far it actually moved.
+        let overlay = app.descendants(matching: .any).matching(identifier: "bookmarkOverlay").firstMatch
+        if !overlay.waitForExistence(timeout: 4) {
+            // Earlier tests in the shared container delete the seeded one.
+            createHighlight(app, note: "Whole class struggled here")
+        }
+        XCTAssertTrue(overlay.waitForExistence(timeout: 8), "A review bookmark should render")
+        let before = settledFrame(of: overlay)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: before.midX, dy: before.midY))
+        let to = origin.withOffset(CGVector(dx: before.midX + 90, dy: before.midY + 70))
+        from.press(forDuration: 0.15, thenDragTo: to)
+        sleep(1)
+        let after = settledFrame(of: overlay)
+        XCTAssertEqual(after.midX - before.midX, 90, accuracy: 30,
+                       "Highlight should follow the drag horizontally (page scrolled instead?)")
+        XCTAssertEqual(after.midY - before.midY, 70, accuracy: 30,
+                       "Highlight should follow the drag vertically (page scrolled instead?)")
+        shot(app, "14b-bookmark-dragged")
+
+        // The sidebar lists the highlight with the reason it was flagged.
+        app.buttons["referenceToggle"].tap()
+        sleep(1)
+        let highlightsTab = app.buttons["Highlights"]
+        XCTAssertTrue(highlightsTab.waitForExistence(timeout: 4), "Sidebar should offer a Highlights tab")
+        highlightsTab.tap()
+        sleep(1)
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Whole class struggled here'")).firstMatch
+                .waitForExistence(timeout: 5),
+            "Sidebar should show the highlight's reason"
+        )
+        shot(app, "14b2-sidebar-highlights")
+
+        // A question row jumps to the answer itself, pinned near the top —
+        // not merely to the page it happens to sit on.
+        app.buttons["Markings"].tap()
+        sleep(1)
+        let pageOneQuestion = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '1(c)'")).firstMatch
+        if pageOneQuestion.waitForExistence(timeout: 4) {
+            pageOneQuestion.tap()
+            sleep(2)
+            let badge = app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(c)").firstMatch
+            if badge.exists {
+                XCTAssertLessThan(badge.frame.midY, 380,
+                                  "Tapping a mark row should bring the question to the top of the screen")
+            }
+            shot(app, "14b3-question-jumped")
+        }
+        app.buttons["referenceToggle"].tap()
+        sleep(1)
+
+        // 2. Chan Tai Man's paper is fully confirmed — tapping a settled mark
+        //    must offer the opposite decision.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        sleep(1)
+        let chanCard = app.staticTexts["submission-Chan Tai Man"]
+        XCTAssertTrue(chanCard.waitForExistence(timeout: 8))
+        if !chanCard.isHittable { app.swipeDown() }
+        chanCard.tap()
+
+        let settledBadge = app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(a)").firstMatch
+        XCTAssertTrue(settledBadge.waitForExistence(timeout: 10), "Confirmed mark should render as settled ink")
+        settledBadge.tap()
+
+        let rejectButton = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Set to Rejected 1(a)'")).firstMatch
+        XCTAssertTrue(rejectButton.waitForExistence(timeout: 5),
+                      "Tapping a confirmed mark should offer to set it rejected")
+        shot(app, "14c-settled-bubble")
+        rejectButton.tap()
+        sleep(1)
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Rejected 1(a), 0 of 2'")).firstMatch
+                .waitForExistence(timeout: 6),
+            "Rejecting a settled mark should zero it on the paper"
+        )
+        shot(app, "14d-mark-rejected")
+    }
+
     /// The PDF must navigate like GoodNotes: native scrolling in scroll mode,
     /// pinch + double-tap zoom, and panning while zoomed — all without
     /// dropping ink strokes onto the paper.
     func testZoomAndScrollNavigation() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
         settleLaunch(app)
 
@@ -538,7 +680,7 @@ final class LibraryFlowUITests: XCTestCase {
 
     func testMockMarkingPipeline() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-mockMarking", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-mockMarking", "-uiTesting"]
         app.launch()
         settleLaunch(app)
 
@@ -641,7 +783,7 @@ final class LibraryFlowUITests: XCTestCase {
     /// create → everything imports → marking runs itself.
     func testMockDriveWizardFlow() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-mockDrive", "-mockMarking", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-mockDrive", "-mockMarking", "-uiTesting"]
         app.launch()
 
         // Documents home -> maths class grid -> Add Work.
@@ -704,6 +846,10 @@ final class LibraryFlowUITests: XCTestCase {
         let titleField = app.textFields["Assignment Title"]
         XCTAssertTrue(titleField.waitForExistence(timeout: 6))
         XCTAssertEqual(titleField.value as? String, "S.4 Physics HW", "Title should default to the folder name")
+        // Marking order: whole paper vs question by question.
+        let questionMode = app.buttons["markingMode-per_question"]
+        XCTAssertTrue(questionMode.waitForExistence(timeout: 4), "Marking-order choice should sit above AI Marking")
+        questionMode.tap()
         shot(app, "43-wizard-details")
 
         let create = app.buttons["wizardNext"]
@@ -725,6 +871,74 @@ final class LibraryFlowUITests: XCTestCase {
         let reviewRubric = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Review Rubric'")).firstMatch
         XCTAssertTrue(reviewRubric.waitForExistence(timeout: 6), "Auto-extracted rubric should stay reviewable")
         shot(app, "45-detail-final")
+
+        // Accepting marks must push the flattened paper back to Drive's
+        // `Marked/` folder (mock here) — the write path runs the same code.
+        let studentCard = app.staticTexts["submission-Chan Tai Man"]
+        XCTAssertTrue(studentCard.waitForExistence(timeout: 8), "Marked student should be listed")
+        studentCard.tap()
+
+        // Question mode: the top bar walks questions, and the canvas shows
+        // one page per student for the current question.
+        let nextQuestion = app.buttons["questionNext"]
+        XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10),
+                      "Question mode should swap Previous/Next Student for Previous/Next Question")
+        XCTAssertFalse(app.buttons["studentNext"].exists, "Student switcher should be gone in question mode")
+        nextQuestion.tap()
+        sleep(2)
+        shot(app, "46-question-mode")
+
+        let sparkles = app.buttons.matching(NSPredicate(format: "label CONTAINS 'AI suggestions'")).firstMatch
+        if sparkles.waitForExistence(timeout: 12) {
+            sparkles.tap()
+            let confirmAll = app.buttons["Confirm All High-Confidence"]
+            if confirmAll.waitForExistence(timeout: 4) {
+                confirmAll.tap()
+            }
+            sleep(6) // upload debounce + mock write
+        }
+        shot(app, "46-drive-synced-paper")
+    }
+
+    /// Question-by-question review: one screen per question, every student's
+    /// page for it stacked, Previous/Next Question instead of students.
+    func testQuestionByQuestionReview() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting", "-questionModeDemo"]
+        app.launch()
+        settleLaunch(app)
+
+        openNewtonDetail(app)
+        app.swipeUp()
+        let chanCard = app.staticTexts["submission-Chan Tai Man"]
+        XCTAssertTrue(chanCard.waitForExistence(timeout: 10))
+        if !chanCard.isHittable { app.swipeUp() }
+        chanCard.tap()
+
+        let nextQuestion = app.buttons["questionNext"]
+        XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10), "Question mode should walk questions, not students")
+        XCTAssertFalse(app.buttons["studentNext"].exists, "Student switcher should be replaced")
+        XCTAssertEqual(app.buttons["questionNext"].label, "Next Question")
+        shot(app, "15-question-mode")
+
+        // The whole class is on this screen: every student's page for the
+        // current question is stacked, each labelled with its student.
+        XCTAssertTrue(app.staticTexts["Chan Tai Man"].waitForExistence(timeout: 6))
+        app.swipeUp()
+        app.swipeUp()
+        sleep(1)
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label == 'Wong Siu Ling'")).firstMatch.exists ||
+            app.staticTexts.matching(NSPredicate(format: "label == 'Lee Ka Ho'")).firstMatch.exists,
+            "Stacking should continue with the next student's page"
+        )
+        shot(app, "15b-question-stack")
+
+        nextQuestion.tap()
+        sleep(2)
+        XCTAssertEqual(app.staticTexts["2 of 8"].exists, true,
+                       "Question counter should advance")
+        shot(app, "15c-next-question")
     }
 
     /// Real API run against the configured school provider (deepseek-flash).
@@ -734,7 +948,7 @@ final class LibraryFlowUITests: XCTestCase {
             throw XCTSkip("Live API test — run with TEST_RUNNER_MA_LIVE=1")
         }
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-uiTesting"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-uiTesting"]
         app.launch()
 
         let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]

@@ -17,3 +17,6 @@ build/
 
 # Stray screenshot accidentally written as "-"
 -
+
+# Device build output
+build-device/

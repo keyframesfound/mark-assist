@@ -30,6 +30,8 @@ struct AISuggestionBadgeView: View {
                 } else {
                     ghostInk
                 }
+            } else if isExpanded {
+                settledBubble
             } else {
                 settledInk
             }
@@ -205,12 +207,96 @@ struct AISuggestionBadgeView: View {
         .rotationEffect(.degrees(confirmed ? -2 : 0))
         .padding(10)
         .contentShape(Rectangle())
+        // A settled mark stays tappable: reopening it offers the opposite
+        // decision (confirmed → rejected, rejected → the AI's mark back).
+        .onTapGesture { handleSettledTap() }
         .accessibilityLabel(
             awaitingMark
                 ? "AI suggestion declined for \(result.questionRef); awaiting your mark"
                 : "\(confirmed ? "Confirmed" : "Rejected") \(result.questionRef), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
         )
+        .accessibilityHint("Tap to change this decision")
         .accessibilityIdentifier("aiSuggestion-\(result.questionRef)")
+    }
+
+    /// Reopened decision card for an already-settled question. Shown when the
+    /// teacher taps a confirmed or rejected mark — the paper is the source of
+    /// truth, so a decision must always be reversible.
+    private var settledBubble: some View {
+        let confirmed = result.state == .confirmed
+        let feedback = result.teacherFeedback.isEmpty ? result.aiFeedback : result.teacherFeedback
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(result.questionRef)
+                    .font(.maScore(12))
+                    .foregroundStyle(MAColor.onPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(confirmed ? MAInk.pen : MAColor.outline, in: Capsule())
+
+                Spacer(minLength: 4)
+
+                Text("\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
+                    .font(.maScore(15))
+                    .foregroundStyle(confirmed ? MAInk.pen : MAColor.outline)
+                    .monospacedDigit()
+            }
+
+            if !feedback.isEmpty {
+                Text(feedback)
+                    .font(.maBodySM)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if confirmed {
+                Button {
+                    setRejected()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .black))
+                        Text("Set to Rejected")
+                            .font(.maLabelMD)
+                    }
+                    .foregroundStyle(MAColor.onSurface)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(MAColor.surfaceContainer, in: RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("Set to Rejected \(result.questionRef)")
+                .accessibilityIdentifier("rejectSettled-\(result.questionRef)")
+            } else {
+                Button {
+                    setConfirmed()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 15, weight: .black))
+                        Text("Accept \(Format.mark(result.aiMark))")
+                            .font(.maLabelMD)
+                    }
+                    .foregroundStyle(MAColor.onPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(MAInk.pen, in: RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+                    .shadow(color: MAInk.pen.opacity(0.25), radius: 5, x: 0, y: 2)
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("Set to Confirmed \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))")
+                .accessibilityIdentifier("acceptSettled-\(result.questionRef)")
+            }
+        }
+        .padding(14)
+        .frame(width: 240, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: MARadius.xl, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: MARadius.xl, style: .continuous)
+                .strokeBorder((confirmed ? MAInk.pen : MAColor.outline).opacity(0.35), lineWidth: 1)
+        }
+        .shadow(color: MAShadow.tint.opacity(0.18), radius: 16, x: 0, y: 6)
     }
 
     // MARK: Layout + interaction
@@ -246,6 +332,13 @@ struct AISuggestionBadgeView: View {
         }
     }
 
+    private func handleSettledTap() {
+        MAHaptic.fire(.light)
+        withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
+            isExpanded.toggle()
+        }
+    }
+
     private func confirm() {
         result.finalMark = result.aiMark
         result.teacherFeedback = result.aiFeedback
@@ -260,6 +353,32 @@ struct AISuggestionBadgeView: View {
         // ink sets it. It must not become an automatic zero.
         result.state = .rejected
         MAHaptic.fire(.warning)
+        collapse(withPulse: true)
+        onStateChange()
+    }
+
+    // MARK: Reversing a settled decision
+
+    /// Flip a confirmed mark to rejected: an explicit zero, not "declined,
+    /// awaiting my ink". `markedByHand` is the same flag a drawn cross sets,
+    /// so the question keeps behaving like any other settled-by-ink mark
+    /// (a later tick or written number can still move it).
+    private func setRejected() {
+        result.state = .rejected
+        result.finalMark = 0
+        result.markedByHand = true
+        MAHaptic.fire(.warning)
+        collapse(withPulse: true)
+        onStateChange()
+    }
+
+    /// Put a rejected question back on the AI's mark.
+    private func setConfirmed() {
+        result.state = .confirmed
+        result.finalMark = result.aiMark
+        result.teacherFeedback = result.aiFeedback
+        result.markedByHand = false
+        MAHaptic.fire(.success)
         collapse(withPulse: true)
         onStateChange()
     }

@@ -19,6 +19,9 @@ final class Submission {
     var driveFileId: String?
     var driveMd5Checksum: String?
     var driveModifiedTime: Date?
+    /// Drive file id of this student's flattened marked PDF in `Marked/` —
+    /// re-exports replace that file instead of piling up duplicates.
+    var driveMarkedFileId: String?
     var localPdfRelativePath: String
     var statusRaw: String
     var errorMessage: String?
@@ -59,5 +62,6 @@ final class Submission {
         self.totalFinalMark = 0
         self.overallComment = ""
         self.lastOpenedPageIndex = 0
+        self.driveMarkedFileId = nil
     }
 }

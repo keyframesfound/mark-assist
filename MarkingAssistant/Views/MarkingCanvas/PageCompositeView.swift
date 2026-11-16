@@ -2,6 +2,19 @@ import PDFKit
 import PencilKit
 import SwiftUI
 
+/// One page on the review canvas. Its marks and highlights belong to the
+/// student that page came from — in question-by-question mode the stack holds
+/// pages from several students, so results can't be filtered by page index
+/// alone.
+struct ReviewPage: Identifiable {
+    let page: SubmissionPage
+    let results: [QuestionResult]
+    let bookmarks: [BookmarkRect]
+    /// Shown as a pill on the page in question-by-question mode.
+    var studentLabel: String?
+    var id: UUID { page.id }
+}
+
 /// One page: base JPEG + PencilKit canvas + AI suggestion badges + review
 /// bookmark rectangles. Bookmark create/delete arrive as callbacks — this
 /// view is hosted inside a UIHostingController that does NOT inherit the
@@ -11,20 +24,16 @@ struct PageCompositeView: View {
     let page: SubmissionPage
     let controller: CanvasToolController
     let bookmarkMode: Bool
-    let allResults: [QuestionResult]
-    let allBookmarks: [BookmarkRect]
-    let onStateChange: () -> Void
-    let onCreateBookmark: (Int, CGRect) -> Void
+    /// The marks and highlights that belong to THIS page's student.
+    let pageResults: [QuestionResult]
+    let pageBookmarks: [BookmarkRect]
+    /// Fires after a decision or fresh ink — carries the submission that owns
+    /// the page (question mode shows several students at once).
+    let onStateChange: (Submission) -> Void
+    let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
+    var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
     var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
-
-    private var pageResults: [QuestionResult] {
-        allResults.filter { $0.pageIndex == page.pageIndex }
-    }
-
-    private var pageBookmarks: [BookmarkRect] {
-        allBookmarks.filter { $0.pageIndex == page.pageIndex }
-    }
 
     var body: some View {
         GeometryReader { geo in
@@ -45,6 +54,9 @@ struct PageCompositeView: View {
                     controller: controller,
                     onDrawingChanged: { data in
                         page.pkDrawingData = data
+                        // Fresh ink belongs to the exported paper, so let the
+                        // workspace persist it and refresh the Drive copy.
+                        notifyStateChange()
                     },
                     onMarkGesture: { verdict, normalized, pageSize in
                         applyMarkGesture(verdict, at: normalized, pageSize: pageSize)
@@ -60,7 +72,7 @@ struct PageCompositeView: View {
                         result: result,
                         pageWidth: width,
                         pageHeight: height,
-                        onStateChange: onStateChange
+                        onStateChange: notifyStateChange
                     )
                     .allowsHitTesting(!bookmarkMode)
                 }
@@ -70,9 +82,9 @@ struct PageCompositeView: View {
                         bookmark: bookmark,
                         pageWidth: width,
                         pageHeight: height,
-                        onChange: {},
                         onDelete: { deleteBookmark(bookmark) },
-                        onEditNote: { onEditNoteBookmark(bookmark) }
+                        onEditNote: { onEditNoteBookmark(bookmark) },
+                        onCommit: { onMoveBookmark(bookmark) }
                     )
                 }
 
@@ -93,6 +105,11 @@ struct PageCompositeView: View {
         .shadow(color: MAShadow.tint.opacity(0.08), radius: 8, x: 0, y: 3)
     }
 
+    private func notifyStateChange() {
+        guard let submission = page.submission else { return }
+        onStateChange(submission)
+    }
+
     // MARK: Bookmarks
 
     /// In bookmark mode the whole page is a capture surface: drag out a
@@ -102,7 +119,8 @@ struct PageCompositeView: View {
             pageWidth: width,
             pageHeight: height,
             onCreate: { normalizedRect in
-                onCreateBookmark(page.pageIndex, normalizedRect)
+                guard let submission = page.submission else { return }
+                onCreateBookmark(submission, page.pageIndex, normalizedRect)
             }
         )
     }
@@ -138,7 +156,7 @@ struct PageCompositeView: View {
         case .none:
             return
         }
-        onStateChange()
+        notifyStateChange()
     }
 
     /// The teacher wrote a number beside a question — Vision read it; the
@@ -155,15 +173,14 @@ struct PageCompositeView: View {
         target.finalMark = value
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)
-        onStateChange()
+        notifyStateChange()
     }
 
     /// Questions ink can still settle: awaiting a decision, or already marked
     /// by hand (so more ticks keep counting). Button decisions close them.
     private func nearestGestureTarget(at normalized: CGPoint, pageSize: CGSize) -> QuestionResult? {
-        let candidates = allResults.filter {
-            $0.pageIndex == page.pageIndex
-                && ($0.state == .suggested || $0.state == .rejected || $0.markedByHand)
+        let candidates = pageResults.filter {
+            $0.state == .suggested || $0.state == .rejected || $0.markedByHand
         }
         let nearest = candidates.min { a, b in
             distance(from: normalized, to: a, pageSize: pageSize)
@@ -199,9 +216,6 @@ private struct CaptureLayer: View {
     var body: some View {
         Color.clear
             .contentShape(Rectangle())
-            .onTapGesture {
-                NSLog("BM-TAP probe")
-            }
             .overlay {
                 if let draft {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)

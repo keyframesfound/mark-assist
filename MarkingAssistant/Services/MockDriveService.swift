@@ -95,6 +95,60 @@ final class MockDriveService {
         return data
     }
 
+    // MARK: Writes (auto-sync of marked PDFs)
+
+    private var nextID = 0
+
+    func createFolder(named name: String, in parentID: String) -> String {
+        nextID += 1
+        let id = "mock-folder-\(nextID)"
+        attach(
+            Node(id: id, name: name, isFolder: true, md5: nil, modifiedTime: nil, data: nil),
+            to: parentID
+        )
+        return id
+    }
+
+    func upload(data: Data, name: String, mimeType: String, to parentID: String, replaceFileID: String?) -> String {
+        if let replaceFileID, let existing = node(for: replaceFileID) {
+            replace(existing.id, with: Self.fileNode(id: existing.id, name: name, data: data))
+            return existing.id
+        }
+        nextID += 1
+        let id = "mock-file-upload-\(nextID)"
+        attach(Self.fileNode(id: id, name: name, data: data), to: parentID)
+        return id
+    }
+
+    private func attach(_ child: Node, to parentID: String) {
+        root = Self.attaching(child, to: parentID, in: root)
+    }
+
+    private static func attaching(_ child: Node, to parentID: String, in node: Node) -> Node {
+        var copy = node
+        if node.id == parentID {
+            copy.children.append(child)
+            return copy
+        }
+        copy.children = node.children.map { attaching(child, to: parentID, in: $0) }
+        return copy
+    }
+
+    private func replace(_ id: String, with replacement: Node) {
+        root = Self.replacing(id, with: replacement, in: root)
+    }
+
+    private static func replacing(_ id: String, with replacement: Node, in node: Node) -> Node {
+        var copy = node
+        if node.id == id {
+            var updated = replacement
+            updated.children = node.children
+            return updated
+        }
+        copy.children = node.children.map { replacing(id, with: replacement, in: $0) }
+        return copy
+    }
+
     private func node(for id: String) -> Node? {
         find(id, in: root)
     }

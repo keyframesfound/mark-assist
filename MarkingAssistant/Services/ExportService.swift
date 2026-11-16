@@ -7,8 +7,10 @@ import UIKit
 enum ExportService {
     // MARK: Marked PDF rendering (plan §5.4)
 
-    /// Flattened PDF: original pages + Pencil annotations + decided marks in
-    /// red-pen style + a total box on page 1.
+    /// Flattened PDF: original pages + Pencil annotations + **accepted** marks
+    /// in red-pen style + a total box on page 1. Rejected and still-undecided
+    /// questions are deliberately left off — the PDF only ever shows what the
+    /// teacher has approved. Review highlights are not drawn at all.
     static func renderMarkedPDF(for submission: Submission, assignment: Assignment) -> Data? {
         let pages = submission.pages.sorted { $0.pageIndex < $1.pageIndex }
         guard !pages.isEmpty else { return nil }
@@ -20,7 +22,7 @@ enum ExportService {
                 for: page.pageIndex,
                 pageSize: base.size,
                 drawingData: page.pkDrawingData,
-                results: submission.results.filter { $0.pageIndex == page.pageIndex && $0.hasDecidedMark },
+                results: submission.results.filter { $0.pageIndex == page.pageIndex && $0.state == .confirmed },
                 isTitlePage: page.pageIndex == 0,
                 total: submission.totalFinalMark,
                 maxTotal: assignment.maxTotal
@@ -50,23 +52,19 @@ enum ExportService {
                 image.draw(at: .zero)
             }
 
-            // Decided marks in red-pen style (plan: #D32F2F at anchor).
+            // Accepted marks in red-pen style (plan: #D32F2F at anchor).
             for result in results {
-                let isConfirmed = result.hasDecidedMark
-                let color = isConfirmed
-                    ? UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1)
-                    : UIColor(red: 0.459, green: 0.463, blue: 0.502, alpha: 1)
+                let color = UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1)
                 let text = NSMutableAttributedString()
-                let symbol = isConfirmed ? "✓" : "✗"
                 let fontSize = pageSize.width * 0.024
                 text.append(NSAttributedString(
-                    string: "\(symbol) \(result.questionRef) \(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))  ",
+                    string: "✓ \(result.questionRef) \(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))  ",
                     attributes: [
                         .font: UIFont.systemFont(ofSize: fontSize, weight: .black),
                         .foregroundColor: color,
                     ]
                 ))
-                if !result.teacherFeedback.isEmpty && isConfirmed {
+                if !result.teacherFeedback.isEmpty {
                     text.append(NSAttributedString(
                         string: result.teacherFeedback,
                         attributes: [
@@ -129,7 +127,7 @@ enum ExportService {
         var entries: [ZipWriter.Entry] = [ZipWriter.Entry(name: CSVExportService.fileName(for: assignment), data: CSVExportService.csvData(for: assignment))]
         var pdfCount = 0
         for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {
-            guard submission.results.contains(where: \.hasDecidedMark) else { continue }
+            guard submission.results.contains(where: { $0.state == .confirmed }) else { continue }
             guard let pdfData = renderMarkedPDF(for: submission, assignment: assignment) else { continue }
             let name = "\(submission.studentName).pdf"
             let url = tempRoot.appendingPathComponent(name)
@@ -148,6 +146,8 @@ enum ExportService {
     }
 
     /// Writes marked PDFs + CSV back to the linked Drive folder's `Marked/`.
+    /// Each student's PDF is replaced in place after the first upload, so the
+    /// folder always holds one file per student.
     @MainActor
     static func uploadAllToDrive(for assignment: Assignment) async throws -> Int {
         var uploaded = 0
@@ -162,9 +162,15 @@ enum ExportService {
         uploaded += 1
 
         for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {
-            guard submission.results.contains(where: \.hasDecidedMark) else { continue }
+            guard submission.results.contains(where: { $0.state == .confirmed }) else { continue }
             guard let pdfData = renderMarkedPDF(for: submission, assignment: assignment) else { continue }
-            try await GoogleDriveService.shared.uploadMarkedPDF(data: pdfData, studentName: submission.studentName, assignment: assignment)
+            let fileID = try await GoogleDriveService.shared.uploadMarkedPDF(
+                data: pdfData,
+                studentName: submission.studentName,
+                assignment: assignment,
+                replaceFileID: submission.driveMarkedFileId
+            )
+            submission.driveMarkedFileId = fileID
             if submission.status == .reviewed {
                 submission.status = .exported
             }

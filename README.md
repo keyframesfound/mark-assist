@@ -20,7 +20,17 @@ The full product plan lives in [`plan.md`](plan.md).
    justify each grade at the answer — **accept or decline** (Copilot-style, no manual
    editing on the paper), draw your own ink if wanted, and drop **bookmarks** — draggable
    amber rectangles flagging areas to revisit (good wrong answers, model answers, …).
-   The assignment screen lists every bookmark across the class for the review lesson.
+   Tapping a settled mark reopens the decision, so an accepted mark can still be flipped
+   to rejected (and back). The assignment screen and the canvas's **Highlights** tab both
+   list every bookmark with the reason it was flagged.
+5. Marking order is chosen when the assignment is created: **whole paper** (Previous/Next
+   Student) or **question by question** (Previous/Next Question, one screen per question
+   with every student's page stacked and labelled). The papers stay separate either way —
+   each student always exports as their own PDF.
+6. Accepted marks and the teacher's ink are flattened into each student's PDF and pushed
+   to the linked Drive folder's `Marked/` — debounced a couple of seconds after the last
+   decision, and replaced in place rather than duplicated. Suggestions still awaiting a
+   decision, rejected questions, and review highlights are never drawn on the PDF.
 
 ## Build & run
 
@@ -44,6 +54,7 @@ Or open `MarkingAssistant.xcodeproj` in Xcode and press ⌘R on an iPad simulato
 | `-mockMarking` | Deterministic offline AI provider (1.5s simulated latency) |
 | `-mockDrive` | In-memory Google Drive stand-in + instant mock sign-in (offline wizard) |
 | `-exportAfterLoad` | Exercises the CSV/PDF/ZIP export pipeline at launch |
+| `-questionModeDemo` | Seeds HW 3 in question-by-question mode (whole-class stack) |
 
 Example: fully offline end-to-end demo:
 
@@ -87,12 +98,15 @@ MarkingAssistant/
 │   ├── AuthService             Google sign-in (mock path under `-mockDrive`)
 │   ├── CSVExportService        UTF-8 BOM CSV
 │   ├── ZipWriter               Store-only ZIP (dependency-free)
+│   ├── MarkedPDFSyncService    Debounced upload of the flattened paper to
+│   │                           Drive `Marked/` after each decision or ink change
 │   └── ExportService           Marked-PDF rendering + bundling
 ├── Views/
 │   ├── Library/          Shell (sidebar + Documents/Favorites grids),
 │   │                     Drive-first wizard, Drive folder/file pickers, assignment detail
-│   ├── MarkingCanvas/    Vertical page stack, PencilKit canvas, AI ghost-ink badges,
-│   │                     bookmark overlays + tool
+│   ├── MarkingCanvas/    Vertical page stack (per paper or per question),
+│   │                     PencilKit canvas, AI ghost-ink badges, bookmark
+│   │                     overlays + UIKit drag surface
 │   ├── Profiles/         Markdown marking profiles
 │   ├── Settings/         AI provider + Google + storage
 │   └── Components/       Design system tokens + shared components

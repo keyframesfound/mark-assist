@@ -57,7 +57,10 @@ struct LibrarySplitView: View {
             detail
         }
         .background(MAColor.surface)
-        .animation(MASpring.resolved(.default, reduceMotion: false), value: shell.sidebarVisible)
+        // No implicit animation on the panel: the marking workspace hides it
+        // programmatically when a paper opens, and animating that width would
+        // rescale the pages while they are being revealed. User-initiated
+        // toggles wrap themselves in `withAnimation` instead.
         .sheet(isPresented: $newClassPresented) {
             NewClassSheet()
         }

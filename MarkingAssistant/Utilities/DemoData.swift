@@ -22,6 +22,11 @@ enum DemoData {
         newton.classFolder = physics
         newton.schemeStatus = .ready
         newton.isFavorite = true
+        // Demo/testing: open this paper question-by-question so the
+        // whole-class stack can be exercised without the Drive wizard.
+        if ProcessInfo.processInfo.arguments.contains("-questionModeDemo") {
+            newton.markingMode = .perQuestion
+        }
         physics.assignments.append(newton)
 
         let kinematics = Assignment(title: "HW 1 — Kinematics Basics", maxTotal: 20)

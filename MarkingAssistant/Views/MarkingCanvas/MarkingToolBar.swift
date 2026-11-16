@@ -10,6 +10,9 @@ struct MarkingToolBar: View {
     var visiblePage: Int = 0
     var zoomPercent: Int = 100
     var onGotoPage: (Int) -> Void = { _ in }
+    /// Highlights are per-student; the tool is hidden when one screen mixes
+    /// students (question-by-question mode).
+    var bookmarksEnabled: Bool = true
 
     @State private var canUndo = false
     @State private var canRedo = false
@@ -48,7 +51,9 @@ struct MarkingToolBar: View {
                 toolButton(tool)
             }
 
-            bookmarkButton
+            if bookmarksEnabled {
+                bookmarkButton
+            }
 
             Divider()
                 .frame(height: 22)

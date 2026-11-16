@@ -2,11 +2,14 @@ import PDFKit
 import SwiftUI
 
 /// The right-hand reference sidebar. Tab one jumps between the AI's marks —
-/// question by question; tab two shows the marking scheme PDF. A drag handle
-/// in the workspace resizes it: widen the sidebar and the paper shrinks.
+/// question by question; tab two lists the teacher's review highlights with
+/// the note saying why each area was flagged; tab three shows the marking
+/// scheme PDF. A drag handle in the workspace resizes it: widen the sidebar
+/// and the paper shrinks.
 struct ReferenceSidebar: View {
     enum Tab: String, CaseIterable, Identifiable {
         case markings = "Markings"
+        case highlights = "Highlights"
         case scheme = "Scheme"
 
         var id: String { rawValue }
@@ -14,8 +17,12 @@ struct ReferenceSidebar: View {
 
     let results: [QuestionResult]
     let specs: [QuestionSpec]
+    let bookmarks: [BookmarkRect]
     let schemeURL: URL?
-    let onJump: (Int) -> Void
+    /// Jump to a question — the page it lives on, scrolled so the mark sits
+    /// at the top of the viewport.
+    let onJump: (QuestionResult) -> Void
+    let onJumpToBookmark: (BookmarkRect) -> Void
     let onClose: () -> Void
 
     @State private var tab: Tab = .markings
@@ -29,6 +36,7 @@ struct ReferenceSidebar: View {
             Group {
                 switch tab {
                 case .markings: questionsList
+                case .highlights: highlightsList
                 case .scheme: schemeViewer
                 }
             }
@@ -96,7 +104,7 @@ struct ReferenceSidebar: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Button {
                                 MAHaptic.fire(.light)
-                                onJump(result.pageIndex)
+                                onJump(result)
                                 withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
                                     _ = expanded.insert(result.id)
                                 }
@@ -267,6 +275,130 @@ struct ReferenceSidebar: View {
             return match
         }
         return specs.first { $0.questionRef == result.questionRef }
+    }
+
+    // MARK: Highlights — the areas the teacher flagged, with their reasons
+
+    private var highlightsList: some View {
+        Group {
+            if bookmarks.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "bookmark")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(MAColor.outline)
+                    Text("No highlights yet")
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text("Pick the bookmark tool and drag over an area to flag it for the review lesson. Whatever you note as the reason shows up here.")
+                        .font(.maCaption)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(24)
+            } else {
+                List {
+                    ForEach(bookmarks) { bookmark in
+                        Button {
+                            MAHaptic.fire(.light)
+                            onJumpToBookmark(bookmark)
+                        } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                highlightThumbnail(bookmark)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text("Page \(bookmark.pageIndex + 1)")
+                                            .font(.maLabelMD)
+                                            .foregroundStyle(MAColor.onSurface)
+                                        Text("Highlight")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(MABookmark.ink)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(MABookmark.fill, in: Capsule())
+                                    }
+                                    Text(bookmark.note.isEmpty ? "No reason noted" : bookmark.note)
+                                        .font(.maBodySM)
+                                        .foregroundStyle(bookmark.note.isEmpty ? MAColor.outline : MAColor.onSurfaceVariant)
+                                        .lineLimit(3)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+
+                                Spacer(minLength: 4)
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(MAColor.outline)
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            "Highlight on page \(bookmark.pageIndex + 1): \(bookmark.note.isEmpty ? "no reason noted" : bookmark.note)"
+                        )
+                        .accessibilityIdentifier("sidebarHighlight-\(bookmark.pageIndex)")
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
+
+    /// A page thumbnail with the highlighted region drawn in place — the
+    /// teacher sees which part of the page the reason belongs to, not just
+    /// the note text.
+    private func highlightThumbnail(_ bookmark: BookmarkRect) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(MAColor.surfaceContainer)
+            if let page = page(for: bookmark),
+               let image = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath) {
+                GeometryReader { geo in
+                    let scale = min(
+                        geo.size.width / max(page.width, 1),
+                        geo.size.height / max(page.height, 1)
+                    )
+                    let drawn = CGSize(width: page.width * scale, height: page.height * scale)
+                    ZStack(alignment: .topLeading) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(MABookmark.fill)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .strokeBorder(MABookmark.ink, lineWidth: 0.8)
+                            }
+                            .frame(
+                                width: max(bookmark.width * drawn.width, 2),
+                                height: max(bookmark.height * drawn.height, 2)
+                            )
+                            .offset(
+                                x: (geo.size.width - drawn.width) / 2 + bookmark.originX * drawn.width,
+                                y: (geo.size.height - drawn.height) / 2 + bookmark.originY * drawn.height
+                            )
+                    }
+                }
+            } else {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(MABookmark.ink)
+            }
+        }
+        .frame(width: 36, height: 46)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(MAColor.hairline, lineWidth: 0.5)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func page(for bookmark: BookmarkRect) -> SubmissionPage? {
+        bookmark.submission?.pages.first { $0.pageIndex == bookmark.pageIndex }
     }
 
     // MARK: Scheme

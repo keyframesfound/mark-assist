@@ -111,6 +111,9 @@ final class GoogleDriveService {
     }
 
     func createFolder(named name: String, in parentID: String) async throws -> String {
+        if isMockDrive {
+            return MockDriveService.shared.createFolder(named: name, in: parentID)
+        }
         let body: [String: Any] = [
             "name": name,
             "mimeType": "application/vnd.google-apps.folder",
@@ -136,6 +139,15 @@ final class GoogleDriveService {
     /// Upload (create or update) a file's contents in a folder.
     @discardableResult
     func upload(data: Data, name: String, mimeType: String, to parentID: String, replaceFileID: String?) async throws -> String {
+        if isMockDrive {
+            return MockDriveService.shared.upload(
+                data: data,
+                name: name,
+                mimeType: mimeType,
+                to: parentID,
+                replaceFileID: replaceFileID
+            )
+        }
         if let replaceFileID {
             let request = try await authorizedRequest(
                 "/files/\(replaceFileID)",
@@ -317,7 +329,16 @@ final class GoogleDriveService {
 
     /// Ensures `<linked folder>/Marked` exists and uploads the marked PDF.
     @MainActor
-    func uploadMarkedPDF(data: Data, studentName: String, assignment: Assignment) async throws {
+    /// Uploads one student's flattened PDF into `Marked/`. Pass the file id
+    /// returned by the previous upload to replace it in place; nil creates a
+    /// new file. Returns the Drive file id that future uploads should replace.
+    @discardableResult
+    func uploadMarkedPDF(
+        data: Data,
+        studentName: String,
+        assignment: Assignment,
+        replaceFileID: String? = nil
+    ) async throws -> String {
         guard let submissionsFolderID = assignment.driveSubmissionsFolderId else {
             throw DriveError.notLinked
         }
@@ -328,12 +349,12 @@ final class GoogleDriveService {
             markedFolderID = try await createFolder(named: "Marked", in: submissionsFolderID)
             assignment.driveMarkedFolderId = markedFolderID
         }
-        _ = try await upload(
+        return try await upload(
             data: data,
             name: "\(studentName).pdf",
             mimeType: "application/pdf",
             to: markedFolderID,
-            replaceFileID: nil
+            replaceFileID: replaceFileID
         )
     }
 

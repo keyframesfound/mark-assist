@@ -1,0 +1,76 @@
+import Foundation
+import SwiftData
+
+/// Keeps an assignment's Drive `Marked/` folder in step with the paper on the
+/// screen: shortly after a mark is accepted — or the teacher's ink settles —
+/// the flattened PDF is re-rendered and re-uploaded, replacing that student's
+/// previous copy. Debounced, because ticking through a paper should cost one
+/// upload at the end, not one per mark.
+///
+/// The PDF itself carries only what has been approved: accepted marks in red
+/// pen plus the teacher's own ink. Suggestions still waiting for a decision,
+/// rejected questions, and review highlights are never rendered.
+@MainActor
+final class MarkedPDFSyncService {
+    static let shared = MarkedPDFSyncService()
+
+    /// One pending debounce per submission.
+    private var pending: [UUID: Task<Void, Never>] = [:]
+    /// Submissions with an upload in flight — a second schedule waits its turn.
+    private var uploading: Set<UUID> = []
+
+    private init() {}
+
+    /// Debounced upload. Safe to call on every decision and ink change.
+    func schedule(for submission: Submission, assignment: Assignment, debounce: Double = 2.0) {
+        guard isSyncable(submission, assignment) else { return }
+        pending[submission.id]?.cancel()
+        pending[submission.id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(debounce * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.upload(submission, assignment)
+        }
+    }
+
+    /// Upload now — used when the paper closes or the teacher switches
+    /// students, so nothing is left waiting on a timer.
+    func flush(for submission: Submission, assignment: Assignment) {
+        guard isSyncable(submission, assignment) else { return }
+        pending[submission.id]?.cancel()
+        pending[submission.id] = nil
+        Task { await upload(submission, assignment) }
+    }
+
+    private func isSyncable(_ submission: Submission, _ assignment: Assignment) -> Bool {
+        // Only papers that live in a linked Drive folder have anywhere to go.
+        guard assignment.driveSubmissionsFolderId != nil else { return false }
+        guard AuthService.shared.isSignedIn else { return false }
+        guard submission.status != .queued, submission.status != .marking else { return false }
+        let hasAcceptedMark = submission.results.contains { $0.state == .confirmed }
+        let hasInk = submission.pages.contains { !($0.pkDrawingData?.isEmpty ?? true) }
+        return hasAcceptedMark || hasInk
+    }
+
+    private func upload(_ submission: Submission, _ assignment: Assignment) async {
+        guard !uploading.contains(submission.id) else { return }
+        uploading.insert(submission.id)
+        defer { uploading.remove(submission.id) }
+
+        guard isSyncable(submission, assignment) else { return }
+        guard let data = ExportService.renderMarkedPDF(for: submission, assignment: assignment) else { return }
+        do {
+            let fileID = try await GoogleDriveService.shared.uploadMarkedPDF(
+                data: data,
+                studentName: submission.studentName,
+                assignment: assignment,
+                replaceFileID: submission.driveMarkedFileId
+            )
+            submission.driveMarkedFileId = fileID
+            try? submission.modelContext?.save()
+            NSLog("DRIVE-SYNC uploaded %@ (%d bytes)", submission.studentName, data.count)
+        } catch {
+            // Offline or not signed in — the next decision retries.
+            NSLog("DRIVE-SYNC failed %@: %@", submission.studentName, String(describing: error))
+        }
+    }
+}

@@ -35,6 +35,7 @@ struct NewAssignmentWizardSheet: View {
     // Details
     @State private var title = ""
     @State private var maxTotal: Double = 35
+    @State private var markingMode: MarkingMode = .perStudent
     @State private var selectedProfileID: UUID?
     @Query private var profiles: [MarkingProfile]
     @EnvironmentObject private var activeProfile: ActiveProfileStore
@@ -431,6 +432,48 @@ struct NewAssignmentWizardSheet: View {
 
     // MARK: Step 3 — details
 
+    /// Two side-by-side cards: mark whole papers, or mark one question across
+    /// the class. Sits between the scoring field and the AI marking profile.
+    private func markingModeOption(_ mode: MarkingMode) -> some View {
+        let selected = markingMode == mode
+        return Button {
+            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                markingMode = mode
+            }
+            MAHaptic.fire(.light)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: mode.symbol)
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer(minLength: 0)
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                Text(mode.title)
+                    .font(.maLabelMD)
+                    .multilineTextAlignment(.leading)
+                Text(mode == .perStudent ? "Student by student" : "Question by question")
+                    .font(.maCaption)
+                    .foregroundStyle(selected ? MAColor.onSurfaceVariant : MAColor.outline)
+            }
+            .foregroundStyle(selected ? MAColor.primary : MAColor.onSurfaceVariant)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(
+                selected ? MAColor.secondaryContainer.opacity(0.7) : MAColor.surfaceContainer,
+                in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+                    .strokeBorder(selected ? MAColor.primary.opacity(0.5) : MAColor.hairline, lineWidth: selected ? 1.2 : 0.6)
+            }
+        }
+        .buttonStyle(.pressable)
+        .accessibilityIdentifier("markingMode-\(mode.rawValue)")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
     private var detailsStep: some View {
         Form {
             Section {
@@ -448,6 +491,20 @@ struct NewAssignmentWizardSheet: View {
                 }
             } header: {
                 Text("Scoring")
+            }
+            Section {
+                HStack(spacing: 10) {
+                    ForEach(MarkingMode.allCases) { mode in
+                        markingModeOption(mode)
+                    }
+                }
+                .padding(.vertical, 2)
+            } header: {
+                Text("Marking Order")
+            } footer: {
+                Text(markingMode.subtitle)
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.onSurfaceVariant)
             }
             Section {
                 Picker("Marking Profile", selection: $selectedProfileID) {
@@ -496,6 +553,7 @@ struct NewAssignmentWizardSheet: View {
               let blankID = blankFileID else { return }
 
         let assignment = Assignment(title: trimmed, maxTotal: maxTotal)
+        assignment.markingMode = markingMode
         assignment.profile = profiles.first { $0.id == selectedProfileID }
         assignment.classFolder = folder
         folder.assignments.append(assignment)

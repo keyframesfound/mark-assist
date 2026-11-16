@@ -5,37 +5,22 @@ import SwiftUI
 /// revisit — a good wrong answer, a model answer, a question the class
 /// handled well. Anchored in normalized page coordinates so it scales with
 /// zoom, exactly like the AI suggestion ink.
+///
+/// Touch handling lives in `BookmarkDragSurface` (a UIKit pan recogniser that
+/// outranks the page scroller's pan), so a drag on the highlight always moves
+/// the highlight instead of scrolling the paper.
 struct BookmarkOverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let bookmark: BookmarkRect
+    @Bindable var bookmark: BookmarkRect
     let pageWidth: CGFloat
     let pageHeight: CGFloat
-    let onChange: () -> Void
     let onDelete: () -> Void
-    let onEditNote: () -> Void
-
-    @Bindable var bookmarkModel: BookmarkRect
-
-    init(
-        bookmark: BookmarkRect,
-        pageWidth: CGFloat,
-        pageHeight: CGFloat,
-        onChange: @escaping () -> Void,
-        onDelete: @escaping () -> Void,
-        onEditNote: @escaping () -> Void = {}
-    ) {
-        self.bookmark = bookmark
-        self.pageWidth = pageWidth
-        self.pageHeight = pageHeight
-        self.onChange = onChange
-        self.onDelete = onDelete
-        self.onEditNote = onEditNote
-        _bookmarkModel = Bindable(bookmark)
-    }
+    var onEditNote: () -> Void = {}
+    /// The teacher finished moving or resizing — persist the new rect.
+    var onCommit: () -> Void = {}
 
     @State private var isSelected = false
-    @State private var dragStart: CGRect?
 
     private let minSize: CGFloat = 28
 
@@ -49,20 +34,31 @@ struct BookmarkOverlayView: View {
         .overlay(alignment: .topLeading) {
             if isSelected {
                 editNoteChip
-            } else if !bookmarkModel.note.isEmpty {
+            } else if !bookmark.note.isEmpty {
                 // Quiet indicator that this highlight carries a note.
                 noteBadge
             }
         }
-        .frame(
-            width: max(CGFloat(bookmarkModel.width) * pageWidth, minSize),
-            height: max(CGFloat(bookmarkModel.height) * pageHeight, minSize)
-        )
-        .position(
-            x: (CGFloat(bookmarkModel.originX) + CGFloat(bookmarkModel.width) / 2) * pageWidth,
-            y: (CGFloat(bookmarkModel.originY) + CGFloat(bookmarkModel.height) / 2) * pageHeight
-        )
+        .frame(width: displaySize.width, height: displaySize.height)
+        .position(x: displayOrigin.x + displaySize.width / 2,
+                  y: displayOrigin.y + displaySize.height / 2)
         .animation(MASpring.resolved(.snap, reduceMotion: reduceMotion), value: isSelected)
+    }
+
+    private var displaySize: CGSize {
+        CGSize(
+            width: max(CGFloat(bookmark.width) * pageWidth, minSize),
+            height: max(CGFloat(bookmark.height) * pageHeight, minSize)
+        )
+    }
+
+    /// Top-left of the drawn rect. Uses the same padding as `displaySize` so
+    /// a below-minimum highlight still sits where its model says it does.
+    private var displayOrigin: CGPoint {
+        CGPoint(
+            x: CGFloat(bookmark.originX) * pageWidth,
+            y: CGFloat(bookmark.originY) * pageHeight
+        )
     }
 
     private var rect: some View {
@@ -73,11 +69,17 @@ struct BookmarkOverlayView: View {
                     .strokeBorder(MABookmark.ink, style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
             }
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .onTapGesture {
-                isSelected.toggle()
-                MAHaptic.fire(.light)
+            .overlay {
+                BookmarkDragSurface(
+                    currentRect: { bookmark.rect },
+                    onChanged: { translation, origin in move(from: origin, by: translation) },
+                    onEnded: { onCommit() },
+                    onTap: {
+                        isSelected.toggle()
+                        MAHaptic.fire(.light)
+                    }
+                )
             }
-            .gesture(moveGesture)
             // The identifier lives on the shape itself — on the composite it
             // would bleed onto every chip child and double-count overlays.
             .accessibilityIdentifier("bookmarkOverlay")
@@ -150,53 +152,44 @@ struct BookmarkOverlayView: View {
             }
             .shadow(color: MAShadow.tint.opacity(0.15), radius: 3, x: 0, y: 1)
             .offset(x: 6, y: 6)
-            .gesture(resizeGesture)
-    }
-
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { value in
-                if dragStart == nil {
-                    dragStart = bookmarkModel.rect
-                }
-                guard let start = dragStart else { return }
-                let dx = Double(value.translation.width / pageWidth)
-                let dy = Double(value.translation.height / pageHeight)
-                bookmarkModel.rect = normalized(
-                    CGRect(
-                        x: start.origin.x + dx,
-                        y: start.origin.y + dy,
-                        width: start.width,
-                        height: start.height
-                    )
+            // Its own surface so a corner drag resizes instead of moving the
+            // whole highlight.
+            .overlay {
+                BookmarkDragSurface(
+                    currentRect: { bookmark.rect },
+                    onChanged: { translation, origin in resize(from: origin, by: translation) },
+                    onEnded: { onCommit() },
+                    onTap: {}
                 )
-                onChange()
+                .contentShape(Circle())
             }
-            .onEnded { _ in
-                dragStart = nil
-            }
+            .accessibilityLabel("Resize Bookmark")
     }
 
-    private var resizeGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { value in
-                if dragStart == nil {
-                    dragStart = bookmarkModel.rect
-                }
-                guard let start = dragStart else { return }
-                let w = Double((start.width * pageWidth + value.translation.width) / pageWidth)
-                let h = Double((start.height * pageHeight + value.translation.height) / pageHeight)
-                bookmarkModel.rect = normalized(CGRect(
-                    x: start.origin.x,
-                    y: start.origin.y,
-                    width: max(w, minSize / pageWidth),
-                    height: max(h, minSize / pageHeight)
-                ))
-                onChange()
-            }
-            .onEnded { _ in
-                dragStart = nil
-            }
+    // MARK: Drag maths
+
+    private func move(from origin: CGRect, by translation: CGSize) {
+        bookmark.rect = normalized(
+            CGRect(
+                x: origin.minX + translation.width / max(pageWidth, 1),
+                y: origin.minY + translation.height / max(pageHeight, 1),
+                width: origin.width,
+                height: origin.height
+            )
+        )
+    }
+
+    private func resize(from origin: CGRect, by translation: CGSize) {
+        let minWidth = minSize / max(pageWidth, 1)
+        let minHeight = minSize / max(pageHeight, 1)
+        bookmark.rect = normalized(
+            CGRect(
+                x: origin.minX,
+                y: origin.minY,
+                width: max(origin.width + translation.width / max(pageWidth, 1), minWidth),
+                height: max(origin.height + translation.height / max(pageHeight, 1), minHeight)
+            )
+        )
     }
 
     /// Keep the whole rect on the page (normalized 0–1 with the min size).

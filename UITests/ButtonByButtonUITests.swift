@@ -31,9 +31,15 @@ final class ButtonByButtonUITests: XCTestCase {
         add(screenshot)
     }
 
-    private func launchSeeded() -> XCUIApplication {
+    private func launchSeeded(reset: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        var args = ["-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        if reset {
+            // Deterministic start: wipe what a previous test in this container
+            // left behind (deleted bookmarks, rejected marks, …).
+            args.insert("-resetStore", at: 0)
+        }
+        app.launchArguments = args
         app.launch()
         return app
     }
@@ -404,7 +410,9 @@ final class ButtonByButtonUITests: XCTestCase {
     /// Sorted last on purpose: it reads the container the workspace test
     /// left behind.
     func testZZBookmarkDeletionPersistedAfterRelaunch() throws {
-        let app = launchSeeded()
+        // No reset: this run deliberately reads the container the workspace
+        // test left behind.
+        let app = launchSeeded(reset: false)
         settleLaunch(app)
         openNewtonDetail(app)
 

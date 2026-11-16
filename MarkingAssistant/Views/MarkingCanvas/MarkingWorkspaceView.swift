@@ -27,6 +27,8 @@ struct MarkingWorkspaceView: View {
     @State private var drawerWidth: CGFloat = 380
     @State private var drawerDragBase: CGFloat?
     @State private var studentIndex = 0
+    /// Position in reading order for question-by-question mode.
+    @State private var questionIndex = 0
     @State private var switchDirection: Edge = .trailing
     @State private var visiblePage = 0
     @State private var zoomPercent = 100
@@ -57,6 +59,42 @@ struct MarkingWorkspaceView: View {
         current.pages.sorted { $0.pageIndex < $1.pageIndex }
     }
 
+    /// Whole-paper review (the default) or one question across the class.
+    private var isQuestionMode: Bool { assignment.markingMode == .perQuestion }
+
+    private var currentSpec: QuestionSpec? {
+        sortedSpecs.indices.contains(questionIndex) ? sortedSpecs[questionIndex] : nil
+    }
+
+    /// What the canvas shows. In question mode this is one page per student —
+    /// their page holding the current question — so the whole class is marked
+    /// in a single pass down the screen.
+    private var reviewPages: [ReviewPage] {
+        if isQuestionMode { return questionPages }
+        return pages.map { page in
+            ReviewPage(
+                page: page,
+                results: current.results.filter { $0.pageIndex == page.pageIndex },
+                bookmarks: current.bookmarks.filter { $0.pageIndex == page.pageIndex }
+            )
+        }
+    }
+
+    private var questionPages: [ReviewPage] {
+        guard let spec = currentSpec else { return [] }
+        return students.compactMap { student in
+            let result = student.results.first { $0.questionRef == spec.questionRef }
+            let pageIndex = result?.pageIndex ?? spec.blankPageIndex
+            guard let page = student.pages.first(where: { $0.pageIndex == pageIndex }) else { return nil }
+            return ReviewPage(
+                page: page,
+                results: student.results.filter { $0.pageIndex == pageIndex },
+                bookmarks: student.bookmarks.filter { $0.pageIndex == pageIndex },
+                studentLabel: student.studentName
+            )
+        }
+    }
+
     /// Read in body so bookmark inserts/updates invalidate the workspace and
     /// the hosted page stack re-hosts with the new overlays.
     private var sortedBookmarks: [BookmarkRect] {
@@ -84,7 +122,13 @@ struct MarkingWorkspaceView: View {
     }
 
     private var suggestedCount: Int {
-        current.results.filter { $0.state == .suggested }.count
+        if isQuestionMode {
+            guard let ref = currentSpec?.questionRef else { return 0 }
+            return students.reduce(0) { total, student in
+                total + student.results.filter { $0.questionRef == ref && $0.state == .suggested }.count
+            }
+        }
+        return current.results.filter { $0.state == .suggested }.count
     }
 
     var body: some View {
@@ -99,9 +143,25 @@ struct MarkingWorkspaceView: View {
                 ReferenceSidebar(
                     results: sortedResults,
                     specs: sortedSpecs,
+                    bookmarks: sortedBookmarks,
                     schemeURL: schemeURL,
-                    onJump: { page in
-                        controller.pageCommands?.scrollToPage(page)
+                    onJump: { result in
+                        if isQuestionMode {
+                            if let index = sortedSpecs.firstIndex(where: { $0.questionRef == result.questionRef }) {
+                                questionIndex = index
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                    controller.pageCommands?.scrollToPage(0)
+                                }
+                            }
+                        } else {
+                            controller.pageCommands?.scrollToQuestion(
+                                pageIndex: result.pageIndex,
+                                anchorY: result.anchorY
+                            )
+                        }
+                    },
+                    onJumpToBookmark: { bookmark in
+                        controller.pageCommands?.scrollToBookmark(bookmark)
                     },
                     onClose: { drawerPresented = false }
                 )
@@ -118,7 +178,11 @@ struct MarkingWorkspaceView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                studentSwitcher
+                if isQuestionMode {
+                    questionSwitcher
+                } else {
+                    studentSwitcher
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 8) {
@@ -155,9 +219,9 @@ struct MarkingWorkspaceView: View {
             studentIndex = students.firstIndex { $0.id == startSubmission.id } ?? 0
             reanchorCurrent()
             if shell.sidebarVisible {
-                withAnimation(MASpring.resolved(.default, reduceMotion: reduceMotion)) {
-                    shell.sidebarVisible = false
-                }
+                // Collapse instantly — the paper must lay out once, at its
+                // final width, instead of rescaling halfway through the push.
+                shell.sidebarVisible = false
                 sidebarWasVisible = true
             }
             if let focusPage {
@@ -168,6 +232,7 @@ struct MarkingWorkspaceView: View {
             }
         }
         .onDisappear {
+            MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
             if sidebarWasVisible {
                 shell.sidebarVisible = true
                 sidebarWasVisible = false
@@ -239,17 +304,88 @@ struct MarkingWorkspaceView: View {
         .shadow(color: MAShadow.tint.opacity(0.1), radius: 8, x: 0, y: 3)
     }
 
+    /// Question-by-question mode swaps the student switcher for this: the
+    /// class stays on one screen, the question walks the paper.
+    private var questionSwitcher: some View {
+        HStack(spacing: 4) {
+            Button {
+                moveQuestion(-1)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.bold))
+                    Text("Previous Question")
+                        .font(.maLabelSM)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(questionIndex == 0 ? MAColor.outline : MAColor.onSurface)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .contentShape(Rectangle())
+                .fixedSize()
+            }
+            .disabled(questionIndex == 0)
+            .accessibilityLabel("Previous Question")
+            .accessibilityIdentifier("questionPrev")
+
+            VStack(spacing: 1) {
+                Text(currentSpec?.questionRef ?? "—")
+                    .font(.maLabelMD)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(1)
+                Text("\(questionIndex + 1) of \(max(sortedSpecs.count, 1))")
+                    .font(.maCaption.monospacedDigit())
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+            }
+            .frame(minWidth: 110, maxWidth: 160)
+
+            Button {
+                moveQuestion(1)
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Next Question")
+                        .font(.maLabelSM)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(questionIndex >= sortedSpecs.count - 1 ? MAColor.outline : MAColor.onSurface)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .contentShape(Rectangle())
+                .fixedSize()
+            }
+            .disabled(questionIndex >= sortedSpecs.count - 1)
+            .accessibilityLabel("Next Question")
+            .accessibilityIdentifier("questionNext")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(MAColor.hairline, lineWidth: 0.5)
+        }
+        .shadow(color: MAShadow.tint.opacity(0.1), radius: 8, x: 0, y: 3)
+    }
+
     private var scorePill: some View {
         HStack(spacing: 5) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: isQuestionMode ? "list.number" : "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(confirmedTotal > 0 ? MAInk.pen : MAColor.outline)
-            Text(Format.score(confirmedTotal, max: assignment.maxTotal))
-                .font(.maScore(15))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .animation(MASpring.resolved(.snap, reduceMotion: false), value: confirmedTotal)
-                .foregroundStyle(confirmedTotal > 0 ? MAColor.primary : MAColor.onSurfaceVariant)
+            if isQuestionMode, let spec = currentSpec {
+                Text("\(spec.questionRef) · \(Format.mark(spec.maxMark)) marks")
+                    .font(.maLabelMD)
+                    .monospacedDigit()
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+            } else {
+                Text(Format.score(confirmedTotal, max: assignment.maxTotal))
+                    .font(.maScore(15))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(MASpring.resolved(.snap, reduceMotion: false), value: confirmedTotal)
+                    .foregroundStyle(confirmedTotal > 0 ? MAColor.primary : MAColor.onSurfaceVariant)
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -341,7 +477,7 @@ struct MarkingWorkspaceView: View {
 
     private var content: some View {
         Group {
-            if pages.isEmpty {
+            if reviewPages.isEmpty {
                 EmptyStateView(
                     symbol: "photo.on.rectangle.angled",
                     title: "No Pages Rendered",
@@ -349,15 +485,15 @@ struct MarkingWorkspaceView: View {
                 )
             } else {
                 PageZoomScroller(
-                    pages: pages,
+                    pages: reviewPages,
                     controller: controller,
-                    allResults: current.results,
-                    allBookmarks: sortedBookmarks,
                     bookmarkEpoch: bookmarkEpoch,
-                    onStateChange: { refreshSubmissionStatus(for: current) },
+                    onStateChange: { submission in
+                        refreshSubmissionStatus(for: submission)
+                    },
                     // Bookmark model mutations live here — the hosted page
                     // stack can't reach the environment's model context.
-                    onCreateBookmark: { pageIndex, normalizedRect in
+                    onCreateBookmark: { submission, pageIndex, normalizedRect in
                         let bookmark = BookmarkRect(
                             pageIndex: pageIndex,
                             originX: normalizedRect.origin.x,
@@ -365,7 +501,7 @@ struct MarkingWorkspaceView: View {
                             width: normalizedRect.width,
                             height: normalizedRect.height
                         )
-                        bookmark.submission = current
+                        bookmark.submission = submission
                         modelContext.insert(bookmark)
                         bookmarkEpoch += 1
                         // Autosave alone can lose this if the app is torn
@@ -382,6 +518,14 @@ struct MarkingWorkspaceView: View {
                         try? modelContext.save()
                         NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
                     },
+                    // Moving a highlight binds straight into the model while
+                    // the finger is down; this fires once on release so the
+                    // new position reaches disk (and the detail screen's
+                    // bookmark rows) without a save on every frame.
+                    onMoveBookmark: { _ in
+                        try? modelContext.save()
+                        NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
+                    },
                     onEditNoteBookmark: { bookmark in
                         noteBookmark = bookmark
                     },
@@ -389,7 +533,7 @@ struct MarkingWorkspaceView: View {
                     onZoomChange: { zoomPercent = $0 }
                 )
                 .ignoresSafeArea(edges: .bottom)
-                .id(current.id)
+                .id("\(current.id.uuidString)-\(isQuestionMode ? questionIndex : -1)")
                 .transition(
                     reduceMotion ? .opacity :
                         .asymmetric(
@@ -404,10 +548,13 @@ struct MarkingWorkspaceView: View {
     private var toolStrip: some View {
         MarkingToolBar(
             controller: controller,
-            pageCount: pages.count,
+            pageCount: max(reviewPages.count, 1),
             visiblePage: visiblePage,
             zoomPercent: zoomPercent,
-            onGotoPage: { controller.pageCommands?.scrollToPage($0) }
+            onGotoPage: { controller.pageCommands?.scrollToPage($0) },
+            // Highlights are a per-student review aid; in question mode the
+            // stack mixes students on one screen, so the tool is hidden.
+            bookmarksEnabled: !isQuestionMode
         )
         .padding(.bottom, 8)
     }
@@ -415,10 +562,28 @@ struct MarkingWorkspaceView: View {
     private func moveStudent(_ direction: Int) {
         let next = studentIndex + direction
         guard students.indices.contains(next) else { return }
+        // Leaving this paper — push any debounced Drive upload now.
+        MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
         switchDirection = direction < 0 ? .leading : .trailing
         MAHaptic.fire(.light)
         withAnimation(MASpring.resolved(.default, reduceMotion: reduceMotion)) {
             studentIndex = next
+        }
+    }
+
+    /// One question at a time across the class. Every student's page for the
+    /// question replaces the stack — the papers themselves stay separate.
+    private func moveQuestion(_ direction: Int) {
+        let next = questionIndex + direction
+        guard sortedSpecs.indices.contains(next) else { return }
+        MAHaptic.fire(.light)
+        switchDirection = direction < 0 ? .leading : .trailing
+        withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
+            questionIndex = next
+        }
+        // Start each question at the first student's page.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            controller.pageCommands?.scrollToPage(0)
         }
     }
 
@@ -431,9 +596,18 @@ struct MarkingWorkspaceView: View {
     }
 
     /// One-tap accept for every high-confidence suggestion — still just
-    /// accepting, nothing hand-edited.
+    /// accepting, nothing hand-edited. In question mode it applies to the
+    /// current question across the whole class.
     private func confirmAllHighConfidence() {
-        let targets = current.results.filter { $0.state == .suggested && $0.confidence == .high }
+        let targets: [QuestionResult]
+        if isQuestionMode {
+            guard let ref = currentSpec?.questionRef else { return }
+            targets = students
+                .flatMap(\.results)
+                .filter { $0.questionRef == ref && $0.state == .suggested && $0.confidence == .high }
+        } else {
+            targets = current.results.filter { $0.state == .suggested && $0.confidence == .high }
+        }
         for (index, result) in targets.enumerated() {
             withAnimation(MASpring.resolved(.settle, reduceMotion: reduceMotion).delay(Double(index) * 0.04)) {
                 result.finalMark = result.aiMark
@@ -442,28 +616,34 @@ struct MarkingWorkspaceView: View {
             }
         }
         if !targets.isEmpty { MAHaptic.fire(.success) }
+        let touched = Set(targets.compactMap(\.submission))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            refreshSubmissionStatus(for: current)
+            for submission in touched.isEmpty ? [current] : Array(touched) {
+                refreshSubmissionStatus(for: submission)
+            }
         }
     }
 
     /// When every question is decided, the submission is reviewed and its
-    /// total updates immediately (plan §5.3).
+    /// total updates immediately (plan §5.3). Any decision or fresh ink also
+    /// queues a debounced re-upload of the flattened paper to Drive.
     private func refreshSubmissionStatus(for submission: Submission) {
         let results = submission.results
-        guard !results.isEmpty else { return }
-        let undecided = results.filter {
-            $0.state == .suggested || ($0.state == .rejected && !$0.markedByHand)
-        }
-        if undecided.isEmpty {
-            submission.totalFinalMark = results.filter(\.hasDecidedMark).map(\.finalMark).reduce(0, +)
-            if submission.status != .exported {
-                submission.status = .reviewed
+        if !results.isEmpty {
+            let undecided = results.filter {
+                $0.state == .suggested || ($0.state == .rejected && !$0.markedByHand)
+            }
+            if undecided.isEmpty {
+                submission.totalFinalMark = results.filter(\.hasDecidedMark).map(\.finalMark).reduce(0, +)
+                if submission.status != .exported {
+                    submission.status = .reviewed
+                }
             }
         }
         // Mark decisions must not ride on autosave — a teardown right after
         // settling a paper would otherwise lose them.
         try? modelContext.save()
+        MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
     }
 
 }

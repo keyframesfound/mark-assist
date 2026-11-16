@@ -10,6 +10,9 @@ protocol PageCommands: AnyObject {
     func zoomOut()
     func scrollToPage(_ index: Int)
     func scrollToBookmark(_ bookmark: BookmarkRect)
+    /// Bring a specific question to the top of the viewport — the sidebar's
+    /// mark rows jump to the answer, not just the page it lives on.
+    func scrollToQuestion(pageIndex: Int, anchorY: Double)
 }
 
 /// GoodNotes-style page navigator. One real `UIScrollView` owns the whole
@@ -18,14 +21,13 @@ protocol PageCommands: AnyObject {
 /// the zoomed content. Replaces the old SwiftUI `scaleEffect` zoom whose
 /// competing drag gestures left zoomed pages unable to scroll.
 struct PageZoomScroller: UIViewControllerRepresentable {
-    let pages: [SubmissionPage]
+    let pages: [ReviewPage]
     let controller: CanvasToolController
-    let allResults: [QuestionResult]
-    let allBookmarks: [BookmarkRect]
     var bookmarkEpoch: Int = 0
-    let onStateChange: () -> Void
-    let onCreateBookmark: (Int, CGRect) -> Void
+    let onStateChange: (Submission) -> Void
+    let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
+    var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
     var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
     let onVisiblePage: (Int) -> Void
     let onZoomChange: (Int) -> Void
@@ -42,22 +44,20 @@ struct PageZoomScroller: UIViewControllerRepresentable {
 
     func updateUIViewController(_ vc: PageScrollContainerVC, context: Context) {
         context.coordinator.hook(vc)
-        let sorted = pages.sorted { $0.pageIndex < $1.pageIndex }
         vc.setContent(
             PageStackView(
                 pages: pages,
                 controller: controller,
                 bookmarkMode: controller.isBookmarkToolActive,
-                allResults: allResults,
-                allBookmarks: allBookmarks,
                 bookmarkEpoch: bookmarkEpoch,
                 onStateChange: onStateChange,
                 onCreateBookmark: onCreateBookmark,
                 onDeleteBookmark: onDeleteBookmark,
+                onMoveBookmark: onMoveBookmark,
                 onEditNoteBookmark: onEditNoteBookmark
             ),
-            pageSizes: sorted.map { CGSize(width: $0.width, height: $0.height) },
-            pageIndexes: sorted.map(\.pageIndex)
+            pageSizes: pages.map { CGSize(width: $0.page.width, height: $0.page.height) },
+            pageIndexes: pages.map { $0.page.pageIndex }
         )
     }
 
@@ -75,31 +75,46 @@ struct PageZoomScroller: UIViewControllerRepresentable {
 /// tool controller so pen and scroll-mode switches re-render the canvases
 /// through SwiftUI's own diffing, without re-hosting the rootView.
 struct PageStackView: View {
-    let pages: [SubmissionPage]
+    let pages: [ReviewPage]
     @ObservedObject var controller: CanvasToolController
     let bookmarkMode: Bool
-    let allResults: [QuestionResult]
-    let allBookmarks: [BookmarkRect]
     var bookmarkEpoch: Int = 0
-    let onStateChange: () -> Void
-    let onCreateBookmark: (Int, CGRect) -> Void
+    let onStateChange: (Submission) -> Void
+    let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
+    var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
     var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 18) {
-            ForEach(pages.sorted { $0.pageIndex < $1.pageIndex }) { page in
+            ForEach(pages) { review in
                 PageCompositeView(
-                    page: page,
+                    page: review.page,
                     controller: controller,
                     bookmarkMode: bookmarkMode,
-                    allResults: allResults,
-                    allBookmarks: allBookmarks,
+                    pageResults: review.results,
+                    pageBookmarks: review.bookmarks,
                     onStateChange: onStateChange,
                     onCreateBookmark: onCreateBookmark,
                     onDeleteBookmark: onDeleteBookmark,
+                    onMoveBookmark: onMoveBookmark,
                     onEditNoteBookmark: onEditNoteBookmark
                 )
+                .overlay(alignment: .topLeading) {
+                    if let label = review.studentLabel {
+                        Text(label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(MAColor.primary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(MAColor.hairline, lineWidth: 0.5)
+                            }
+                            .padding(10)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .padding(.horizontal, 24)
             }
         }
@@ -125,6 +140,10 @@ final class PageScrollContainerVC: UIViewController {
     /// The hosted stack is invisible until its first correct layout, so the
     /// paper never flashes at the wrong size/offset while opening.
     private var hasRevealedContent = false
+    /// Reveal is debounced: the sidebar collapse (or a rotation) changes the
+    /// viewport a beat after the first layout, and revealing in between makes
+    /// the pages visibly rescale and re-centre.
+    private var revealWorkItem: DispatchWorkItem?
 
     override func loadView() {
         scrollView = UIScrollView()
@@ -186,12 +205,13 @@ final class PageScrollContainerVC: UIViewController {
 
     private func contentSignature(_ content: PageStackView) -> String {
         let pageIDs = content.pages.map(\.id.uuidString).joined(separator: ",")
-        let resultIDs = content.allResults.map(\.id.uuidString).joined(separator: ",")
-        let bookmarkIDs = content.allBookmarks.map(\.id.uuidString).joined(separator: ",")
+        let resultIDs = content.pages.flatMap { $0.results.map(\.id.uuidString) }.joined(separator: ",")
+        let bookmarkIDs = content.pages.flatMap { $0.bookmarks.map(\.id.uuidString) }.joined(separator: ",")
+        let labels = content.pages.map { $0.studentLabel ?? "" }.joined(separator: ",")
         let controllerID = ObjectIdentifier(content.controller).hashValue
         // Bookmark mode inserts/removes the capture layer over the pages —
         // a structural swap the hosted tree cannot observe on its own.
-        return "\(pageIDs)|\(resultIDs)|\(bookmarkIDs)|\(controllerID)|\(content.bookmarkMode)|\(content.bookmarkEpoch)"
+        return "\(pageIDs)|\(resultIDs)|\(bookmarkIDs)|\(labels)|\(controllerID)|\(content.bookmarkMode)|\(content.bookmarkEpoch)"
     }
 
     override func viewDidLayoutSubviews() {
@@ -221,9 +241,28 @@ final class PageScrollContainerVC: UIViewController {
         reportState()
 
         // Reveal only after the frame, content size and centering insets are
-        // all in place — otherwise the page pops in off-centre for a frame.
-        if !hasRevealedContent {
-            hasRevealedContent = true
+        // all in place — and only once the width has stopped changing, so the
+        // paper never rescales on screen while opening.
+        scheduleRevealIfNeeded()
+    }
+
+    /// Debounced first paint: every layout pass pushes the reveal out, so the
+    /// pages appear once, already at their final size.
+    private func scheduleRevealIfNeeded() {
+        guard !hasRevealedContent else { return }
+        revealWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.revealContent()
+        }
+        revealWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: item)
+    }
+
+    private func revealContent() {
+        guard !hasRevealedContent, let hosting else { return }
+        hasRevealedContent = true
+        revealWorkItem?.cancel()
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut]) {
             hosting.view.alpha = 1
         }
     }
@@ -362,6 +401,35 @@ extension PageScrollContainerVC: PageCommands {
         let size = pageSizes[position]
         let pageHeight = drawWidth * size.height / Swift.max(size.width, 1)
         scrollToBaseY(tops[position] + CGFloat(bookmark.originY + bookmark.height / 2) * pageHeight)
+    }
+
+    /// Jump so the question's mark sits just under the top edge of the paper
+    /// area — the sidebar list reads top-down, so the answer the teacher
+    /// tapped should be the first thing they see.
+    func scrollToQuestion(pageIndex: Int, anchorY: Double) {
+        guard let position = pageIndexes.firstIndex(of: pageIndex) else {
+            scrollToPage(pageIndex)
+            return
+        }
+        let tops = pageTopOffsets()
+        guard tops.indices.contains(position) else { return }
+        let drawWidth = baseContentSize.width - 48
+        let size = pageSizes[position]
+        let pageHeight = drawWidth * size.height / Swift.max(size.width, 1)
+        let baseY = tops[position] + CGFloat(anchorY) * pageHeight
+
+        let topPadding: CGFloat = 28
+        let desired = baseY * scrollView.zoomScale - topPadding
+        let minY = -scrollView.adjustedContentInset.top
+        let maxY = Swift.max(
+            scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height,
+            minY
+        )
+        let clamped = Swift.min(Swift.max(desired, minY), maxY)
+        scrollView.setContentOffset(
+            CGPoint(x: scrollView.contentOffset.x, y: clamped),
+            animated: true
+        )
     }
 }
 
