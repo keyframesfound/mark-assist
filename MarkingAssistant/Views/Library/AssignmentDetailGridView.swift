@@ -388,6 +388,23 @@ struct AssignmentDetailGridView: View {
             } label: {
                 Label("Edit Details", systemImage: "pencil")
             }
+            Menu {
+                ForEach(MarkingMode.allCases) { mode in
+                    Button {
+                        guard assignment.markingMode != mode else { return }
+                        assignment.markingMode = mode
+                        try? modelContext.save()
+                        MAHaptic.fire(.light)
+                    } label: {
+                        Label(
+                            mode.title,
+                            systemImage: assignment.markingMode == mode ? "checkmark" : mode.symbol
+                        )
+                    }
+                }
+            } label: {
+                Label("Marking Order", systemImage: assignment.markingMode.symbol)
+            }
             Divider()
             if assignment.driveSubmissionsFolderId == nil {
                 Button {
