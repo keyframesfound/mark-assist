@@ -60,12 +60,22 @@ final class OrientationUITests: XCTestCase {
                        "Both portrait directions should share a window size")
     }
 
+    /// The canvas's leading control is the navigation stack's back chevron.
+    /// Query it by position, not by label: the button is icon-only, so
+    /// `app.buttons["Back"]` never matches it.
+    private func backButton(_ app: XCUIApplication) -> XCUIElement {
+        app.navigationBars.buttons.element(boundBy: 0)
+    }
+
     /// The marking canvas is the screen most likely to break on rotation:
     /// it hosts a paged scroll view, ink canvas and overlays.
     func testMarkingCanvasSurvivesRotation() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-resetStore", "-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
+        // The sample docs must be loaded, or the canvas opens on the "No
+        // Pages Rendered" empty state and there is no paper to rotate.
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs",
+                               "-mockDrive", "-mockMarking", "-skipDemoOCR"]
         app.launch()
         sleep(3)
 
@@ -80,7 +90,13 @@ final class OrientationUITests: XCTestCase {
             .firstMatch
         XCTAssertTrue(paper.waitForExistence(timeout: 8), "No student paper on the detail screen")
         paper.tap()
-        sleep(4)
+
+        // A rendered page pager proves the paper is on screen — the toolbar
+        // and switcher would show over the empty state too.
+        let pageChip = app.descendants(matching: .any).matching(identifier: "pageChip").firstMatch
+        XCTAssertTrue(pageChip.waitForExistence(timeout: 15), "Canvas should render the student's pages")
+        XCTAssertFalse(app.staticTexts["No Pages Rendered"].exists,
+                       "Sample documents should have rasterised")
         shot(app, "11-canvas-portrait")
 
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -89,7 +105,11 @@ final class OrientationUITests: XCTestCase {
         let landscapeFrame = app.frame
         XCTAssertGreaterThan(landscapeFrame.width, landscapeFrame.height,
                              "Canvas stayed portrait after rotating: \(landscapeFrame)")
-        XCTAssertTrue(app.buttons["Back"].exists, "Canvas lost its Back control after rotating")
+        XCTAssertTrue(backButton(app).exists, "Canvas lost its Back control after rotating")
+        XCTAssertTrue(backButton(app).isHittable, "Canvas's Back control should stay tappable in landscape")
+        XCTAssertTrue(pageChip.exists, "The paper should still be on screen after rotating")
+        XCTAssertFalse(app.staticTexts["No Pages Rendered"].exists,
+                       "Rotating must not drop the rendered pages")
 
         XCUIDevice.shared.orientation = .portraitUpsideDown
         sleep(6)
@@ -97,9 +117,11 @@ final class OrientationUITests: XCTestCase {
         let flippedFrame = app.frame
         XCTAssertLessThan(flippedFrame.width, flippedFrame.height,
                           "Canvas did not follow into portrait-upside-down: \(flippedFrame)")
+        XCTAssertTrue(pageChip.exists, "The paper should survive portrait-upside-down")
 
         XCUIDevice.shared.orientation = .portrait
-        sleep(2)
-        XCTAssertTrue(app.buttons["Back"].exists, "Canvas went blank after rotating back")
+        sleep(3)
+        XCTAssertTrue(backButton(app).exists, "Canvas went blank after rotating back")
+        XCTAssertTrue(pageChip.exists, "The paper should come back in portrait")
     }
 }
