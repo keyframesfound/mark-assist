@@ -335,7 +335,7 @@ struct AISuggestionBadgeView: View {
         let half = max(halfWidth, 40)
         let desired = isExpanded ? anchor : anchor + half
         guard pageWidth > half * 2 else { return pageWidth / 2 }
-        return min(max(desired, half + 4), pageWidth - half - 4)
+        return min(max(desired, half + 8), pageWidth - half - 8)
     }
 
     private var y: CGFloat {

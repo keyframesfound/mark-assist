@@ -106,7 +106,7 @@ enum AnchorPlacementService {
                 // vertically centred on it, so the mark reads as "after the
                 // answer" and never spills onto the next question.
                 anchor = (
-                    x: min(lowest.element.x + lowest.element.width + 0.016, 0.95),
+                    x: min(lowest.element.x + lowest.element.width + 0.022, 0.93),
                     y: min(lowest.element.y + lowest.element.height * 0.5, zoneBottom - 0.012)
                 )
             } else {

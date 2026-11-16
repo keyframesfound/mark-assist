@@ -170,17 +170,22 @@ enum DemoData {
     ) {
         guard let submission = assignment.submissions.first(where: { $0.studentName == studentName }) else { return }
 
-        // Anchors measured on the sample student paper — the same spots the
-        // OCR-grounded placement computes — so demo marks sit under the
-        // answers instead of floating over empty space.
-        let questions: [(page: Int, ref: String, y: Double, max: Double)] = [
-            (0, "1(a)", 0.224, 2), (0, "1(b)", 0.303, 2), (0, "1(c)", 0.385, 1), (0, "2(a)", 0.487, 3),
-            (1, "2(b)", 0.163, 1), (1, "3(a)", 0.243, 2), (1, "3(b)", 0.345, 3), (1, "4", 0.444, 3),
+        // Anchors measured on the sample student paper: just past the right
+        // edge of each handwritten answer, level with it. That is the same
+        // spot the OCR-grounded placement computes, so a demo mark reads as
+        // the teacher's tick beside the working — never on top of the answer
+        // and never under the question text.
+        let questions: [(page: Int, ref: String, x: Double, y: Double, max: Double)] = [
+            (0, "1(a)", 0.280, 0.207, 2), (0, "1(b)", 0.447, 0.287, 2),
+            (0, "1(c)", 0.383, 0.368, 1), (0, "2(a)", 0.534, 0.469, 3),
+            (1, "2(b)", 0.469, 0.146, 1), (1, "3(a)", 0.379, 0.227, 2),
+            (1, "3(b)", 0.674, 0.326, 3), (1, "4", 0.798, 0.426, 3),
         ]
         // The scheme's 5(a)–5(d) extended response has no printed section on
         // the sample paper — park the extras in the empty lower half of page 2.
-        let page1Questions: [(page: Int, ref: String, y: Double, max: Double)] = [
-            (1, "5(a)", 0.54, 2), (1, "5(b)", 0.61, 2), (1, "5(c)", 0.68, 3), (1, "5(d)", 0.76, 4),
+        let page1Questions: [(page: Int, ref: String, x: Double, y: Double, max: Double)] = [
+            (1, "5(a)", 0.52, 0.54, 2), (1, "5(b)", 0.52, 0.61, 2),
+            (1, "5(c)", 0.52, 0.68, 3), (1, "5(d)", 0.52, 0.76, 4),
         ]
 
         let feedbacks: [String] = [
@@ -191,11 +196,8 @@ enum DemoData {
         ]
         let confidences: [MarkingConfidence] = [.high, .medium, .high, .low]
 
-        var all: [(page: Int, ref: String, y: Double, max: Double)] =
-            questions.map { ($0.page, $0.ref, $0.y, $0.max) }
-        if page1Extras {
-            all += page1Questions.map { ($0.page, $0.ref, $0.y, $0.max) }
-        }
+        var all: [(page: Int, ref: String, x: Double, y: Double, max: Double)] = questions
+        if page1Extras { all += page1Questions }
 
         let marksNeeded = all.count
         var marksSource = marks
@@ -210,7 +212,7 @@ enum DemoData {
                 questionRef: item.ref,
                 questionSpecId: nil,
                 pageIndex: item.page,
-                anchorX: 0.207,
+                anchorX: item.x,
                 anchorY: item.y,
                 aiMark: awarded,
                 maxMark: item.max,
