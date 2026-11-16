@@ -403,9 +403,10 @@ extension PageScrollContainerVC: PageCommands {
         scrollToBaseY(tops[position] + CGFloat(bookmark.originY + bookmark.height / 2) * pageHeight)
     }
 
-    /// Jump so the question's mark sits just under the top edge of the paper
-    /// area — the sidebar list reads top-down, so the answer the teacher
-    /// tapped should be the first thing they see.
+    /// Jump so the question's mark lands in the upper-middle of the paper —
+    /// high enough to lead the screen, low enough to keep its working visible
+    /// below it. The sidebar list reads top-down, so this is where the eye
+    /// expects the answer it just tapped.
     func scrollToQuestion(pageIndex: Int, anchorY: Double) {
         guard let position = pageIndexes.firstIndex(of: pageIndex) else {
             scrollToPage(pageIndex)
@@ -418,8 +419,9 @@ extension PageScrollContainerVC: PageCommands {
         let pageHeight = drawWidth * size.height / Swift.max(size.width, 1)
         let baseY = tops[position] + CGFloat(anchorY) * pageHeight
 
-        let topPadding: CGFloat = 28
-        let desired = baseY * scrollView.zoomScale - topPadding
+        // Upper middle: about a third of the way down the viewport.
+        let upperMiddle: CGFloat = 0.32
+        let desired = baseY * scrollView.zoomScale - scrollView.bounds.height * upperMiddle
         let minY = -scrollView.adjustedContentInset.top
         let maxY = Swift.max(
             scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height,

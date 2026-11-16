@@ -252,22 +252,34 @@ struct LibrarySplitView: View {
         return markingProfiles.first
     }
 
-    private var activeProfileBinding: Binding<UUID?> {
-        Binding(
-            get: { resolvedActiveProfile?.id },
-            set: { activeProfile.activeProfileID = $0 }
-        )
-    }
-
     /// Bottom-of-panel profile switcher — a single row (icon + name + up/down
     /// chevrons) that opens a menu of marking profiles. Chooser + shortcut to
     /// the full editor in one place, replacing the old sidebar nav row.
+    ///
+    /// The profiles are flat rows, not a nested `Picker` submenu: on iPad a
+    /// nested picker closes the whole menu as soon as its row is tapped, which
+    /// read as "the dropdown shuts when I click the arrow".
     private var profileSwitcher: some View {
         Menu {
-            Picker("Marking Profile", selection: activeProfileBinding) {
-                Text("None").tag(UUID?.none)
+            if markingProfiles.isEmpty {
+                Text("No profiles yet")
+            } else {
                 ForEach(markingProfiles) { profile in
-                    Text(profile.name).tag(UUID?.some(profile.id))
+                    Button {
+                        activeProfile.activeProfileID = profile.id
+                    } label: {
+                        if resolvedActiveProfile?.id == profile.id {
+                            Label(profile.name, systemImage: "checkmark")
+                        } else {
+                            Text(profile.name)
+                        }
+                    }
+                }
+                if resolvedActiveProfile != nil {
+                    Divider()
+                    Button("No Profile") {
+                        activeProfile.activeProfileID = nil
+                    }
                 }
             }
             Divider()

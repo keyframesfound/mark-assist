@@ -49,7 +49,7 @@ struct AISuggestionBadgeView: View {
         .animation(MASpring.resolved(.snap, reduceMotion: reduceMotion), value: isExpanded)
     }
 
-    // MARK: Suggested — bare violet ghost ink with a visible decision strip
+    // MARK: Suggested — bare violet ghost ink with a quick-accept chip
 
     private var ghostInk: some View {
         HStack(spacing: 12) {
@@ -69,16 +69,12 @@ struct AISuggestionBadgeView: View {
             )
             .accessibilityIdentifier("aiSuggestion-\(result.questionRef)")
 
-            // The decision strip — always visible, no tap needed first:
-            // settle the AI's mark or reject it. Counting by hand needs no
-            // buttons at all: ticks, crosses and written numbers settle it.
+            // Quick accept on the paper. Rejecting is a considered decision,
+            // so it lives in the accept/reject card that opens when the mark
+            // itself is tapped (where the AI's reasoning is visible too).
             chipButton(icon: "checkmark", foreground: MAColor.onPrimary, background: MAInk.pen,
                        label: "Accept \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))") {
                 confirm()
-            }
-            chipButton(icon: "xmark", foreground: MAColor.outline, background: MAColor.surfaceHighest,
-                       label: "Reject \(result.questionRef)") {
-                reject()
             }
         }
     }

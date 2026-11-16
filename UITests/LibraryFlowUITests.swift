@@ -531,8 +531,12 @@ final class LibraryFlowUITests: XCTestCase {
             sleep(2)
             let badge = app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(c)").firstMatch
             if badge.exists {
-                XCTAssertLessThan(badge.frame.midY, 380,
-                                  "Tapping a mark row should bring the question to the top of the screen")
+                // Upper middle, not pinned to the very top.
+                let midY = badge.frame.midY
+                XCTAssertGreaterThan(midY, app.frame.height * 0.18,
+                                     "Question should sit clear of the top edge")
+                XCTAssertLessThan(midY, app.frame.height * 0.62,
+                                  "Question should land in the upper half of the screen")
             }
             shot(app, "14b3-question-jumped")
         }
