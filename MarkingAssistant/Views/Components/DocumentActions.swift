@@ -30,11 +30,18 @@ struct DocumentCaptionButton: View {
             menuShown = true
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.maHeadlineSM)
-                    .foregroundStyle(MAColor.onSurface)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.leading)
+                // The chevron marks the name as a menu handle — without it the
+                // caption reads as a plain label.
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.maHeadlineSM)
+                        .foregroundStyle(MAColor.onSurface)
+                        .lineLimit(1)
+                        .multilineTextAlignment(.leading)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                }
                 Text(subtitle)
                     .font(.maBodySM)
                     .foregroundStyle(MAColor.onSurfaceVariant)
@@ -45,6 +52,7 @@ struct DocumentCaptionButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityHint("Opens actions for this item")
         .accessibilityIdentifier(accessibilityID ?? "actions-\(title)")
         .popover(isPresented: $menuShown) {
             DocumentActionsMenu(title: title, actions: actions) { action in
