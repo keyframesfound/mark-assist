@@ -20,8 +20,9 @@ final class ButtonByButtonUITests: XCTestCase {
         }
     }
 
+    /// Card artwork navigates; the caption under it opens the actions menu.
     private func cardButton(_ app: XCUIApplication, _ title: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        app.buttons["assignmentCard-\(title)"]
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {

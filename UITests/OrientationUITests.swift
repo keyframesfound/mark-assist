@@ -79,7 +79,7 @@ final class OrientationUITests: XCTestCase {
         app.launch()
         sleep(3)
 
-        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "HW 3")).firstMatch
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "assignmentCard-HW 3")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10), "Assignment card not found")
         card.tap()
         sleep(3)

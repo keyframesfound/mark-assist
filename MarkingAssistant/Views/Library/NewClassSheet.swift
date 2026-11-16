@@ -1,8 +1,11 @@
 import SwiftData
 import SwiftUI
 
-/// Create a class folder: name + identity color.
+/// Create — or rename and recolor — a class folder.
 struct NewClassSheet: View {
+    /// Pass a folder to edit it; leave nil to create a new one.
+    var editing: ClassFolder?
+
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
@@ -11,6 +14,8 @@ struct NewClassSheet: View {
     @State private var name = ""
     @State private var colorHex = MAClassPalette.hexes[5]
     @FocusState private var nameFocused: Bool
+
+    private var isEditing: Bool { editing != nil }
 
     var body: some View {
         NavigationStack {
@@ -32,14 +37,14 @@ struct NewClassSheet: View {
                     Text("The folder keeps this color in the library and sidebar.")
                 }
             }
-            .navigationTitle("New Class")
+            .navigationTitle(isEditing ? "Edit Class" : "New Class")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Create") { create() }
+                    Button(isEditing ? "Save" : "Create") { save() }
                         .fontWeight(.semibold)
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -48,7 +53,13 @@ struct NewClassSheet: View {
         // Medium is shorter than the sheet's content — the color grid
         // clipped. Full height only, like the Goodnotes create sheets.
         .presentationDetents([.large])
-        .onAppear { nameFocused = true }
+        .onAppear {
+            if let editing {
+                name = editing.name
+                colorHex = editing.colorHex
+            }
+            nameFocused = !isEditing
+        }
     }
 
     /// Live preview — the exact folder object the teacher is about to create.
@@ -60,7 +71,7 @@ struct NewClassSheet: View {
                     .font(.maLabelMD)
                     .foregroundStyle(name.isEmpty ? MAColor.outline : MAColor.onSurface)
                     .lineLimit(1)
-                Text("0 items")
+                Text("\(editing?.assignments.count ?? 0) item\((editing?.assignments.count ?? 0) == 1 ? "" : "s")")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
             }
@@ -103,15 +114,21 @@ struct NewClassSheet: View {
         .padding(.vertical, 6)
     }
 
-    private func create() {
+    private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        let folder = ClassFolder(
-            name: trimmed,
-            colorHex: colorHex,
-            sortOrder: (classFolders.map(\.sortOrder).max() ?? -1) + 1
-        )
-        modelContext.insert(folder)
+
+        if let editing {
+            editing.name = trimmed
+            editing.colorHex = colorHex
+        } else {
+            let folder = ClassFolder(
+                name: trimmed,
+                colorHex: colorHex,
+                sortOrder: (classFolders.map(\.sortOrder).max() ?? -1) + 1
+            )
+            modelContext.insert(folder)
+        }
         try? modelContext.save()
         MAHaptic.fire(.light)
         dismiss()

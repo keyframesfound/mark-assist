@@ -5,13 +5,13 @@ import SwiftUI
 /// review bookmarks, and the student submission grid. The paper-pipeline
 /// stages (import → rubric → marking) surface through the queue monitor.
 struct AssignmentDetailGridView: View {
+    @EnvironmentObject private var shell: LibraryShellModel
     @Environment(\.modelContext) private var modelContext
     @ObservedObject private var queueMonitor = MarkingQueueMonitor.shared
 
     let assignment: Assignment
 
     @State private var editingDetails = false
-    @State private var confirmingDelete = false
     @State private var pickingBlankPaper = false
     @State private var pickingScheme = false
     @State private var importingDoc: AssignmentDocumentLoader.DocKind?
@@ -114,25 +114,6 @@ struct AssignmentDetailGridView: View {
         }
         .sheet(isPresented: $editingDetails) {
             AssignmentEditorSheet(mode: .edit(assignment))
-        }
-        .confirmationDialog(
-            "Delete “\(assignment.title)”?",
-            isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Delete Assignment", role: .destructive) {
-                FileStorageManager.shared.removeAssignment(assignment.id)
-                if let folder = assignment.classFolder {
-                    modelContext.delete(assignment)
-                    _ = folder // keep reference alive during delete
-                } else {
-                    modelContext.delete(assignment)
-                }
-                try? modelContext.save()
-                MAHaptic.fire(.warning)
-            }
-        } message: {
-            Text("The assignment, its student papers, and all marks are permanently deleted.")
         }
         .sheet(isPresented: $showingRubricSheet) {
             RubricConfirmationSheet(assignment: assignment)
@@ -447,7 +428,7 @@ struct AssignmentDetailGridView: View {
             }
             Divider()
             Button(role: .destructive) {
-                confirmingDelete = true
+                shell.requestDelete(.assignment(assignment))
             } label: {
                 Label("Delete Assignment", systemImage: "trash")
             }

@@ -9,10 +9,53 @@ enum LibrarySection: Hashable {
     case settings
 }
 
-/// Shell state shared with root screens (the sidebar hide toggle).
+/// A library item awaiting delete confirmation.
+enum LibraryDeleteRequest: Identifiable {
+    case folder(ClassFolder)
+    case assignment(Assignment)
+
+    var id: String {
+        switch self {
+        case .folder(let folder): return "folder-\(folder.id)"
+        case .assignment(let assignment): return "assignment-\(assignment.id)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .folder(let folder): return "Delete “\(folder.name)”?"
+        case .assignment(let assignment): return "Delete “\(assignment.title)”?"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .folder:
+            return "The class folder and every assignment inside it — papers, marks, and highlights — are permanently deleted. Files in Google Drive are left untouched."
+        case .assignment:
+            return "The assignment, its student papers, and all marks are permanently deleted."
+        }
+    }
+
+    var confirmTitle: String {
+        switch self {
+        case .folder: return "Delete Class Folder"
+        case .assignment: return "Delete Assignment"
+        }
+    }
+}
+
+/// Shell state shared with root screens: the sidebar toggle, and the single
+/// delete confirmation — presented here so it centres over the whole window
+/// instead of only the column that asked for it.
 @MainActor
 final class LibraryShellModel: ObservableObject {
     @Published var sidebarVisible = true
+    @Published var deleteRequest: LibraryDeleteRequest?
+
+    func requestDelete(_ request: LibraryDeleteRequest) {
+        deleteRequest = request
+    }
 }
 
 /// The library shell, Goodnotes-style: the menu is a **floating rounded
@@ -38,8 +81,6 @@ struct LibrarySplitView: View {
     /// Class folder pushed from the sidebar (plain button + item push —
     /// NavigationLink can't live outside the detail NavigationStack).
     @State private var pushedFolder: ClassFolder?
-    /// Class folder awaiting delete confirmation (long-press a folder row).
-    @State private var folderToDelete: ClassFolder?
 
     /// Held as StateObject — creating it inline in `body` would hand a fresh
     /// instance to the environment on every render and reset the toggle.
@@ -66,6 +107,13 @@ struct LibrarySplitView: View {
         .sheet(isPresented: $newClassPresented) {
             NewClassSheet()
         }
+        .deleteConfirmation(
+            $shell.deleteRequest,
+            title: \.title,
+            message: \.message,
+            confirmTitle: \.confirmTitle,
+            onConfirm: confirmDelete
+        )
         .environmentObject(shell)
     }
 
@@ -236,45 +284,36 @@ struct LibrarySplitView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
-        // Hold the folder icon in the sidebar to delete the class.
+        // Sidebar rows are compact — the shelf cards use their caption as the
+        // menu handle, but a row has no caption, so it keeps the hold gesture.
         .contextMenu {
             Button(role: .destructive) {
-                folderToDelete = folder
+                presentDeleteConfirmation(.folder(folder), into: $shell.deleteRequest)
             } label: {
-                Label("Delete Class Folder…", systemImage: "trash")
+                Label("Delete Class Folder", systemImage: "trash")
             }
-        }
-        // The dialog hangs off the row that opened it: a dialog presented by
-        // an ancestor while the menu dismisses is dropped by SwiftUI.
-        .confirmationDialog(
-            "Delete “\(folder.name)”?",
-            isPresented: Binding(
-                get: { folderToDelete?.id == folder.id },
-                set: { if !$0 { folderToDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete Folder", role: .destructive) {
-                delete(folder)
-            }
-        } message: {
-            Text("The class folder and every assignment inside it — papers, marks, and highlights — are permanently deleted. Files in Google Drive are left untouched.")
         }
         .accessibilityIdentifier("sidebarClass-\(folder.name)")
     }
 
-    /// Deletes the class and everything in it: on-disk papers go first, then
-    /// SwiftData cascades the assignments, marks and highlights.
-    private func delete(_ folder: ClassFolder) {
-        for assignment in folder.assignments {
+    /// Deletes the confirmed item: on-disk papers go first, then SwiftData
+    /// cascades the records (a class takes its assignments with it).
+    private func confirmDelete(_ request: LibraryDeleteRequest) {
+        switch request {
+        case .folder(let folder):
+            for assignment in folder.assignments {
+                FileStorageManager.shared.removeAssignment(assignment.id)
+            }
+            modelContext.delete(folder)
+            if pushedFolder?.id == folder.id {
+                libraryPath = NavigationPath()
+                pushedFolder = nil
+            }
+        case .assignment(let assignment):
             FileStorageManager.shared.removeAssignment(assignment.id)
+            modelContext.delete(assignment)
         }
-        modelContext.delete(folder)
         try? modelContext.save()
-        if pushedFolder?.id == folder.id {
-            libraryPath = NavigationPath()
-            pushedFolder = nil
-        }
         MAHaptic.fire(.warning)
     }
 

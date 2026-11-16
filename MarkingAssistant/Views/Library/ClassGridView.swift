@@ -3,14 +3,13 @@ import SwiftUI
 
 /// Grid of assignments inside one class folder, pushed from the library shell.
 struct ClassGridView: View {
-    @Environment(\.modelContext) private var modelContext
+    @EnvironmentObject private var shell: LibraryShellModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let folder: ClassFolder
 
     @State private var newAssignmentPresented = false
     @State private var assignmentToEdit: Assignment?
-    @State private var assignmentToDelete: Assignment?
     /// Same bookmark-observation bump as the Documents home (cards show
     /// bookmark count capsules).
     @State private var bookmarkRevision = 0
@@ -71,54 +70,35 @@ struct ClassGridView: View {
         .sheet(item: $assignmentToEdit) { assignment in
             AssignmentEditorSheet(mode: .edit(assignment))
         }
-        .confirmationDialog(
-            "Delete “\(assignmentToDelete?.title ?? "")”?",
-            isPresented: deleteDialogPresented,
-            titleVisibility: .visible
-        ) {
-            Button("Delete Assignment", role: .destructive) {
-                if let assignment = assignmentToDelete {
-                    delete(assignment)
-                }
-            }
-        } message: {
-            Text("The assignment, its student papers, and all marks are permanently deleted.")
-        }
     }
 
-    private var deleteDialogPresented: Binding<Bool> {
-        Binding(
-            get: { assignmentToDelete != nil },
-            set: { if !$0 { assignmentToDelete = nil } }
-        )
-    }
-
-    @ViewBuilder
     private func gridCell(for assignment: Assignment) -> some View {
-        NavigationLink {
-            AssignmentDetailGridView(assignment: assignment)
-        } label: {
-            GNAssignmentCard(assignment: assignment)
-        }
-        .buttonStyle(.pressable)
-        .contextMenu {
-            Button {
-                assignmentToEdit = assignment
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink {
+                AssignmentDetailGridView(assignment: assignment)
             } label: {
-                Label("Edit Details", systemImage: "pencil")
+                PaperGlyphView(
+                    image: AssignmentThumbnails.firstPage(for: assignment),
+                    width: 144
+                )
+                .frame(maxWidth: .infinity)
             }
-            Button(role: .destructive) {
-                assignmentToDelete = assignment
-            } label: {
-                Label("Delete Assignment", systemImage: "trash")
-            }
-        }
-    }
+            .buttonStyle(.pressable)
+            .accessibilityIdentifier("assignmentCard-\(assignment.title)")
 
-    private func delete(_ assignment: Assignment) {
-        FileStorageManager.shared.removeAssignment(assignment.id)
-        modelContext.delete(assignment)
-        try? modelContext.save()
-        MAHaptic.fire(.warning)
+            DocumentCaptionButton(
+                title: assignment.title,
+                subtitle: assignment.cardSubtitle,
+                actions: [
+                    DocumentAction(title: "Edit Details", systemImage: "pencil") {
+                        assignmentToEdit = assignment
+                    },
+                    DocumentAction(title: "Delete Assignment", systemImage: "trash", isDestructive: true) {
+                        shell.requestDelete(.assignment(assignment))
+                    }
+                ],
+                accessibilityID: "assignmentActions-\(assignment.title)"
+            )
+        }
     }
 }

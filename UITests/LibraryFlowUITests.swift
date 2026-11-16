@@ -21,8 +21,10 @@ final class LibraryFlowUITests: XCTestCase {
 
     /// Assignment cards render as one aggregated accessibility label
     /// ("title, N papers · date") — match by prefix, not exact staticText.
+    /// The card artwork is the navigation target; the caption under it opens
+    /// the item's actions menu, so tests address the artwork explicitly.
     private func cardButton(_ app: XCUIApplication, _ title: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        app.buttons["assignmentCard-\(title)"]
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {
@@ -978,9 +980,9 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "46-drive-synced-paper")
     }
 
-    /// Long-pressing a class folder — on the shelf or in the sidebar — opens
-    /// the delete confirmation, because it takes every assignment inside it.
-    func testLongPressDeletesClassFolder() throws {
+    /// Tapping the name under a class folder opens its actions; deleting the
+    /// class asks first, because it takes every assignment inside it.
+    func testFolderMenuDeletesClassFolder() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
@@ -988,14 +990,18 @@ final class LibraryFlowUITests: XCTestCase {
 
         let mathsCard = app.descendants(matching: .any).matching(identifier: "folderCard-S.2 Mathematics (C)").firstMatch
         XCTAssertTrue(mathsCard.waitForExistence(timeout: 8), "Class folder should sit on the shelf")
-        mathsCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.1)
 
-        let menuDelete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete Class Folder'")).firstMatch
-        XCTAssertTrue(menuDelete.waitForExistence(timeout: 5), "Holding a folder should offer deleting the class")
-        shot(app, "47-folder-context-menu")
+        // The name under the card is the menu handle — no long-press.
+        let mathsMenu = app.buttons["folderActions-S.2 Mathematics (C)"]
+        XCTAssertTrue(mathsMenu.waitForExistence(timeout: 5), "The folder name should open its actions")
+        mathsMenu.tap()
+
+        let menuDelete = app.buttons["action-Delete Class Folder"]
+        XCTAssertTrue(menuDelete.waitForExistence(timeout: 5), "The folder menu should offer deleting the class")
+        shot(app, "47-folder-menu")
         menuDelete.tap()
 
-        let confirm = app.buttons["Delete Folder"]
+        let confirm = app.buttons["deleteAction-Delete Class Folder"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting a class should ask first")
         shot(app, "47-folder-delete-confirm")
         confirm.tap()
@@ -1012,11 +1018,53 @@ final class LibraryFlowUITests: XCTestCase {
         let sidebarDelete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete Class Folder'")).firstMatch
         XCTAssertTrue(sidebarDelete.waitForExistence(timeout: 5), "Sidebar folders should offer the same delete")
         sidebarDelete.tap()
-        let confirmAgain = app.buttons["Delete Folder"]
+        let confirmAgain = app.buttons["deleteAction-Delete Class Folder"]
         XCTAssertTrue(confirmAgain.waitForExistence(timeout: 5), "Deleting a class should ask first")
         confirmAgain.tap()
         sleep(1)
         XCTAssertFalse(physicsRow.exists, "The sidebar row should disappear with its class")
+    }
+
+    /// The name under a card is the menu handle: tapping it opens the dark
+    /// actions menu, and deleting from there asks in a centred dialog.
+    func testDocumentMenusOpenFromCaption() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        // Folder menu: Edit Class + Delete, no long-press involved.
+        let folderMenu = app.buttons["folderActions-S.2 Mathematics (C)"]
+        XCTAssertTrue(folderMenu.waitForExistence(timeout: 8), "The folder name should be a menu handle")
+        folderMenu.tap()
+        XCTAssertTrue(app.buttons["action-Edit Class"].waitForExistence(timeout: 5),
+                      "The folder menu should offer editing the class")
+        XCTAssertTrue(app.buttons["action-Delete Class Folder"].exists)
+        shot(app, "48-folder-actions-menu")
+        app.buttons["action-Edit Class"].tap()
+
+        let editName = app.textFields.firstMatch
+        XCTAssertTrue(editName.waitForExistence(timeout: 5), "Edit Class should open the class sheet")
+        XCTAssertEqual(editName.value as? String, "S.2 Mathematics (C)", "Edit Class should prefill the name")
+        shot(app, "48b-edit-class-sheet")
+        app.buttons["Cancel"].tap()
+
+        // Paper menu: the caption under the first page opens the same style.
+        let paperMenu = app.buttons["assignmentActions-HW 3 — Newton's Laws"]
+        XCTAssertTrue(paperMenu.waitForExistence(timeout: 8), "The paper name should be a menu handle")
+        if !paperMenu.isHittable { app.swipeUp() }
+        paperMenu.tap()
+        XCTAssertTrue(app.buttons["action-Edit Details"].waitForExistence(timeout: 5),
+                      "The paper menu should offer editing details")
+        shot(app, "48c-paper-actions-menu")
+
+        app.buttons["action-Delete Assignment"].tap()
+        let confirm = app.buttons["deleteAction-Delete Assignment"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting a paper should ask first")
+        shot(app, "48d-paper-delete-confirm")
+        app.buttons["deleteAction-Cancel"].tap()
+        XCTAssertTrue(app.buttons["assignmentCard-HW 3 — Newton's Laws"].waitForExistence(timeout: 5),
+                      "Cancelling should keep the paper")
     }
 
     /// Question-by-question review: one screen per question, every student's
