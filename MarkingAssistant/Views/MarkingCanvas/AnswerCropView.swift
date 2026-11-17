@@ -1,3 +1,4 @@
+import PencilKit
 import SwiftUI
 import UIKit
 
@@ -24,6 +25,8 @@ struct AnswerCropView: View {
     let onInkChanged: () -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
     let onWrittenMark: (Double, CGPoint) -> Void
+    /// Ticks still on the page after an erase, by page-normalized centre.
+    let onTickInkChanged: ([CGPoint]) -> Void
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
     let onDragCommit: () -> Void
@@ -113,6 +116,9 @@ struct AnswerCropView: View {
                             value,
                             CGPoint(x: scoreBox.rect.midX, y: scoreBox.rect.midY)
                         )
+                    },
+                    onStroke: { lines in
+                        commitScribbleInk(lines)
                     }
                 )
             }
@@ -184,6 +190,19 @@ struct AnswerCropView: View {
         .clipped()
     }
 
+    /// The ink Scribble consumed stays on the page.
+    private func commitScribbleInk(_ lines: [[CGPoint]]) {
+        let ink = (controller.selectedTool.pkTool as? PKInkingTool)?.ink
+            ?? PKInk(.pen, color: UIColor(MAInk.pen))
+        guard let data = ScoreInk.append(lines, to: page, ink: ink) else { return }
+        onInkChanged()
+        NotificationCenter.default.post(
+            name: .pageInkChanged,
+            object: page.id,
+            userInfo: ["data": data, "source": UUID()]
+        )
+    }
+
     /// Highlights that reach into this crop.
     private var visibleBookmarks: [BookmarkRect] {
         bookmarks.filter {
@@ -203,7 +222,9 @@ struct AnswerCropView: View {
         cropHeight: CGFloat,
         scoreBox: ScoreBox?
     ) -> some View {
-        if !controller.isPanMode && !controller.isBookmarkToolActive {
+        // Always the live canvas: the preview substitution dimmed the ink the
+        // moment the scroll tool was picked.
+        do {
             CanvasPageView(
                 page: page,
                 controller: controller,
@@ -217,6 +238,7 @@ struct AnswerCropView: View {
                 onWrittenMark: { value, normalized, _ in
                     onWrittenMark(value, normalized)
                 },
+                onTickInkChanged: onTickInkChanged,
                 scoreBoxes: scoreBox.map { [$0] } ?? [],
                 fingerDrawing: false,
                 // The canvas keeps page coordinates, but its window is only
@@ -224,18 +246,6 @@ struct AnswerCropView: View {
                 visibleBand: band.top...band.bottom
             )
             .frame(width: width, height: cropHeight)
-        } else {
-            PageInkPreview(
-                page: page,
-                logicalSize: CGSize(width: page.width, height: page.height)
-            )
-            .frame(width: page.width, height: page.height)
-            .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
-            .offset(y: -CGFloat(band.top) * pageHeight)
-            // Pinned to the crop's layout box: a page-sized child would
-            // otherwise enlarge the stack's coordinate space and drag the
-            // annotations off the band.
-            .frame(width: width, height: cropHeight, alignment: .topLeading)
         }
     }
 

@@ -1268,9 +1268,15 @@ final class LibraryFlowUITests: XCTestCase {
         )
         waitForExpectations(timeout: 6)
         shot(app, "15f-feed-ink-tools")
-        // Tapping the tool in hand hands the surface back to scrolling —
-        // a one-tap way out of ink mode.
+        // Tapping the tool in hand opens its colour and nib, the way a note
+        // app does. Scrolling is the Scroll cell.
         app.buttons["tool-highlighter"].tap()
+        let options = app.descendants(matching: .any).matching(identifier: "penOptions").firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 5), "A second tap on the tool opens colour & nib")
+        shot(app, "15f-feed-tool-options")
+        app.tap()
+        sleep(1)
+        app.buttons["panModeToggle"].tap()
         expectation(
             for: NSPredicate(format: "label == 'Scroll mode, selected'"),
             evaluatedWith: app.buttons["panModeToggle"]
@@ -1521,4 +1527,55 @@ final class LibraryFlowUITests: XCTestCase {
                              "In the narrow layout navigation wraps below the ink tools")
         shot(app, "diag-toolbar-drawer")
     }
+
+    /// Erasing a tick takes its mark with it: the ticks left on the page are
+    /// the score, so deleting the last one puts the question back to zero.
+    func testErasingATickLowersTheMark() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+        openNewtonDetail(app)
+
+        app.swipeUp()
+        let wongCard = app.staticTexts["submission-Wong Siu Ling"]
+        XCTAssertTrue(wongCard.waitForExistence(timeout: 10))
+        if !wongCard.isHittable { app.swipeUp() }
+        sleep(1)
+        wongCard.tap()
+
+        let redPen = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Red Pen'")).firstMatch
+        XCTAssertTrue(redPen.waitForExistence(timeout: 10), "The pen should be on the rail")
+        redPen.tap()
+        sleep(1)
+
+        let twoA = app.descendants(matching: .any).matching(identifier: "aiSuggestion-2(a)").firstMatch
+        XCTAssertTrue(twoA.waitForExistence(timeout: 6), "2(a) badge should exist")
+        scrollBadgeIntoReach(app, element: twoA)
+
+        drawTick(app, near: twoA.frame)
+        let oneOfThree = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 1 of 3'")).firstMatch
+        XCTAssertTrue(oneOfThree.waitForExistence(timeout: 8), "A tick should earn one mark")
+
+        let eraser = app.buttons["tool-eraser"]
+        XCTAssertTrue(eraser.waitForExistence(timeout: 4), "The eraser should be on the rail")
+        eraser.tap()
+        sleep(1)
+
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: twoA.frame.midX - 44, dy: twoA.frame.midY + 14))
+        let to = origin.withOffset(CGVector(dx: twoA.frame.midX + 64, dy: twoA.frame.midY + 82))
+        from.press(forDuration: 0.05, thenDragTo: to)
+        Thread.sleep(forTimeInterval: 0.4)
+        from.press(forDuration: 0.05, thenDragTo: to)
+        sleep(3)
+
+        shot(app, "zz-erased-tick")
+        let zero = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Rejected 2(a), 0 of 3'")).firstMatch
+        XCTAssertTrue(zero.waitForExistence(timeout: 8), "With no ticks left the mark returns to zero")
+    }
+
+
 }

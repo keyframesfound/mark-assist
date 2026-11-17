@@ -1,3 +1,4 @@
+import PencilKit
 import SwiftUI
 import UIKit
 
@@ -19,6 +20,11 @@ struct ScoreScribbleBox: View {
     let pageWidth: CGFloat
     let pageHeight: CGFloat
     let onScore: (Double) -> Void
+    /// The pencil path, in page-normalized coordinates, as the teacher drew it.
+    /// Scribble consumes the strokes it reads, so the ink is captured beside it
+    /// and committed to the page — the score is typed *and* the working stays
+    /// on the paper.
+    var onStroke: ([[CGPoint]]) -> Void = { _ in }
 
     private var frame: CGRect {
         box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
@@ -35,7 +41,11 @@ struct ScoreScribbleBox: View {
 
     var body: some View {
         if isActive, scribbleAvailable {
-            ScoreScribbleField(maxMark: maxMark, onScore: onScore)
+            ScoreScribbleField(
+                maxMark: maxMark,
+                onScore: onScore,
+                onStroke: { lines in onStroke(normalized(lines)) }
+            )
                 .frame(width: frame.width, height: frame.height)
                 .position(x: frame.midX, y: frame.midY + pageOffsetY)
                 // The mark itself is the accessible value; the field is an
@@ -43,22 +53,39 @@ struct ScoreScribbleBox: View {
                 .accessibilityHidden(true)
         }
     }
+
+    /// The field's own coordinates → page fractions, the space every mark,
+    /// stroke and exported page already speaks.
+    private func normalized(_ lines: [[CGPoint]]) -> [[CGPoint]] {
+        let origin = CGPoint(x: frame.minX, y: frame.minY + pageOffsetY)
+        return lines.map { line in
+            line.map { point in
+                CGPoint(
+                    x: (origin.x + point.x) / max(pageWidth, 1),
+                    y: (origin.y + point.y) / max(pageHeight, 1)
+                )
+            }
+        }
+    }
 }
 
 private struct ScoreScribbleField: UIViewRepresentable {
     let maxMark: Double
     let onScore: (Double) -> Void
+    let onStroke: ([[CGPoint]]) -> Void
 
     func makeUIView(context: Context) -> ScribbleTextField {
         let field = ScribbleTextField()
         field.maxMark = maxMark
         field.onScore = onScore
+        field.onStroke = onStroke
         return field
     }
 
     func updateUIView(_ field: ScribbleTextField, context: Context) {
         field.maxMark = maxMark
         field.onScore = onScore
+        field.onStroke = onStroke
     }
 }
 
@@ -67,6 +94,12 @@ private struct ScoreScribbleField: UIViewRepresentable {
 final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
     var maxMark: Double = 0
     var onScore: (Double) -> Void = { _ in }
+    var onStroke: ([[CGPoint]]) -> Void = { _ in }
+
+    /// Watches the pencil beside Scribble — a recognizer that never claims the
+    /// touch, so the system's recognition is untouched — and hands the path
+    /// back so it can be kept as ink.
+    private let inkObserver = PencilStrokeObserver()
 
     /// Set while the field's own text is being cleared, so the clearing does
     /// not look like another score.
@@ -92,6 +125,8 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
         textContentType = .none
         addInteraction(UIScribbleInteraction(delegate: self))
         addTarget(self, action: #selector(textChanged), for: .editingChanged)
+        inkObserver.onStroke = { [weak self] lines in self?.onStroke(lines) }
+        addGestureRecognizer(inkObserver)
     }
 
     required init?(coder: NSCoder) {
@@ -146,5 +181,101 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
         isResetting = true
         text = ""
         isResetting = false
+    }
+}
+
+
+/// Records a Pencil path without taking it from anything else.
+///
+/// It never leaves `.possible`, so it cannot win a gesture conflict, and with
+/// `cancelsTouchesInView` off the field still receives every touch. Scribble
+/// does the reading; this only keeps the ink.
+final class PencilStrokeObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    var onStroke: (([[CGPoint]]) -> Void)?
+
+    private var lines: [[CGPoint]] = []
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first, touch.type == .pencil, let view else { return }
+        lines = [[touch.location(in: view)]]
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first, touch.type == .pencil,
+              let view, var line = lines.last
+        else { return }
+        let samples = event.coalescedTouches(for: touch) ?? [touch]
+        line.append(contentsOf: samples.map { $0.location(in: view) })
+        lines[lines.count - 1] = line
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = touches.first, touch.type == .pencil, let view, var line = lines.last {
+            line.append(touch.location(in: view))
+            lines[lines.count - 1] = line
+        }
+        let finished = lines.filter { $0.count > 1 }
+        lines = []
+        // Stay out of the way: this recognizer only ever reports.
+        state = .failed
+        if !finished.isEmpty { onStroke?(finished) }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        lines = []
+        state = .failed
+    }
+
+    override func reset() {
+        lines = []
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}
+
+/// Turns a captured pencil path into real page ink: persisted with the page,
+/// exported in the PDF, and identical on every crop that shows it.
+enum ScoreInk {
+    static func append(_ lines: [[CGPoint]], to page: SubmissionPage, ink: PKInk) -> Data? {
+        guard !lines.isEmpty else { return nil }
+        let existing = page.pkDrawingData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+        let strokes: [PKStroke] = lines.compactMap { line in
+            guard line.count > 1 else { return nil }
+            let points = line.enumerated().map { index, fraction in
+                PKStrokePoint(
+                    location: CGPoint(
+                        x: fraction.x * page.width,
+                        y: fraction.y * page.height
+                    ),
+                    timeOffset: TimeInterval(index) * 0.008,
+                    size: CGSize(width: 5, height: 5),
+                    opacity: 1,
+                    force: 1,
+                    azimuth: 0,
+                    altitude: .pi / 2
+                )
+            }
+            return PKStroke(
+                ink: ink,
+                path: PKStrokePath(controlPoints: points, creationDate: Date())
+            )
+        }
+        guard !strokes.isEmpty else { return nil }
+        let data = PKDrawing(strokes: existing.strokes + strokes).dataRepresentation()
+        page.pkDrawingData = data
+        return data
     }
 }

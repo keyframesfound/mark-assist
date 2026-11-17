@@ -181,22 +181,20 @@ struct MarkingWorkspaceView: View {
             // used to shove its own ✕ off the right of the display.
             let sidebarSpace = drawerPresented ? drawerWidth + Self.resizeHandleWidth : 0
             ZStack(alignment: .topLeading) {
-                content
-                    .frame(
-                        width: max(geo.size.width - sidebarSpace, 320),
-                        alignment: .leading
-                    )
-                    .safeAreaInset(edge: .bottom) {
-                        // Both screens take ink. The feed hides the page
-                        // pager and zoom because it has neither.
-                        toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
-                    }
-                    // Hold the canvas on the leading edge: a ZStack aligned
-                    // trailing would slide the paper under the drawer.
-                    .frame(width: geo.size.width, alignment: .leading)
+                // The paper and the reference sidebar share the width as
+                // siblings, not as a canvas with a panel laid on top of it.
+                // Overlaying the drawer left the page at its old width: the
+                // right of every answer sat under the panel, unreadable.
+                HStack(spacing: 0) {
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .safeAreaInset(edge: .top) {
+                            // Both screens take ink. The feed hides the page
+                            // pager and zoom because it has neither.
+                            toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
+                        }
 
-                if drawerPresented {
-                    HStack(spacing: 0) {
+                    if drawerPresented {
                         resizeHandle(maxWidth: geo.size.width)
                         ReferenceSidebar(
                             results: sidebarResults,
@@ -217,13 +215,12 @@ struct MarkingWorkspaceView: View {
                             onClose: { drawerPresented = false }
                         )
                         .frame(width: drawerWidth)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .move(edge: .trailing).combined(with: .opacity)
+                        )
                     }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .move(edge: .trailing).combined(with: .opacity)
-                    )
                 }
 
                 if let decisionRequest {
@@ -252,7 +249,7 @@ struct MarkingWorkspaceView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 8) {
-                    if !feedsQuestions {
+                    if !feedsQuestions, isFullyDecided {
                         scorePill
                     }
                     if suggestedCount > 0 {
@@ -438,20 +435,37 @@ struct MarkingWorkspaceView: View {
         }
     }
 
+    /// A paper is finished when every question on it has a decision — tick,
+    /// cross or written score. Until then the score is still moving, so it
+    /// stays out of the teacher's way.
+    private var isFullyDecided: Bool {
+        guard !current.results.isEmpty else { return false }
+        return current.results.allSatisfy { $0.state != .suggested }
+    }
+
     private var scorePill: some View {
         HStack(spacing: 5) {
+            // The red tick is the "done" mark: it only appears with the
+            // finished score.
             Image(systemName: "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(confirmedTotal > 0 ? MAInk.pen : MAColor.outline)
+                .foregroundStyle(MAInk.pen)
             Text(Format.score(confirmedTotal, max: assignment.maxTotal))
                 .font(.maScore(15))
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .animation(MASpring.resolved(.snap, reduceMotion: false), value: confirmedTotal)
-                .foregroundStyle(confirmedTotal > 0 ? MAColor.primary : MAColor.onSurfaceVariant)
+                .foregroundStyle(MAColor.primary)
+            Text("(Completed)")
+                .font(.maCaption.weight(.semibold))
+                .foregroundStyle(MAColor.onSurfaceVariant)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Score \(Format.score(confirmedTotal, max: assignment.maxTotal)), completed"
+        )
         .accessibilityIdentifier("scorePill")
     }
 
@@ -651,7 +665,7 @@ struct MarkingWorkspaceView: View {
             rail(available: available)
             Spacer(minLength: 0)
         }
-        .padding(.bottom, 8)
+        .padding(.vertical, 6)
     }
 
     private func rail(available: CGFloat) -> some View {

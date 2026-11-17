@@ -1,25 +1,81 @@
 import PencilKit
 import SwiftUI
 
+/// One ink's colour and nib. Each pen and the highlighter carry their own, and
+/// tapping a tool that is already in hand opens them.
+struct InkStyle: Equatable {
+    var color: UIColor
+    var width: CGFloat
+    /// Highlighter ink stays transparent over the printed answer.
+    var isHighlighter = false
+
+    var pkInk: PKInk {
+        PKInk(isHighlighter ? .marker : .pen, color: color)
+    }
+
+    /// The three nibs offer on the popover, in page-image points.
+    var widths: [CGFloat] {
+        isHighlighter ? [16, 26, 36] : [3, 4.5, 7.5]
+    }
+}
+
 /// Marking instruments offered in the floating tool strip.
 enum MarkingTool: String, CaseIterable, Identifiable {
     case redPen, bluePen, highlighter, eraser
 
     var id: String { rawValue }
 
-    var pkTool: PKTool {
+    /// The six inks a teacher actually reaches for, deep enough to read on a
+    /// white worksheet.
+    static let penPalette: [UIColor] = [
+        UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1), // the guidelines' deep red
+        UIColor(red: 0.16, green: 0.35, blue: 0.70, alpha: 1),
+        UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1),
+        UIColor(red: 0.12, green: 0.42, blue: 0.23, alpha: 1),
+        UIColor(red: 0.42, green: 0.18, blue: 0.62, alpha: 1),
+        UIColor(red: 0.77, green: 0.34, blue: 0.10, alpha: 1),
+    ]
+
+    static let highlighterPalette: [UIColor] = [
+        UIColor(red: 1.00, green: 0.90, blue: 0.25, alpha: 0.55),
+        UIColor(red: 0.55, green: 0.93, blue: 0.55, alpha: 0.50),
+        UIColor(red: 1.00, green: 0.62, blue: 0.78, alpha: 0.50),
+        UIColor(red: 0.55, green: 0.82, blue: 1.00, alpha: 0.50),
+        UIColor(red: 1.00, green: 0.72, blue: 0.42, alpha: 0.50),
+        UIColor(red: 0.80, green: 0.66, blue: 1.00, alpha: 0.50),
+    ]
+
+    var palette: [UIColor] {
+        self == .highlighter ? Self.highlighterPalette : Self.penPalette
+    }
+
+    var defaultStyle: InkStyle {
         switch self {
         case .redPen:
-            // The guidelines' deep red ink (#7D201D) — matches MAInk.pen. The
-            // canvas draws in page-image coordinates and is scaled down to the
-            // screen, so the width is sized to land at ~3pt on glass.
-            PKInkingTool(.pen, color: UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1), width: 4.5)
+            // The canvas draws in page-image coordinates and is scaled down to
+            // the screen, so the width is sized to land at ~3pt on glass.
+            InkStyle(color: Self.penPalette[0], width: 4.5)
         case .bluePen:
-            PKInkingTool(.pen, color: UIColor(red: 0.16, green: 0.35, blue: 0.7, alpha: 1), width: 4.5)
+            InkStyle(color: Self.penPalette[1], width: 4.5)
         case .highlighter:
-            PKInkingTool(.marker, color: UIColor(red: 1.0, green: 0.84, blue: 0.15, alpha: 0.55), width: 26)
+            InkStyle(color: Self.highlighterPalette[0], width: 26, isHighlighter: true)
         case .eraser:
-            PKEraserTool(.vector)
+            InkStyle(color: .clear, width: 0)
+        }
+    }
+
+    var pkTool: PKTool { instrument(defaultStyle) }
+
+    func instrument(_ style: InkStyle) -> PKTool {
+        switch self {
+        case .eraser:
+            return PKEraserTool(.vector)
+        case .redPen, .bluePen, .highlighter:
+            return PKInkingTool(
+                style.isHighlighter ? .marker : .pen,
+                color: style.color,
+                width: style.width
+            )
         }
     }
 
@@ -82,6 +138,8 @@ enum BookmarkSubmode: String, CaseIterable, Identifiable {
 @MainActor
 final class CanvasToolController: ObservableObject {
     @Published var selectedTool: MarkingTool = .redPen
+    /// Colour + nib per tool, remembered across launches.
+    @Published private(set) var inkStyles: [MarkingTool: InkStyle] = [:]
     @Published var isPanMode = true
     /// Bookmark tool: the paper's overlays take over touches so the teacher
     /// can drag out review rectangles; ink input is suspended.
@@ -103,9 +161,32 @@ final class CanvasToolController: ObservableObject {
         !isPanMode && !isBookmarkToolActive
     }
 
+    init() {
+        for tool in MarkingTool.allCases {
+            if let stored = Self.storedStyle(for: tool) {
+                inkStyles[tool] = stored
+            } else {
+                inkStyles[tool] = tool.defaultStyle
+            }
+        }
+    }
+
+    func style(for tool: MarkingTool) -> InkStyle {
+        inkStyles[tool] ?? tool.defaultStyle
+    }
+
+    func setStyle(_ style: InkStyle, for tool: MarkingTool) {
+        inkStyles[tool] = style
+        Self.store(style, for: tool)
+        guard selectedTool == tool else { return }
+        for case let canvas as PKCanvasView in canvases.allObjects {
+            canvas.tool = tool.instrument(style)
+        }
+    }
+
     func register(_ canvas: PKCanvasView) {
         canvases.add(canvas)
-        canvas.tool = selectedTool.pkTool
+        canvas.tool = selectedTool.instrument(style(for: selectedTool))
         canvas.isUserInteractionEnabled = inkInteractionEnabled
     }
 
@@ -120,8 +201,9 @@ final class CanvasToolController: ObservableObject {
         selectedTool = tool
         isPanMode = false
         isBookmarkToolActive = false
+        let instrument = tool.instrument(style(for: tool))
         for case let canvas as PKCanvasView in canvases.allObjects {
-            canvas.tool = tool.pkTool
+            canvas.tool = instrument
             canvas.isUserInteractionEnabled = true
         }
     }
@@ -150,6 +232,34 @@ final class CanvasToolController: ObservableObject {
     func setBookmarkSubmode(_ submode: BookmarkSubmode) {
         guard bookmarkSubmode != submode else { return }
         bookmarkSubmode = submode
+    }
+
+    // MARK: Remembering inks
+
+    private static let styleKeyPrefix = "inkStyle."
+
+    private static func storedStyle(for tool: MarkingTool) -> InkStyle? {
+        guard let values = UserDefaults.standard.array(forKey: styleKeyPrefix + tool.rawValue)
+                as? [Double], values.count == 5
+        else { return nil }
+        let style = InkStyle(
+            color: UIColor(
+                red: CGFloat(values[0]), green: CGFloat(values[1]),
+                blue: CGFloat(values[2]), alpha: CGFloat(values[3])
+            ),
+            width: CGFloat(values[4]),
+            isHighlighter: tool == .highlighter
+        )
+        return style
+    }
+
+    private static func store(_ style: InkStyle, for tool: MarkingTool) {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 1
+        guard style.color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return }
+        UserDefaults.standard.set(
+            [red, green, blue, alpha, style.width].map(Double.init),
+            forKey: styleKeyPrefix + tool.rawValue
+        )
     }
 
     func undo() {
@@ -181,6 +291,10 @@ struct CanvasPageView: UIViewRepresentable {
     /// A hand-written mark ("2", "2/3") read off the fresh ink once the
     /// teacher pauses — Vision reads the value, the nearest question takes it.
     var onWrittenMark: (Double, CGPoint, CGSize) -> Void = { _, _, _ in }
+    /// Fires after ink is erased or undone, with the centre of every tick that
+    /// is still on the page. The mark is re-derived from that count, so a
+    /// deleted tick takes its mark with it.
+    var onTickInkChanged: (([CGPoint]) -> Void)? = nil
     /// The red boxes on this page. Only ink written inside one of them is read
     /// as a score; a number anywhere else stays ordinary annotation.
     var scoreBoxes: [ScoreBox] = []
@@ -199,7 +313,8 @@ struct CanvasPageView: UIViewRepresentable {
             onDrawingChanged: onDrawingChanged,
             onMarkGesture: onMarkGesture,
             onWrittenMark: onWrittenMark,
-            scoreBoxes: scoreBoxes
+            scoreBoxes: scoreBoxes,
+            onTickInkChanged: onTickInkChanged
         )
     }
 
@@ -264,6 +379,9 @@ struct CanvasPageView: UIViewRepresentable {
         let onDrawingChanged: (Data) -> Void
         let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void
         let onWrittenMark: (Double, CGPoint, CGSize) -> Void
+        /// The ticks still on the page after an erase, by page-normalized
+        /// centre: the score is their count.
+        var onTickInkChanged: (([CGPoint]) -> Void)?
         /// The page's score boxes, in page-normalized coordinates. Refreshed
         /// by `updateUIView` — an anchor can move.
         var scoreBoxes: [ScoreBox]
@@ -307,6 +425,8 @@ struct CanvasPageView: UIViewRepresentable {
         /// decision is made.
         private var pairCandidate: (points: [CGPoint], at: Date)?
         private var harvestWorkItem: DispatchWorkItem?
+        /// Debounces the tick recount that follows an erase.
+        private var repairWorkItem: DispatchWorkItem?
         /// When the ink last changed. Quiet time, not the tool callbacks, is
         /// how a stroke is known to be finished: `canvasViewDidEndUsingTool`
         /// fires for a Pencil but not always for a mouse or an interrupted
@@ -318,12 +438,14 @@ struct CanvasPageView: UIViewRepresentable {
             onDrawingChanged: @escaping (Data) -> Void,
             onMarkGesture: @escaping (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void,
             onWrittenMark: @escaping (Double, CGPoint, CGSize) -> Void,
-            scoreBoxes: [ScoreBox]
+            scoreBoxes: [ScoreBox],
+            onTickInkChanged: (([CGPoint]) -> Void)? = nil
         ) {
             self.onDrawingChanged = onDrawingChanged
             self.onMarkGesture = onMarkGesture
             self.onWrittenMark = onWrittenMark
             self.scoreBoxes = scoreBoxes
+            self.onTickInkChanged = onTickInkChanged
         }
 
         deinit {
@@ -347,6 +469,7 @@ struct CanvasPageView: UIViewRepresentable {
                 harvestedTailPoints = -1
                 decidedStrokes = decidedStrokes.filter { $0 < count }
                 pairCandidate = nil
+                scheduleTickRepair(of: canvasView)
             }
             previousStrokeCount = count
             scheduleSave(of: canvasView)
@@ -465,6 +588,29 @@ struct CanvasPageView: UIViewRepresentable {
             harvestedTailPoints = -1
             decidedStrokes.removeAll()
             pairCandidate = nil
+        }
+
+        /// After ink goes away, recount the ticks that are left: the score is
+        /// the number of ticks on the page, so erasing one has to lower it.
+        private func scheduleTickRepair(of canvasView: PKCanvasView) {
+            repairWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self, weak canvasView] in
+                guard let self, let canvasView, let onTickInkChanged else { return }
+                let bounds = canvasView.bounds.size
+                let points = canvasView.drawing.strokes.map {
+                    $0.path.interpolatedPoints(by: .distance(4)).map(\.location)
+                }
+                let centres = MarkGestureClassifier.tickCentres(in: points).map {
+                    CGPoint(
+                        x: min(max($0.x / max(bounds.width, 1), 0), 1),
+                        y: min(max($0.y / max(bounds.height, 1), 0), 1)
+                    )
+                }
+                NSLog("MARK-REPAIR ticks=%d", centres.count)
+                onTickInkChanged(centres)
+            }
+            repairWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
         }
 
         /// Called once the canvas has loaded its page drawing: everything in

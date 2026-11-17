@@ -199,3 +199,28 @@ extension MarkGestureClassifierTests {
         }
     }
 }
+
+/// Erasing has to take the mark with it, so the page is re-read after ink is
+/// removed: the ticks left are the score.
+extension MarkGestureClassifierTests {
+    func testCountsEveryTickLeftOnThePage() {
+        let strokes = [tickPath(), tickPath(), tickPath(), straight(from: CGPoint(x: 300, y: 40), to: CGPoint(x: 380, y: 90))]
+        XCTAssertEqual(MarkGestureClassifier.tickCentres(in: strokes).count, 3)
+    }
+
+    func testAVPairsCountsAsOneTick() {
+        let a = straight(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 45, y: 60))
+        let b = straight(from: CGPoint(x: 45, y: 60), to: CGPoint(x: 110, y: -10))
+        XCTAssertEqual(MarkGestureClassifier.tickCentres(in: [a, b]).count, 1)
+    }
+
+    func testADigitLeftOnThePageIsNotATick() {
+        let two = [
+            straight(from: CGPoint(x: 60, y: 90), to: CGPoint(x: 92, y: 26)),
+            straight(from: CGPoint(x: 92, y: 26), to: CGPoint(x: 148, y: 70)),
+            straight(from: CGPoint(x: 148, y: 70), to: CGPoint(x: 92, y: 184)),
+            straight(from: CGPoint(x: 92, y: 184), to: CGPoint(x: 168, y: 196)),
+        ]
+        XCTAssertEqual(MarkGestureClassifier.tickCentres(in: two).count, 0)
+    }
+}

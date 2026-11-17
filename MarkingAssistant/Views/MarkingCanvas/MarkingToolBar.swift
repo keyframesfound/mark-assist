@@ -40,6 +40,8 @@ struct MarkingToolBar: View {
     @State private var appeared = false
     /// The Add / Edit chooser behind the highlight cell.
     @State private var bookmarkChooserPresented = false
+    /// The pen in hand whose colour and nib are being edited.
+    @State private var styleTool: MarkingTool?
 
     private let undoCheck = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
@@ -69,7 +71,12 @@ struct MarkingToolBar: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .offset(y: appeared ? 0 : 18)
+        // Anchored to the rail itself, not to a cell inside the horizontal
+        // ScrollView: a popover on the scrolling content never presented.
+        .popover(item: $styleTool) { tool in
+            toolOptions(tool)
+        }
+        .offset(y: appeared ? 0 : -18)
         .opacity(appeared ? 1 : 0)
         .onAppear {
             withAnimation(MASpring.default.animation) { appeared = true }
@@ -267,12 +274,16 @@ struct MarkingToolBar: View {
             selected: selected,
             tint: tool == .eraser ? MAColor.inkWash : tool.swatch.opacity(0.18),
             action: {
-                // Tapping the tool that is already in hand hands the surface
-                // back to scrolling — the quickest way out of ink mode, and a
-                // teacher can never get stuck in a tool they no longer want.
+                // Tapping the tool already in hand opens its colour and nib,
+                // the way a note app does. The eraser has nothing to edit, so
+                // a second tap on it hands the page back to scrolling.
                 if controller.selectedTool == tool && inkActive {
-                    withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                        controller.setPanMode(true)
+                    if tool == .eraser {
+                        withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                            controller.setPanMode(true)
+                        }
+                    } else {
+                        styleTool = tool
                     }
                     return
                 }
@@ -290,11 +301,106 @@ struct MarkingToolBar: View {
                 // "this draws" as well as "this colour".
                 Image(systemName: tool == .highlighter ? "highlighter" : "pencil.tip")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(tool.iconTint)
+                    .foregroundStyle(tool == .highlighter
+                        ? tool.iconTint
+                        : Color(uiColor: controller.style(for: tool).color))
             }
         }
-        .accessibilityLabel(selected ? "\(tool.title), selected" : tool.title)
+        .accessibilityLabel(selected ? "\(tool.title), selected, tap again for colour and thickness" : tool.title)
+        .accessibilityValue(
+            tool == .eraser
+                ? ""
+                : "\(Int(controller.style(for: tool).width)) point nib"
+        )
         .accessibilityIdentifier("tool-\(tool.rawValue)")
+    }
+
+    /// Colour and nib for the pen in hand: three nibs, six inks — the two
+    /// choices a teacher actually makes mid-mark.
+    private func toolOptions(_ tool: MarkingTool) -> some View {
+        let style = controller.style(for: tool)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(tool.title)
+                    .font(.maLabelMD)
+                    .foregroundStyle(MAColor.onSurface)
+                Spacer(minLength: 8)
+                Text("Colour & nib")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.outline)
+            }
+
+            HStack(spacing: 14) {
+                ForEach(style.widths, id: \.self) { width in
+                    let isSelected = abs(style.width - width) < 0.01
+                    Button {
+                        MAHaptic.fire(.light)
+                        var next = style
+                        next.width = width
+                        controller.setStyle(next, for: tool)
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(isSelected ? MAColor.secondaryContainer : MAColor.surfaceContainer)
+                            Circle()
+                                .fill(Color(uiColor: style.color))
+                                .frame(width: nibDiameter(width), height: nibDiameter(width))
+                        }
+                        .frame(width: 48, height: 48)
+                        .overlay {
+                            if isSelected {
+                                Circle().strokeBorder(MAColor.primary, lineWidth: 2)
+                            }
+                        }
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(Int(width)) point nib")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .accessibilityIdentifier("nib-\(Int(width))")
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 12) {
+                ForEach(Array(tool.palette.enumerated()), id: \.offset) { index, colour in
+                    let isSelected = style.color.isEqual(colour)
+                    Button {
+                        MAHaptic.fire(.light)
+                        var next = style
+                        next.color = colour
+                        controller.setStyle(next, for: tool)
+                    } label: {
+                        Circle()
+                            .fill(Color(uiColor: colour))
+                            .frame(width: 30, height: 30)
+                            .overlay {
+                                Circle().strokeBorder(MAColor.hairline, lineWidth: 1)
+                            }
+                            .overlay {
+                                if isSelected {
+                                    Circle().strokeBorder(MAColor.primary, lineWidth: 2.5)
+                                }
+                            }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Ink \(index + 1)")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .accessibilityIdentifier("ink-\(index)")
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(18)
+        .frame(width: 372)
+        .accessibilityIdentifier("penOptions")
+        .presentationCompactAdaptation(.popover)
+    }
+
+    /// A nib's dot, scaled so thin/medium/thick read at a glance.
+    private func nibDiameter(_ width: CGFloat) -> CGFloat {
+        abs(width) < 10 ? 6 + width * 2.2 : 12 + width * 0.6
     }
 
     private var bookmarkCell: some View {

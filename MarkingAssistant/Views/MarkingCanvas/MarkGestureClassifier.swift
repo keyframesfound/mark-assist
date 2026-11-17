@@ -41,6 +41,31 @@ enum MarkGestureClassifier {
         return isTickShape(path) ? .tick : .none
     }
 
+    /// Every tick drawn in this ink, by centre.
+    ///
+    /// Used when the teacher erases: the number of ticks still on the page is
+    /// the score, so a deleted tick has to take its mark with it.
+    static func tickCentres(in strokes: [[CGPoint]]) -> [CGPoint] {
+        var centres: [CGPoint] = []
+        var index = 0
+        while index < strokes.count {
+            let single = strokes[index]
+            if classify(strokes: [single]) == .tick {
+                centres.append(center(of: [single]))
+                index += 1
+                continue
+            }
+            if index + 1 < strokes.count,
+               classify(joined: single, strokes[index + 1]) == .tick {
+                centres.append(center(of: [single, strokes[index + 1]]))
+                index += 2
+                continue
+            }
+            index += 1
+        }
+        return centres
+    }
+
     static func center(of strokes: [[CGPoint]]) -> CGPoint {
         let all = strokes.flatMap { $0 }
         guard !all.isEmpty else { return .zero }

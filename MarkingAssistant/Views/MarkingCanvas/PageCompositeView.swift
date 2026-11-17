@@ -77,7 +77,10 @@ struct PageCompositeView: View {
                     )
                 }
 
-                if !controller.isPanMode && !controller.isBookmarkToolActive {
+                // The live canvas is always mounted, in every mode. Swapping to
+                // a rendered preview in scroll mode made the teacher's ink
+                // look washed out the moment they put the pen down.
+                do {
                     CanvasPageView(
                         page: page,
                         controller: controller,
@@ -93,6 +96,9 @@ struct PageCompositeView: View {
                         onWrittenMark: { value, normalized, _ in
                             applyWrittenMark(value, at: normalized)
                         },
+                        onTickInkChanged: { centres in
+                            repairTickMarks(centres)
+                        },
                         scoreBoxes: scoreBoxes
                     )
                     // The canvas lives in the page image's own coordinate space
@@ -107,15 +113,6 @@ struct PageCompositeView: View {
                     .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
                     .frame(width: width, height: height, alignment: .topLeading)
                     .allowsHitTesting(!bookmarkMode)
-                } else {
-                    // Scroll mode: a static image instead of a live canvas.
-                    PageInkPreview(
-                        page: page,
-                        logicalSize: CGSize(width: page.width, height: page.height)
-                    )
-                    .frame(width: page.width, height: page.height)
-                    .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
-                    .frame(width: width, height: height, alignment: .topLeading)
                 }
 
                 // The system handwriting recogniser is attached to the box
@@ -135,6 +132,9 @@ struct PageCompositeView: View {
                                     value,
                                     at: CGPoint(x: box.rect.midX, y: box.rect.midY)
                                 )
+                            },
+                            onStroke: { lines in
+                                commitScribbleInk(lines)
                             }
                         )
                     }
@@ -238,6 +238,23 @@ struct PageCompositeView: View {
         )
     }
 
+    /// Keep the handwriting that Scribble read: it belongs on the paper, in the
+    /// export, and under the teacher's eye.
+    private func commitScribbleInk(_ lines: [[CGPoint]]) {
+        guard let data = ScoreInk.append(lines, to: page, ink: inkForScribble) else { return }
+        notifyInkChange()
+        NotificationCenter.default.post(
+            name: .pageInkChanged,
+            object: page.id,
+            userInfo: ["data": data, "source": UUID()]
+        )
+    }
+
+    private var inkForScribble: PKInk {
+        (controller.selectedTool.pkTool as? PKInkingTool)?.ink
+            ?? PKInk(.pen, color: UIColor(MAInk.pen))
+    }
+
     private func deleteBookmark(_ bookmark: BookmarkRect) {
         onDeleteBookmark(bookmark)
     }
@@ -280,6 +297,28 @@ struct PageCompositeView: View {
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)
         notifyStateChange()
+    }
+
+    /// After ink is erased, the ticks left on the page are the score. A
+    /// question the teacher marked with ticks loses a mark when a tick is
+    /// deleted, and goes back to zero when none are left.
+    private func repairTickMarks(_ centres: [CGPoint]) {
+        var counts: [String: Int] = [:]
+        for centre in centres {
+            guard let target = MarkTargeting.target(atY: centre.y, results: pageResults)
+            else { continue }
+            counts[target.questionRef, default: 0] += 1
+        }
+
+        var changed = false
+        for result in pageResults where result.markedByHand && !result.markedByNumber {
+            let count = min(counts[result.questionRef] ?? 0, Int(result.maxMark))
+            guard result.finalMark != Double(count) else { continue }
+            result.finalMark = Double(count)
+            result.state = count > 0 ? .confirmed : .rejected
+            changed = true
+        }
+        if changed { notifyStateChange() }
     }
 
     /// Which question owns ink at this point. Marks split the page into

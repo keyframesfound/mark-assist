@@ -343,6 +343,9 @@ struct QuestionFeedView: View {
             onWrittenMark: { value, point in
                 applyWritten(value, at: point, to: student, result: results.first)
             },
+            onTickInkChanged: { centres in
+                repairTicks(centres, for: student, spec: spec, page: page)
+            },
             onStateChange: { onStateChange(student) },
             onRequestDecision: onRequestDecision,
             onDragCommit: { onMarkMoved(student) },
@@ -420,6 +423,35 @@ struct QuestionFeedView: View {
         case .none:
             return
         }
+        onStateChange(student)
+    }
+
+    /// Ticks left on the page after an erase are the score. This card only
+    /// owns its own question, so ticks that belong to another question are
+    /// ignored here — the card showing that question repairs itself.
+    private func repairTicks(
+        _ centres: [CGPoint],
+        for student: Submission,
+        spec: QuestionSpec,
+        page: SubmissionPage?
+    ) {
+        guard let page,
+              let result = student.results.first(where: {
+                  $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
+              }),
+              result.markedByHand, !result.markedByNumber
+        else { return }
+
+        let pageResults = student.results.filter { $0.pageIndex == page.pageIndex }
+        let count = min(
+            centres.filter {
+                MarkTargeting.target(atY: $0.y, results: pageResults)?.questionRef == spec.questionRef
+            }.count,
+            Int(result.maxMark)
+        )
+        guard result.finalMark != Double(count) else { return }
+        result.finalMark = Double(count)
+        result.state = count > 0 ? .confirmed : .rejected
         onStateChange(student)
     }
 
