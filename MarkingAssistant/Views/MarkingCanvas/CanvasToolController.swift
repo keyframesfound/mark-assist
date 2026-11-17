@@ -146,6 +146,11 @@ struct CanvasPageView: UIViewRepresentable {
     /// keep scrolling them, so only a Pencil draws there. The whole-paper
     /// screen keeps the permissive behaviour.
     var fingerDrawing: Bool = true
+    /// The slice of the page this view shows, as page fractions. A crop passes
+    /// its band so the full-page canvas is clipped to the card — otherwise the
+    /// canvas keeps its whole-page size and swallows every touch below it,
+    /// which froze the feed's scrolling and the tool rail.
+    var visibleBand: ClosedRange<Double>? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -155,8 +160,9 @@ struct CanvasPageView: UIViewRepresentable {
         )
     }
 
-    func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = PKCanvasView()
+    func makeUIView(context: Context) -> CanvasWindowView {
+        let window = CanvasWindowView()
+        let canvas = window.canvas
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         // The outer PageZoomScroller owns panning and zooming; the canvas
@@ -186,13 +192,23 @@ struct CanvasPageView: UIViewRepresentable {
         context.coordinator.pageID = page.id
         context.coordinator.primeStrokeCounts()
         context.coordinator.startObservingInk(pageID: page.id)
-        return canvas
+        window.pageSize = CGSize(width: page.width, height: page.height)
+        window.visibleBand = visibleBand
+        window.setNeedsLayout()
+        return window
     }
 
-    func updateUIView(_ canvas: PKCanvasView, context: Context) {
+    func updateUIView(_ window: CanvasWindowView, context: Context) {
+        let canvas = window.canvas
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
         controller.canvas = canvas
+        let size = CGSize(width: page.width, height: page.height)
+        if window.pageSize != size || window.visibleBand != visibleBand {
+            window.pageSize = size
+            window.visibleBand = visibleBand
+            window.setNeedsLayout()
+        }
         if context.coordinator.pageID != page.id {
             context.coordinator.pageID = page.id
             context.coordinator.replaceDrawing(with: page.pkDrawingData, in: canvas)
@@ -457,5 +473,69 @@ struct CanvasPageView: UIViewRepresentable {
             numberWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: work)
         }
+    }
+}
+
+/// A clipping window around a full-page PencilKit canvas.
+///
+/// The canvas has to stay page-sized: ink is stored in page-image coordinates
+/// so a stroke means the same thing on the paper, in a question crop and in
+/// the exported PDF. But when only a thin band of that page is on screen (the
+/// question feed), the canvas's own frame must not be page-sized too —
+/// hit-testing follows the frame, and a card's canvas used to cover the cards
+/// below it, the feed's scrolling and the tool rail. This view keeps the
+/// page-sized canvas inside a window the size of the band and clips both the
+/// drawing and the touches.
+final class CanvasWindowView: UIView {
+    let canvas = PKCanvasView()
+
+    var pageSize: CGSize = .zero {
+        didSet {
+            guard oldValue != pageSize else { return }
+            setNeedsLayout()
+        }
+    }
+
+    /// Page fractions the window shows. Nil shows the whole page.
+    var visibleBand: ClosedRange<Double>? {
+        didSet {
+            guard oldValue != visibleBand else { return }
+            setNeedsLayout()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        clipsToBounds = true
+        addSubview(canvas)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not supported")
+    }
+
+    /// Fill whatever SwiftUI proposes — a bare `UIView` reports a zero
+    /// intrinsic size, which would leave the canvas with no area.
+    override func sizeThatFits(_ size: CGSize) -> CGSize { size }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard pageSize.width > 1, pageSize.height > 1, bounds.width > 1 else { return }
+        let scale = bounds.width / pageSize.width
+        let scaledHeight = pageSize.height * scale
+
+        // Size the canvas in page coordinates, then scale it to the window's
+        // width. Its centre is placed so the visible band starts at the
+        // window's top edge.
+        canvas.transform = .identity
+        canvas.frame = CGRect(origin: .zero, size: pageSize)
+        canvas.transform = CGAffineTransform(scaleX: scale, y: scale)
+        let top = visibleBand?.lowerBound ?? 0
+        canvas.center = CGPoint(
+            x: bounds.midX,
+            y: scaledHeight / 2 - CGFloat(top) * scaledHeight
+        )
     }
 }

@@ -1191,8 +1191,8 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "15-feed-section")
 
         // The feed carries the same tool rail as the whole-paper screen:
-        // pager, zoom, ink tools and undo — only the per-student bookmark
-        // tool is hidden because the feed mixes students.
+        // pager, zoom, ink tools, highlights and undo — only the per-student
+        // context comes from the crop itself.
         XCTAssertTrue(app.buttons["tool-redPen"].waitForExistence(timeout: 8),
                       "The feed should offer the red pen")
         XCTAssertTrue(app.buttons["tool-highlighter"].exists, "…the highlighter")
@@ -1200,8 +1200,8 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["pageChip"].exists,
                       "The same toolbar keeps the question pager")
         XCTAssertTrue(app.buttons["ZoomIn"].exists, "…and zoom")
-        XCTAssertFalse(app.buttons["bookmarkTool"].exists,
-                       "Highlights are per student, so the mixed feed hides the bookmark tool")
+        XCTAssertTrue(app.buttons["bookmarkTool"].exists,
+                      "Highlights work in the feed too — the crop names the page")
         app.buttons["ZoomIn"].tap()
         expectation(
             for: NSPredicate(format: "label == 'Zoom 125 percent'"),
@@ -1209,6 +1209,21 @@ final class LibraryFlowUITests: XCTestCase {
         )
         waitForExpectations(timeout: 4)
         app.buttons["ZoomOut"].tap()
+
+        // A pinch is the same zoom as the chips, so both media agree.
+        let zoomLabel = app.staticTexts["zoomLabel"]
+        let zoomBeforePinch = zoomLabel.label
+        app.pinch(withScale: 1.6, velocity: 1)
+        expectation(
+            for: NSPredicate(format: "label != %@", zoomBeforePinch),
+            evaluatedWith: zoomLabel
+        )
+        waitForExpectations(timeout: 6)
+        for _ in 0..<5 where zoomLabel.label != "Zoom 100 percent" {
+            app.buttons["ZoomOut"].tap()
+            usleep(250_000)
+        }
+
         app.buttons["tool-highlighter"].tap()
         expectation(
             for: NSPredicate(format: "label CONTAINS[c] 'selected'"),
@@ -1216,9 +1231,29 @@ final class LibraryFlowUITests: XCTestCase {
         )
         waitForExpectations(timeout: 6)
         shot(app, "15f-feed-ink-tools")
-        // Back to scrolling: a selected tool would otherwise draw over the
-        // swipes the rest of this test relies on.
-        app.buttons["panModeToggle"].tap()
+        // Tapping the tool in hand hands the surface back to scrolling —
+        // a one-tap way out of ink mode.
+        app.buttons["tool-highlighter"].tap()
+        expectation(
+            for: NSPredicate(format: "label == 'Scroll mode, selected'"),
+            evaluatedWith: app.buttons["panModeToggle"]
+        )
+        waitForExpectations(timeout: 6)
+
+        // Highlights are available here too, and leaving the tool returns to
+        // scrolling instead of dropping the teacher into the pen.
+        app.buttons["bookmarkTool"].tap()
+        expectation(
+            for: NSPredicate(format: "label == 'Bookmark tool, selected'"),
+            evaluatedWith: app.buttons["bookmarkTool"]
+        )
+        waitForExpectations(timeout: 6)
+        app.buttons["bookmarkTool"].tap()
+        expectation(
+            for: NSPredicate(format: "label == 'Scroll mode, selected'"),
+            evaluatedWith: app.buttons["panModeToggle"]
+        )
+        waitForExpectations(timeout: 6)
 
         // Every student appears, including one whose paper never arrived.
         for _ in 0..<6 where !app.staticTexts["No page uploaded"].exists {

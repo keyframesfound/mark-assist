@@ -49,3 +49,31 @@ struct CropBand: Equatable, Hashable {
         }
     }
 }
+
+extension CropBand {
+    /// Maps a rectangle drawn on a crop — in the card's points — into this
+    /// band's slice of the page, normalized 0–1.
+    ///
+    /// A crop shows exactly the band, so a highlight drawn anywhere in the
+    /// feed lands on the same part of the student's page it was drawn over.
+    func pageRect(forCropRect rect: CGRect, cropSize: CGSize) -> CGRect {
+        let cropWidth = max(cropSize.width, 1)
+        let cropHeight = max(cropSize.height, 1)
+        let x = min(max(rect.minX / cropWidth, 0), 1)
+        let y = min(max(rect.minY / cropHeight, 0), 1)
+        let w = min(max(rect.width / cropWidth, 0), 1 - x)
+        let h = min(max(rect.height / cropHeight, 0), 1 - y)
+        return CGRect(
+            x: x,
+            y: CGFloat(top) + y * CGFloat(height),
+            width: w,
+            height: h * CGFloat(height)
+        )
+    }
+
+    /// True when any part of a normalized page rect falls inside the band —
+    /// the highlights a crop can show.
+    func intersects(originY: Double, rectHeight: Double) -> Bool {
+        originY + rectHeight > top && originY < bottom
+    }
+}

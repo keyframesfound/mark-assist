@@ -566,9 +566,10 @@ struct MarkingWorkspaceView: View {
                         students: students,
                         specs: sortedSpecs,
                         controller: controller,
-                        zoom: feedZoom,
+                        zoom: $feedZoom,
                         currentRef: $feedRef,
                         jump: $feedJump,
+                        bookmarkEpoch: bookmarkEpoch,
                         onStateChange: { submission in
                             refreshSubmissionStatus(for: submission)
                         },
@@ -586,6 +587,12 @@ struct MarkingWorkspaceView: View {
                                 submission: submission,
                                 frame: frame
                             )
+                        },
+                        onCreateBookmark: createBookmark,
+                        onDeleteBookmark: deleteBookmark,
+                        onMoveBookmark: commitBookmark,
+                        onEditNoteBookmark: { bookmark in
+                            noteBookmark = bookmark
                         }
                     )
                 }
@@ -605,39 +612,13 @@ struct MarkingWorkspaceView: View {
                     },
                     // Bookmark model mutations live here — the hosted page
                     // stack can't reach the environment's model context.
-                    onCreateBookmark: { submission, pageIndex, normalizedRect in
-                        let bookmark = BookmarkRect(
-                            pageIndex: pageIndex,
-                            originX: normalizedRect.origin.x,
-                            originY: normalizedRect.origin.y,
-                            width: normalizedRect.width,
-                            height: normalizedRect.height
-                        )
-                        bookmark.submission = submission
-                        modelContext.insert(bookmark)
-                        bookmarkEpoch += 1
-                        // Autosave alone can lose this if the app is torn
-                        // down before the runloop idles — persist now.
-                        try? modelContext.save()
-                        NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
-                        MAHaptic.fire(.light)
-                        // The highlight is down — ask for its note immediately.
-                        noteBookmark = bookmark
-                    },
-                    onDeleteBookmark: { bookmark in
-                        modelContext.delete(bookmark)
-                        bookmarkEpoch += 1
-                        try? modelContext.save()
-                        NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
-                    },
+                    onCreateBookmark: createBookmark,
+                    onDeleteBookmark: deleteBookmark,
                     // Moving a highlight binds straight into the model while
                     // the finger is down; this fires once on release so the
                     // new position reaches disk (and the detail screen's
                     // bookmark rows) without a save on every frame.
-                    onMoveBookmark: { _ in
-                        try? modelContext.save()
-                        NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
-                    },
+                    onMoveBookmark: commitBookmark,
                     onEditNoteBookmark: { bookmark in
                         noteBookmark = bookmark
                     },
@@ -672,10 +653,53 @@ struct MarkingWorkspaceView: View {
             },
             onZoomIn: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = min(2.5, feedZoom * 1.25) } } : nil,
             onZoomOut: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = max(1, feedZoom / 1.25) } } : nil,
-            bookmarksEnabled: !feedsQuestions,
+            // Highlights work in both modes now: in the feed, a highlight is
+            // drawn on the student's page under the crop it was drawn in.
+            bookmarksEnabled: true,
             showsNavigation: true
         )
         .padding(.bottom, 8)
+    }
+
+    // MARK: Bookmarks
+
+    private func createBookmark(
+        _ submission: Submission,
+        _ pageIndex: Int,
+        _ normalizedRect: CGRect
+    ) {
+        let bookmark = BookmarkRect(
+            pageIndex: pageIndex,
+            originX: normalizedRect.origin.x,
+            originY: normalizedRect.origin.y,
+            width: normalizedRect.width,
+            height: normalizedRect.height
+        )
+        bookmark.submission = submission
+        modelContext.insert(bookmark)
+        bookmarkEpoch += 1
+        // Autosave alone can lose this if the app is torn down before the
+        // runloop idles — persist now.
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
+        MAHaptic.fire(.light)
+        // The highlight is down — ask for its note immediately.
+        noteBookmark = bookmark
+    }
+
+    private func deleteBookmark(_ bookmark: BookmarkRect) {
+        modelContext.delete(bookmark)
+        bookmarkEpoch += 1
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
+    }
+
+    /// Moving a highlight binds straight into the model while the finger is
+    /// down; this fires once on release so the new position reaches disk.
+    private func commitBookmark(_ bookmark: BookmarkRect) {
+        _ = bookmark
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
     }
 
     private func jumpToFeedIndex(_ index: Int) {

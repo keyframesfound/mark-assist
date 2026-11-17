@@ -13,6 +13,10 @@ struct AnswerCropView: View {
     let page: SubmissionPage
     let band: CropBand
     let results: [QuestionResult]
+    /// Highlights on this page that cross the crop. They move and delete like
+    /// the ones on the Full Paper screen, but only the part inside the band is
+    /// shown.
+    let bookmarks: [BookmarkRect]
     let flashMarkID: UUID?
     let flashToken: Int
     @ObservedObject var controller: CanvasToolController
@@ -23,6 +27,11 @@ struct AnswerCropView: View {
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
     let onDragCommit: () -> Void
+    /// A highlight was dragged out over the crop — the rect is page-normalized.
+    let onCreateBookmark: (CGRect) -> Void
+    let onDeleteBookmark: (BookmarkRect) -> Void
+    let onMoveBookmark: (BookmarkRect) -> Void
+    let onEditNoteBookmark: (BookmarkRect) -> Void
 
     @State private var dragStarts: [UUID: CGPoint] = [:]
 
@@ -32,6 +41,10 @@ struct AnswerCropView: View {
 
     private var aspect: CGFloat {
         max(CGFloat(band.height) * pageAspect * max(zoom, 1), 0.02)
+    }
+
+    private var bookmarkMode: Bool {
+        controller.isBookmarkToolActive
     }
 
     var body: some View {
@@ -61,7 +74,35 @@ struct AnswerCropView: View {
                 .frame(width: width, height: cropHeight)
                 .clipped()
 
-            inkLayer(width: width, pageHeight: pageHeight)
+            inkLayer(width: width, pageHeight: pageHeight, cropHeight: cropHeight)
+
+            // Draw the highlight before the existing ones so a drag starting
+            // on a highlight moves it instead of drawing a second rectangle.
+            if bookmarkMode {
+                BookmarkCaptureSurface { rect in
+                    onCreateBookmark(
+                        band.pageRect(
+                            forCropRect: rect,
+                            cropSize: CGSize(width: width, height: cropHeight)
+                        )
+                    )
+                }
+                .frame(width: width, height: cropHeight)
+            }
+
+            ForEach(visibleBookmarks, id: \.id) { bookmark in
+                BookmarkOverlayView(
+                    bookmark: bookmark,
+                    pageWidth: width,
+                    pageHeight: pageHeight,
+                    onDelete: { onDeleteBookmark(bookmark) },
+                    onEditNote: { onEditNoteBookmark(bookmark) },
+                    onCommit: { onMoveBookmark(bookmark) }
+                )
+                // The overlay positions itself on the whole page; the crop
+                // shows the page from its band's top down.
+                .offset(y: -CGFloat(band.top) * pageHeight)
+            }
 
             ForEach(results, id: \.id) { result in
                 AISuggestionBadgeView(
@@ -97,15 +138,20 @@ struct AnswerCropView: View {
         .clipped()
     }
 
+    /// Highlights that reach into this crop.
+    private var visibleBookmarks: [BookmarkRect] {
+        bookmarks.filter {
+            band.intersects(originY: $0.originY, rectHeight: $0.height)
+        }
+    }
+
     /// Ink belongs to the page, not to the crop: the canvas is the whole
     /// page's canvas, slid up so the band is what shows. A tick drawn here
     /// lands in exactly the same coordinates as on the Full Paper screen (and
     /// in the exported PDF). In scroll mode a rendered image stands in for
     /// the live canvas.
     @ViewBuilder
-    private func inkLayer(width: CGFloat, pageHeight: CGFloat) -> some View {
-        let logical = CGSize(width: page.width, height: page.height)
-        let scale = width / max(page.width, 1)
+    private func inkLayer(width: CGFloat, pageHeight: CGFloat, cropHeight: CGFloat) -> some View {
         if !controller.isPanMode && !controller.isBookmarkToolActive {
             CanvasPageView(
                 page: page,
@@ -120,16 +166,20 @@ struct AnswerCropView: View {
                 onWrittenMark: { value, normalized, _ in
                     onWrittenMark(value, normalized)
                 },
-                fingerDrawing: false
+                fingerDrawing: false,
+                // The canvas keeps page coordinates, but its window is only
+                // the band: page-sized hit areas were covering the feed.
+                visibleBand: band.top...band.bottom
             )
-            .frame(width: logical.width, height: logical.height)
-            .scaleEffect(scale, anchor: .topLeading)
-            .offset(y: -CGFloat(band.top) * pageHeight)
+            .frame(width: width, height: cropHeight)
         } else {
-            PageInkPreview(page: page, logicalSize: logical)
-                .frame(width: logical.width, height: logical.height)
-                .scaleEffect(scale, anchor: .topLeading)
-                .offset(y: -CGFloat(band.top) * pageHeight)
+            PageInkPreview(
+                page: page,
+                logicalSize: CGSize(width: page.width, height: page.height)
+            )
+            .frame(width: page.width, height: page.height)
+            .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
+            .offset(y: -CGFloat(band.top) * pageHeight)
         }
     }
 
@@ -195,8 +245,15 @@ private struct CropImageView: View {
 
     private func loadRendered() async {
         loadQuick()
+        // Pinching changes the card width continuously. Rasterising every
+        // intermediate width made the zoom stutter, so the crisp crop waits
+        // for the finger to settle; the quick JPEG covers the gap.
+        try? await Task.sleep(for: .milliseconds(180))
+        guard !Task.isCancelled else { return }
         let rendered = await CropImageCache.shared.image(for: page, band: band, width: width)
-        guard !Task.isCancelled, let rendered, rendered.size.width >= (image?.size.width ?? 0) else { return }
+        guard !Task.isCancelled, let rendered,
+              rendered.size.width >= (image?.size.width ?? 0)
+        else { return }
         withAnimation(.easeOut(duration: 0.18)) {
             image = rendered
         }

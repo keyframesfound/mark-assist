@@ -22,12 +22,20 @@ struct QuestionFeedView: View {
     let students: [Submission]
     let specs: [QuestionSpec]
     let controller: CanvasToolController
-    var zoom: CGFloat = 1
+    /// Feed magnification — driven by the toolbar's zoom chips and by a pinch.
+    @Binding var zoom: CGFloat
     @Binding var currentRef: String?
     @Binding var jump: FeedJump?
+    /// Bumped by the workspace whenever a highlight is added, moved or
+    /// removed, so the cards pick the change up.
+    var bookmarkEpoch: Int = 0
     let onStateChange: (Submission) -> Void
     let onMarkMoved: (Submission) -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
+    let onCreateBookmark: (Submission, Int, CGRect) -> Void
+    let onDeleteBookmark: (BookmarkRect) -> Void
+    let onMoveBookmark: (BookmarkRect) -> Void
+    let onEditNoteBookmark: (BookmarkRect) -> Void
 
     /// Bands keyed `submission|ref`. Absent until OCR has framed it, which is
     /// why every card falls back to an anchor-driven band immediately.
@@ -35,6 +43,9 @@ struct QuestionFeedView: View {
     @State private var flashedStudentID: UUID?
     @State private var flashedMarkID: UUID?
     @State private var flashToken = 0
+    /// Zoom at the moment a pinch began, so the gesture scales from where the
+    /// feed already is instead of jumping.
+    @State private var pinchBase: CGFloat?
     /// Last measured feed width, and a debounce for re-anchoring after it
     /// changes (opening the reference drawer halves the column).
     @State private var feedWidth: CGFloat = 0
@@ -98,7 +109,26 @@ struct QuestionFeedView: View {
             .onAppear {
                 currentRef = currentRef ?? specs.first?.questionRef
             }
+            // Two fingers magnify the answers; one finger keeps scrolling.
+            .simultaneousGesture(feedPinch)
         }
+    }
+
+    /// Pinch is the same zoom the toolbar chips drive, so the two media agree:
+    /// the crops (and their marks and highlights) grow in place.
+    private var feedPinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let base = pinchBase ?? zoom
+                if pinchBase == nil { pinchBase = zoom }
+                let next = min(max(base * value.magnification, 1), 2.5)
+                if abs(next - zoom) > 0.005 {
+                    zoom = next
+                }
+            }
+            .onEnded { _ in
+                pinchBase = nil
+            }
     }
 
     private func sectionHeader(_ spec: QuestionSpec) -> some View {
@@ -234,6 +264,16 @@ struct QuestionFeedView: View {
                 $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
             }
         } ?? []
+        // Highlights belong to the page, so each crop shows the ones crossing
+        // its band. Reading them here (and the epoch) keeps the overlays in
+        // step with the sidebar and the Full Paper screen.
+        let bookmarks = page.map { page in
+            student.bookmarks.filter { bookmark in
+                bookmark.pageIndex == page.pageIndex
+                    && (band?.intersects(originY: bookmark.originY, rectHeight: bookmark.height) ?? true)
+            }
+        } ?? []
+        _ = bookmarkEpoch
         let isFlashed = flashedStudentID == student.id
 
         return StudentAnswerCard(
@@ -242,6 +282,7 @@ struct QuestionFeedView: View {
             page: page,
             band: band,
             results: results,
+            bookmarks: bookmarks,
             flashToken: isFlashed ? flashToken : 0,
             flashedMarkID: isFlashed ? flashedMarkID : nil,
             controller: controller,
@@ -255,7 +296,14 @@ struct QuestionFeedView: View {
             },
             onStateChange: { onStateChange(student) },
             onRequestDecision: onRequestDecision,
-            onDragCommit: { onMarkMoved(student) }
+            onDragCommit: { onMarkMoved(student) },
+            onCreateBookmark: { rect in
+                guard let page else { return }
+                onCreateBookmark(student, page.pageIndex, rect)
+            },
+            onDeleteBookmark: onDeleteBookmark,
+            onMoveBookmark: onMoveBookmark,
+            onEditNoteBookmark: onEditNoteBookmark
         )
     }
 

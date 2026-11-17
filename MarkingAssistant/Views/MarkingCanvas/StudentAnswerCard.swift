@@ -12,6 +12,8 @@ struct StudentAnswerCard: View {
     let page: SubmissionPage?
     let band: CropBand?
     let results: [QuestionResult]
+    /// Highlights on the page that cross this card's crop.
+    let bookmarks: [BookmarkRect]
     let flashToken: Int
     /// Set when a sidebar jump landed on one of this card's marks.
     let flashedMarkID: UUID?
@@ -23,6 +25,10 @@ struct StudentAnswerCard: View {
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
     let onDragCommit: () -> Void
+    let onCreateBookmark: (CGRect) -> Void
+    let onDeleteBookmark: (BookmarkRect) -> Void
+    let onMoveBookmark: (BookmarkRect) -> Void
+    let onEditNoteBookmark: (BookmarkRect) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -33,6 +39,7 @@ struct StudentAnswerCard: View {
                     page: page,
                     band: band,
                     results: results,
+                    bookmarks: bookmarks,
                     flashMarkID: flashedMarkID,
                     flashToken: flashToken,
                     controller: controller,
@@ -42,7 +49,11 @@ struct StudentAnswerCard: View {
                     onWrittenMark: onWrittenMark,
                     onStateChange: onStateChange,
                     onRequestDecision: onRequestDecision,
-                    onDragCommit: onDragCommit
+                    onDragCommit: onDragCommit,
+                    onCreateBookmark: onCreateBookmark,
+                    onDeleteBookmark: onDeleteBookmark,
+                    onMoveBookmark: onMoveBookmark,
+                    onEditNoteBookmark: onEditNoteBookmark
                 )
             } else {
                 missingAnswer

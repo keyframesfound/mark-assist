@@ -13,11 +13,11 @@ struct MarkingToolBar: View {
     /// The feed has no page stack; its zoom magnifies the answer crops.
     var onZoomIn: (() -> Void)? = nil
     var onZoomOut: (() -> Void)? = nil
-    /// Highlights are per-student; the tool is hidden when one screen mixes
-    /// students (question-by-question mode).
+    /// Highlights are drawn on a student's page, so the tool works in both
+    /// marking modes — in the feed, the crop names the page.
     var bookmarksEnabled: Bool = true
-    /// The feed has no page stack or zoom of its own, so its strip shows the
-    /// ink tools alone.
+    /// Legacy switch for a strip without navigation. Both marking surfaces
+    /// now share the full rail (pager, zoom, ink tools).
     var showsNavigation: Bool = true
 
     @State private var canUndo = false
@@ -165,6 +165,17 @@ struct MarkingToolBar: View {
 
     private func toolButton(_ tool: MarkingTool) -> some View {
         Button {
+            // Tapping the tool that is already in hand hands the surface back
+            // to scrolling. It is the quickest way out of ink mode without
+            // hunting for the hand toggle — and it means a teacher can never
+            // get stuck in a tool they no longer want.
+            if controller.selectedTool == tool && inkActive {
+                MAHaptic.fire(.light)
+                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                    controller.setPanMode(true)
+                }
+                return
+            }
             withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
                 controller.apply(tool)
             }
@@ -203,7 +214,14 @@ struct MarkingToolBar: View {
         Button {
             MAHaptic.fire(.light)
             withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                controller.setBookmarkMode(!controller.isBookmarkToolActive)
+                if controller.isBookmarkToolActive {
+                    // Leaving highlight mode returns to scrolling; otherwise
+                    // the pen would take over the very next touch.
+                    controller.setBookmarkMode(false)
+                    controller.setPanMode(true)
+                } else {
+                    controller.setBookmarkMode(true)
+                }
             }
         } label: {
             Image(systemName: controller.isBookmarkToolActive ? "bookmark.fill" : "bookmark")
