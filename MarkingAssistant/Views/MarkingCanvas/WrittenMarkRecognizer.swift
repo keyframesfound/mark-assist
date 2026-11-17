@@ -8,9 +8,9 @@ import Vision
 /// gesture on a blank card; anything it cannot read confidently stays ink.
 ///
 /// Sister to `MarkGestureClassifier`: that one settles questions with ticks
-/// and crosses, this one with the number itself. `CanvasPageView` calls it
-/// only for ink written inside a question's score box — a number anywhere
-/// else on the page is never read as a mark.
+/// and crosses, this one with the number itself. `CanvasPageView` hands it the
+/// teacher's fresh ink; where it was written decides whose mark it is, so a
+/// score under the answer reads exactly like one in the red box.
 enum WrittenMarkRecognizer {
     /// A recognized mark. `outOf` is set when the teacher wrote the fraction
     /// form ("2/3"); a bare digit carries just the value.

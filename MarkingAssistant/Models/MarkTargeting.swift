@@ -12,8 +12,8 @@ import Foundation
 /// still a paper the teacher marks over, so a tick must never be swallowed
 /// because the question already says "confirmed" or "rejected".
 ///
-/// Written scores do not use this: they are read only from the question's
-/// red score box, which names its question exactly.
+/// Written scores no longer demand the red box: a number written beside the
+/// answer belongs to the question whose row it sits in, like a tick.
 enum MarkTargeting {
     static func target(atY y: Double, results: [QuestionResult]) -> QuestionResult? {
         let ordered = results.sorted { $0.anchorY < $1.anchorY }

@@ -32,6 +32,44 @@ final class MarkGestureClassifierTests: XCTestCase {
         XCTAssertEqual(MarkGestureClassifier.classify(strokes: [tickPath()]), .tick)
     }
 
+    /// The ticks teachers actually draw in a marking pass: a very short
+    /// opening hook, then a long rising arm. The old "first third must sweep
+    /// down" rule rejected these — it was the reason one tick in three was
+    /// silently ignored.
+    func testTickWithAShortOpeningHookIsStillATick() {
+        var points: [CGPoint] = []
+        for index in 0...3 {
+            let t = CGFloat(index) / 3
+            points.append(CGPoint(x: 6 * t, y: 18 * t))
+        }
+        for index in 1...16 {
+            let t = CGFloat(index) / 16
+            points.append(CGPoint(x: 6 + 120 * t, y: 18 - 70 * t))
+        }
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [points]), .tick)
+    }
+
+    /// A rising slash is what sits between the two halves of "2/3" — it must
+    /// never be read as a tick that adds a mark.
+    func testARisingSlashIsNotATick() {
+        XCTAssertEqual(
+            MarkGestureClassifier.classify(strokes: [straight(from: CGPoint(x: 0, y: 60), to: CGPoint(x: 60, y: 0))]),
+            .none
+        )
+    }
+
+    func testADigitShapeIsNotATick() {
+        // A "7": top bar, then a leg down and to the left.
+        let seven = straight(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 60, y: 0))
+            + straight(from: CGPoint(x: 60, y: 0), to: CGPoint(x: 10, y: 80))
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [seven]), .none)
+
+        // A "3": two right-hand bowls, ending back on the left.
+        let three = straight(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 55, y: 25))
+            + straight(from: CGPoint(x: 55, y: 25), to: CGPoint(x: 5, y: 55))
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [three]), .none)
+    }
+
     func testEachQuickTickCountsOnItsOwn() {
         // The coordinator settles single-stroke ticks immediately, so three
         // ticks drawn quickly are three classifications, not one batch.

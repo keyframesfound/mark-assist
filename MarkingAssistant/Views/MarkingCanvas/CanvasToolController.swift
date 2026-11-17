@@ -212,17 +212,15 @@ struct CanvasPageView: UIViewRepresentable {
         // must never intercept those gestures for its own (no-op) scrolling.
         canvas.isScrollEnabled = false
         canvas.alwaysBounceVertical = false
-        // On real iPad hardware the pen tools accept any input: a teacher with
-        // a finger, a capacitive stylus or an Apple Pencil all draw. Navigation
-        // stays explicit — the Scroll tool takes the canvas away — which is
-        // what the rail's two-mode model already promises. `-pencilOnlyDrawing`
-        // restores Apple's pencil-only behaviour for classes that prefer it.
+        // Hardware stays pencil-only: the Pencil marks, fingers navigate —
+        // the model the whole app is built around. The simulator and the Mac
+        // "Designed for iPad" runtime have no pencil at all, so there mouse
+        // input draws (and `-allowAnyInput` forces the same on a device).
         let anyInput = ProcessInfo.processInfo.arguments.contains("-allowAnyInput")
-        let pencilOnly = ProcessInfo.processInfo.arguments.contains("-pencilOnlyDrawing")
         #if targetEnvironment(simulator)
         canvas.drawingPolicy = (fingerDrawing || anyInput) ? .anyInput : .pencilOnly
         #else
-        canvas.drawingPolicy = pencilOnly ? .pencilOnly : .anyInput
+        canvas.drawingPolicy = anyInput ? .anyInput : .pencilOnly
         #endif
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
@@ -531,14 +529,16 @@ struct CanvasPageView: UIViewRepresentable {
                 let strokes = numberStrokes
                 guard !strokes.isEmpty else { return }
                 let bounds = canvas.bounds.size
-                // The box the ink was written in names its question exactly.
-                // Testing the ink's whole footprint (not just its centre)
-                // means a digit hurried onto the border still counts.
-                guard let box = self.scoreBoxes.first(where: { $0.intersects(self.inkRect(strokes)) })
-                else {
-                    numberStrokes.removeAll()
-                    return
-                }
+                let ink = self.inkRect(strokes)
+                // A score is read wherever the teacher wrote it beside the
+                // answer. The red box used to be a hard gate, which is why a
+                // number written under the answer — the natural place — was
+                // ignored entirely. Ink inside a box still names its question
+                // by the box; ink written across the row is placed by where it
+                // sits.
+                let reported = self.scoreBoxes.first { $0.intersects(ink) }
+                    .map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
+                    ?? CGPoint(x: ink.midX, y: ink.midY)
                 Task { [weak self] in
                     guard let candidate = await WrittenMarkRecognizer.recognize(strokes) else { return }
                     await MainActor.run { [weak self] in
@@ -550,14 +550,7 @@ struct CanvasPageView: UIViewRepresentable {
                         self.numberStrokes.removeAll()
                         self.settledStrokeCount = canvas.drawing.strokes.count
                         NSLog("MARK-WRITTEN value=%.0f", candidate.mark)
-                        // Report the box's own centre: the mark belongs to the
-                        // question whose box the teacher wrote in, whatever
-                        // band the ink happened to spill into.
-                        self.onWrittenMark(
-                            candidate.mark,
-                            CGPoint(x: box.rect.midX, y: box.rect.midY),
-                            bounds
-                        )
+                        self.onWrittenMark(candidate.mark, reported, bounds)
                     }
                 }
             }

@@ -76,7 +76,7 @@ struct ScoreBoxGuide: View {
             .accessibilityLabel(aiMark.map {
                 "Score box for \(box.questionRef), out of \(Format.mark(maxMark)); this score overrides the approved AI mark of \(Format.mark($0))"
             } ?? "Score box for \(box.questionRef), out of \(Format.mark(maxMark))")
-            .accessibilityHint("Write the mark here with the pen")
+            .accessibilityHint("Write the mark here or under the answer")
             .accessibilityIdentifier("scoreBox-\(box.questionRef)")
     }
 }

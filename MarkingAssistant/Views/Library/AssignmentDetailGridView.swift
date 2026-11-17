@@ -7,6 +7,7 @@ import SwiftUI
 struct AssignmentDetailGridView: View {
     @EnvironmentObject private var shell: LibraryShellModel
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var queueMonitor = MarkingQueueMonitor.shared
 
     let assignment: Assignment
@@ -277,25 +278,44 @@ struct AssignmentDetailGridView: View {
     @State private var phasePulsing = false
 
     private func progressBar(done: Int, total: Int) -> some View {
-        let fraction = Double(done) / Double(max(total, 1))
+        // The rail and the fill used to be two near-identical navies
+        // (#4C5F8C-ish on #495C93), so 88% looked like an empty bar. White on
+        // a recessed white wash reads as a bar at a glance, and matches the
+        // Pause button sitting under it.
+        let fraction = min(max(Double(done) / Double(max(total, 1)), 0), 1)
+        let percent = Int((fraction * 100).rounded())
         return VStack(alignment: .leading, spacing: 6) {
             GeometryReader { geo in
+                let width = geo.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(MAColor.onPrimaryContainer.opacity(0.25))
                     Capsule()
-                        .fill(MAColor.surfaceTint)
-                        .frame(width: max(10, geo.size.width * fraction))
+                        .fill(MAColor.onPrimary.opacity(0.18))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [MAColor.onPrimary, MAColor.secondaryFixed],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: fraction > 0 ? max(10, width * fraction) : 0)
+                        .shadow(color: MAColor.onPrimary.opacity(0.3), radius: 4, x: 0, y: 0)
                 }
             }
-            .frame(height: 8)
+            .frame(height: 10)
+            .animation(MASpring.resolved(.settle, reduceMotion: reduceMotion), value: fraction)
             HStack {
-                Text("\(Int((fraction * 100).rounded()))% completed")
+                Text("\(percent)% completed")
                 Spacer()
-                Text("\(total - done) remaining")
+                Text("\(max(total - done, 0)) remaining")
             }
             .font(.maCaption.monospacedDigit())
             .foregroundStyle(MAColor.onPrimaryContainer)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Marking progress")
+        .accessibilityValue("\(percent) percent, \(done) of \(total) submissions graded")
+        .accessibilityIdentifier("markingProgressBar")
     }
 
     private var progressValue: (Int, Int)? {

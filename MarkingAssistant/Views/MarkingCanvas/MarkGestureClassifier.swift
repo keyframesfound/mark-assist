@@ -39,31 +39,49 @@ enum MarkGestureClassifier {
 
     // MARK: - Tick
 
-    /// A tick: sweeps down-right, turns once, then sweeps up-and-right.
+    /// A tick ends higher and further right than it started, with one sharp
+    /// turn low in the stroke. The old test read the *net* direction of the
+    /// first third, which a tick drawn with a short opening hook — i.e. most
+    /// ticks — fails, so roughly one in three was ignored.
     private static func isTickShape(_ points: [CGPoint]) -> Bool {
-        guard points.count >= 8 else { return false }
-        let (first, last) = sweep(points)
-        // Starts sweeping downward, finishes sweeping up-and-right.
-        guard first.dy > 0, last.dy < 0, last.dx > 0 else { return false }
+        guard points.count >= 8,
+              let first = points.first,
+              let last = points.last
+        else { return false }
+        let size = boundingSize(points)
+        guard size.width > 8, size.height > 8 else { return false }
 
-        // A sloppy tick can show two or three corners — a hurried Pencil
-        // stroke wobbles, and rejecting it because it wobbled is how ticks
-        // appeared to be ignored.
-        var corners = 0
-        for index in 1..<(points.count - 1) {
-            let previous = points[index - 1]
-            let current = points[index]
-            let next = points[index + 1]
-            let v1 = CGVector(dx: current.x - previous.x, dy: current.y - previous.y)
-            let v2 = CGVector(dx: next.x - current.x, dy: next.y - current.y)
-            let l1 = sqrt(v1.dx * v1.dx + v1.dy * v1.dy)
-            let l2 = sqrt(v2.dx * v2.dx + v2.dy * v2.dy)
-            guard l1 > 1, l2 > 1 else { continue }
-            let cosine = (v1.dx * v2.dx + v1.dy * v2.dy) / (l1 * l2)
-            let angle = acos(max(-1, min(1, cosine))) * 180 / .pi
-            if angle > 50 { corners += 1 }
-        }
-        return (1...3).contains(corners)
+        // Rises: finishes to the right of where it began, and higher.
+        guard last.x - first.x > size.width * 0.25,
+              last.y < first.y - size.height * 0.15
+        else { return false }
+
+        // The bottom of the stroke is the turn, and it has to be a real one.
+        guard let lowest = points.enumerated().max(by: { $0.element.y < $1.element.y })?.offset,
+              lowest > 0, lowest < points.count - 2,
+              angle(at: lowest, in: points) > 35
+        else { return false }
+
+        // A hurried hand shows a wobble or two; digits and zigzags show more.
+        let sharpCorners = (1..<(points.count - 1))
+            .filter { angle(at: $0, in: points) > 55 }
+            .count
+        return sharpCorners <= 3
+    }
+
+    /// Turn angle in degrees at `index`, over a one-point span either side.
+    private static func angle(at index: Int, in points: [CGPoint]) -> CGFloat {
+        guard index > 0, index < points.count - 1 else { return 0 }
+        let previous = points[index - 1]
+        let current = points[index]
+        let next = points[index + 1]
+        let v1 = CGVector(dx: current.x - previous.x, dy: current.y - previous.y)
+        let v2 = CGVector(dx: next.x - current.x, dy: next.y - current.y)
+        let l1 = sqrt(v1.dx * v1.dx + v1.dy * v1.dy)
+        let l2 = sqrt(v2.dx * v2.dx + v2.dy * v2.dy)
+        guard l1 > 0.01, l2 > 0.01 else { return 0 }
+        let cosine = (v1.dx * v2.dx + v1.dy * v2.dy) / (l1 * l2)
+        return acos(max(-1, min(1, cosine))) * 180 / .pi
     }
 
     // MARK: - Two-stroke gestures
@@ -106,16 +124,6 @@ enum MarkGestureClassifier {
               let minY = points.map(\.y).min(),
               let maxY = points.map(\.y).max() else { return .zero }
         return CGSize(width: maxX - minX, height: maxY - minY)
-    }
-
-    /// Net direction of the first / last third of the stroke.
-    private static func sweep(_ points: [CGPoint]) -> (first: CGVector, last: CGVector) {
-        let n = max(3, points.count / 3)
-        func vector(_ slice: ArraySlice<CGPoint>) -> CGVector {
-            guard let first = slice.first, let last = slice.last else { return .zero }
-            return CGVector(dx: last.x - first.x, dy: last.y - first.y)
-        }
-        return (vector(points.prefix(n)), vector(points.suffix(n)))
     }
 
     private static func isDiagonalSweep(_ points: [CGPoint]) -> Bool {

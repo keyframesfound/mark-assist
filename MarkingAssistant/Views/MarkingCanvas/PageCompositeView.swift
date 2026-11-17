@@ -242,7 +242,7 @@ struct PageCompositeView: View {
         notifyStateChange()
     }
 
-    /// The teacher wrote a number in a question's score box — Vision read it;
+    /// The teacher wrote a number beside a question's answer — Vision read it;
     /// that question takes the value outright. Unlike a tick, a written number
     /// may rewrite a mark the teacher already accepted: correcting "2" to "3"
     /// is the same gesture as writing it the first time.
@@ -250,12 +250,10 @@ struct PageCompositeView: View {
         _ value: Double,
         at normalized: CGPoint
     ) {
-        // The box names the question — never the ink's height on the page. A
-        // digit that sits low in a crowded margin still belongs to the box it
-        // was written in, even when the middle of the page says otherwise.
-        guard let box = scoreBoxes.first(where: { $0.contains(normalized) }),
-              let target = pageResults.first(where: { $0.questionRef == box.questionRef })
-        else { return }
+        // The score belongs to the question whose row it was written in — the
+        // same band rule ticks use. The red box makes that row obvious; a
+        // number written under the answer counts just the same.
+        guard let target = gestureTarget(at: normalized) else { return }
         guard MarkSettlement.applyWritten(value, to: target) != .ignored else { return }
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)

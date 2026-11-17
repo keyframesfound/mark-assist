@@ -644,11 +644,11 @@ struct MockMarkingProvider: AIMarkingProvider {
         studentName: String
     ) async throws -> MarkingOutput {
         // Simulated latency keeps the queue's progress, pause and resume
-        // observable in tests and demos. Long enough that a UI-test pause
-        // tap (delayed by the pulsing status animations) still lands while
-        // the first two jobs are in flight.
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        // observable in tests and demos. It is staggered per student on
+        // purpose: three identical sleeps finish together and the banner jumps
+        // straight from 0 of 3 to done, so partial progress is never visible.
         let seed = abs(studentName.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
+        try? await Task.sleep(nanoseconds: UInt64(2 + seed % 3) * 1_000_000_000)
         var results: [MarkedQuestion] = []
         for (index, spec) in rubric.enumerated() {
             let roll = (seed + index * 7) % 3
