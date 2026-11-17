@@ -16,7 +16,7 @@ enum MarkGestureClassifier {
 
     static func classify(strokes: [[CGPoint]]) -> Verdict {
         let cleaned = strokes
-            .map { resample($0, count: 24) }
+            .map { smoothed(resample($0, count: 24)) }
             .filter { $0.count >= 8 && boundingSize($0).width > 8 && boundingSize($0).height > 8 }
         guard !cleaned.isEmpty else { return .none }
 
@@ -59,7 +59,7 @@ enum MarkGestureClassifier {
         // The bottom of the stroke is the turn, and it has to be a real one.
         guard let lowest = points.enumerated().max(by: { $0.element.y < $1.element.y })?.offset,
               lowest > 0, lowest < points.count - 2,
-              angle(at: lowest, in: points) > 35
+              angle(at: lowest, in: points) > 30
         else { return false }
 
         // A hurried hand shows a wobble or two; digits and zigzags show more.
@@ -69,12 +69,16 @@ enum MarkGestureClassifier {
         return sharpCorners <= 3
     }
 
-    /// Turn angle in degrees at `index`, over a one-point span either side.
-    private static func angle(at index: Int, in points: [CGPoint]) -> CGFloat {
-        guard index > 0, index < points.count - 1 else { return 0 }
-        let previous = points[index - 1]
+    /// Turn angle in degrees at `index`, measured across `span` samples either
+    /// side. A single-sample span reads the jitter of a real Pencil stroke as a
+    /// corner, which is how a clean tick got rejected for wobbling.
+    private static func angle(at index: Int, in points: [CGPoint], span: Int = 2) -> CGFloat {
+        let before = max(0, index - span)
+        let after = min(points.count - 1, index + span)
+        guard before < index, index < after else { return 0 }
+        let previous = points[before]
         let current = points[index]
-        let next = points[index + 1]
+        let next = points[after]
         let v1 = CGVector(dx: current.x - previous.x, dy: current.y - previous.y)
         let v2 = CGVector(dx: next.x - current.x, dy: next.y - current.y)
         let l1 = sqrt(v1.dx * v1.dx + v1.dy * v1.dy)
@@ -103,19 +107,54 @@ enum MarkGestureClassifier {
 
     // MARK: - Geometry helpers
 
+    /// Uniform arc-length resampling. The old version dropped every Nth raw
+    /// point, so a quick flick with six samples failed the `>= 8` guard and was
+    /// silently not a tick, while a slow stroke kept hundreds of jittery
+    /// points that made the corner test arbitrary. Every stroke now arrives as
+    /// the same even polyline.
     private static func resample(_ raw: [CGPoint], count: Int) -> [CGPoint] {
         guard raw.count > 1 else { return raw }
-        var samples: [CGPoint] = []
-        let step = max(1, raw.count / count)
-        var index = 0
-        while index < raw.count {
-            samples.append(raw[index])
-            index += step
+        var cumulative: [CGFloat] = [0]
+        cumulative.reserveCapacity(raw.count)
+        for index in 1..<raw.count {
+            let dx = raw[index].x - raw[index - 1].x
+            let dy = raw[index].y - raw[index - 1].y
+            cumulative.append(cumulative[index - 1] + sqrt(dx * dx + dy * dy))
         }
-        if let last = raw.last, samples.last != last {
-            samples.append(last)
+        guard let total = cumulative.last, total > 0 else { return raw }
+
+        let steps = max(count, 16)
+        var samples: [CGPoint] = []
+        samples.reserveCapacity(steps + 1)
+        var segment = 1
+        for step in 0...steps {
+            let target = total * CGFloat(step) / CGFloat(steps)
+            while segment < raw.count - 1, cumulative[segment] < target { segment += 1 }
+            let start = cumulative[segment - 1]
+            let end = cumulative[segment]
+            let t = end > start ? min(max((target - start) / (end - start), 0), 1) : 0
+            let p0 = raw[segment - 1]
+            let p1 = raw[segment]
+            samples.append(CGPoint(
+                x: p0.x + (p1.x - p0.x) * t,
+                y: p0.y + (p1.y - p0.y) * t
+            ))
         }
         return samples
+    }
+
+    /// A light 1-2-1 pass: a Pencil stroke wobbles by a point or two, and the
+    /// corner test should see the shape, not the tremor.
+    private static func smoothed(_ points: [CGPoint]) -> [CGPoint] {
+        guard points.count > 4 else { return points }
+        var out = points
+        for index in 1..<(points.count - 1) {
+            out[index] = CGPoint(
+                x: (points[index - 1].x + points[index].x * 2 + points[index + 1].x) / 4,
+                y: (points[index - 1].y + points[index].y * 2 + points[index + 1].y) / 4
+            )
+        }
+        return out
     }
 
     private static func boundingSize(_ points: [CGPoint]) -> CGSize {

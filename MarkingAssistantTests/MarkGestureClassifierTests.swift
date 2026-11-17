@@ -32,6 +32,37 @@ final class MarkGestureClassifierTests: XCTestCase {
         XCTAssertEqual(MarkGestureClassifier.classify(strokes: [tickPath()]), .tick)
     }
 
+    /// A flick is a tick too: a fast Pencil stroke can carry five raw samples.
+    /// The old resampler kept them as five points and the classifier's
+    /// "at least eight points" guard threw the tick away.
+    func testAFastFlickWithFivePointsIsStillATick() {
+        let points = [
+            CGPoint(x: 0, y: 4),
+            CGPoint(x: 8, y: 26),
+            CGPoint(x: 20, y: 44),
+            CGPoint(x: 60, y: 10),
+            CGPoint(x: 96, y: -30),
+        ]
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [points]), .tick)
+    }
+
+    /// A Pencil stroke trembles. Jitter of a point or two is not a second
+    /// corner, and it must not turn a tick into plain ink.
+    func testATremblingTickIsStillATick() {
+        var points: [CGPoint] = []
+        for index in 0...20 {
+            let t = CGFloat(index) / 20
+            let jitter = CGFloat(index % 2 == 0 ? 1.2 : -1.2)
+            points.append(CGPoint(x: 8 * t + jitter, y: 26 * t + jitter))
+        }
+        for index in 1...20 {
+            let t = CGFloat(index) / 20
+            let jitter = CGFloat(index % 2 == 0 ? -1.4 : 1.4)
+            points.append(CGPoint(x: 8 + 110 * t + jitter, y: 26 - 74 * t + jitter))
+        }
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [points]), .tick)
+    }
+
     /// The ticks teachers actually draw in a marking pass: a very short
     /// opening hook, then a long rising arm. The old "first third must sweep
     /// down" rule rejected these — it was the reason one tick in three was

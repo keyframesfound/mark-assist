@@ -19,10 +19,25 @@ enum WrittenMarkRecognizer {
         var outOf: Double?
     }
 
+    /// Reads the group of strokes as a whole — "2/3" is three strokes — and
+    /// falls back to the newest stroke alone when the group is too sprawling
+    /// to be one number. Without that fallback, a tick the classifier missed
+    /// earlier in the row sat in the group and made the digit beside it
+    /// unreadable.
     static func recognize(_ strokes: [[CGPoint]]) async -> Candidate? {
-        guard isCompactCluster(strokes),
-              let cgImage = render(strokes)?.cgImage else { return nil }
-        return await withCheckedContinuation { continuation in
+        var groups: [[[CGPoint]]] = []
+        if isCompactCluster(strokes) { groups.append(strokes) }
+        if let newest = strokes.last { groups.append([newest]) }
+
+        for group in groups where isCompactCluster(group) {
+            guard let cgImage = render(group)?.cgImage else { continue }
+            if let candidate = await read(cgImage) { return candidate }
+        }
+        return nil
+    }
+
+    private static func read(_ cgImage: CGImage) async -> Candidate? {
+        await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 // Both engines, then pick: fractions ("2/3") are the most
                 // specific form, and .fast reads lone digits more willingly

@@ -288,10 +288,22 @@ struct CanvasPageView: UIViewRepresentable {
         /// quiet period, unlike gestures which fire per mark.
         private var numberStrokes: [[CGPoint]] = []
         private var numberWorkItem: DispatchWorkItem?
-        /// Strokes already handed to the gesture/number readers. Keeps the
-        /// pause-triggered harvest from reading the same stroke twice.
+        /// Strokes already handed to the gesture/number readers, plus how far
+        /// the newest stroke had been drawn at that moment. Tracking the growth
+        /// (not just the count) is what lets a stroke be re-read after a pause
+        /// in the middle of it — a pen that hesitates while writing "2" used to
+        /// latch the half-drawn stroke as "already harvested", so the finished
+        /// digit was never looked at. That was the tick that sometimes did not
+        /// register and the score that sometimes vanished.
         private var harvestedStrokeCount = 0
+        private var harvestedTailPoints = -1
         private var harvestWorkItem: DispatchWorkItem?
+        /// When the ink last changed. Quiet time, not the tool callbacks, is
+        /// how a stroke is known to be finished: `canvasViewDidEndUsingTool`
+        /// fires for a Pencil but not always for a mouse or an interrupted
+        /// stroke.
+        private var lastInkChangeAt = Date.distantPast
+        private static let quietInterval: TimeInterval = 0.9
 
         init(
             onDrawingChanged: @escaping (Data) -> Void,
@@ -313,6 +325,7 @@ struct CanvasPageView: UIViewRepresentable {
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             let count = canvasView.drawing.strokes.count
+            lastInkChangeAt = Date()
             if count < previousStrokeCount || count < settledStrokeCount {
                 // Erasing (or undo) resets the pending gesture and any
                 // half-written number.
@@ -322,25 +335,30 @@ struct CanvasPageView: UIViewRepresentable {
                 numberWorkItem?.cancel()
                 settledStrokeCount = count
                 harvestedStrokeCount = count
+                harvestedTailPoints = -1
             }
             previousStrokeCount = count
             scheduleSave(of: canvasView)
             // PencilKit reports the stroke growing but not always that it has
-            // lifted, so a pause is the second, reliable "stroke finished"
+            // lifted, so quiet time is the second, reliable "stroke finished"
             // signal. Without it a tick could sit unread on the page.
             scheduleHarvest(of: canvasView)
         }
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             isInking = true
+            NSLog("MARK-BEGIN")
             // Undo/redo follows the canvas the teacher is actually writing on.
             controller?.canvas = canvasView
         }
 
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             isInking = false
+            NSLog("MARK-END strokes=%d", canvasView.drawing.strokes.count)
             harvestWorkItem?.cancel()
-            harvestLastStroke(in: canvasView)
+            // A finished stroke has always grown since any mid-stroke pause
+            // harvest, so this reads it and decides straight away.
+            harvestLastStroke(in: canvasView, penLifted: true)
         }
 
         // MARK: Persisting ink
@@ -375,15 +393,19 @@ struct CanvasPageView: UIViewRepresentable {
 
         /// Reads the newest stroke once the pen stops moving. This is the
         /// backstop for the tool's end callback, which mouse input on the Mac
-        /// and a interrupted stroke can both skip.
+        /// and an interrupted stroke can both skip. It fires short of the
+        /// quiet threshold on purpose: the decision waits for quiet, the
+        /// *reading* does not, so a pause mid-glyph is followed up by the next
+        /// harvest instead of being the last word on the stroke.
         private func scheduleHarvest(of canvasView: PKCanvasView) {
             harvestWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self, weak canvasView] in
                 guard let self, let canvasView else { return }
-                self.harvestLastStroke(in: canvasView)
+                let quiet = Date().timeIntervalSince(self.lastInkChangeAt)
+                self.harvestLastStroke(in: canvasView, penLifted: quiet >= Self.quietInterval)
             }
             harvestWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
         }
 
         // MARK: Cross-canvas ink
@@ -431,6 +453,7 @@ struct CanvasPageView: UIViewRepresentable {
             previousStrokeCount = drawing.strokes.count
             settledStrokeCount = drawing.strokes.count
             harvestedStrokeCount = drawing.strokes.count
+            harvestedTailPoints = -1
         }
 
         /// Called once the canvas has loaded its page drawing: everything in
@@ -440,6 +463,7 @@ struct CanvasPageView: UIViewRepresentable {
             previousStrokeCount = canvas.drawing.strokes.count
             settledStrokeCount = previousStrokeCount
             harvestedStrokeCount = previousStrokeCount
+            harvestedTailPoints = -1
         }
 
         // MARK: Tick / cross gesture watch
@@ -450,18 +474,37 @@ struct CanvasPageView: UIViewRepresentable {
         /// drawing stays smooth, and a tick settles the instant the pen lifts.
         /// That is what makes three quick ticks count as three marks instead
         /// of collapsing into one batched (and often unreadable) gesture.
-        private func harvestLastStroke(in canvasView: PKCanvasView) {
+        ///
+        /// The newest stroke is re-read every time it grows. A stroke paused
+        /// halfway (the top of a "2", the short arm of a tick) is not the
+        /// finished glyph, and treating it as read was how ink went missing.
+        private func harvestLastStroke(in canvasView: PKCanvasView, penLifted: Bool) {
             let strokes = canvasView.drawing.strokes
-            guard strokes.count > max(settledStrokeCount, harvestedStrokeCount) else { return }
+            let tailPoints = strokes.last?.path.count ?? 0
+            NSLog(
+                "MARK-HARVEST strokes=%d settled=%d harvested=%d tail=%d pending=%d",
+                strokes.count, settledStrokeCount, harvestedStrokeCount, tailPoints, pendingStrokes.count
+            )
+            guard InkHarvest.shouldReRead(
+                strokes: strokes.count,
+                tailPoints: tailPoints,
+                settledStrokes: settledStrokeCount,
+                harvestedStrokes: harvestedStrokeCount,
+                harvestedTailPoints: harvestedTailPoints
+            ) else { return }
             harvestedStrokeCount = strokes.count
-            let fresh = strokes.suffix(strokes.count - settledStrokeCount)
+            harvestedTailPoints = tailPoints
+
+            let fresh = strokes.suffix(max(strokes.count - settledStrokeCount, 1))
             pendingStrokes = fresh
                 .map { $0.path.interpolatedPoints(by: .distance(4)).map(\.location) }
                 .filter { $0.count > 4 }
             numberStrokes = pendingStrokes
             guard let newest = pendingStrokes.last else { return }
 
-            if MarkGestureClassifier.classify(strokes: [newest]) == .tick {
+            // A tick counts the moment the pen leaves the page. Mid-stroke it
+            // is just a line — the opening arm of a "2" looks exactly like it.
+            if penLifted, MarkGestureClassifier.classify(strokes: [newest]) == .tick {
                 pendingStrokes.removeAll()
                 gestureWorkItem?.cancel()
                 numberStrokes.removeAll()
@@ -470,8 +513,8 @@ struct CanvasPageView: UIViewRepresentable {
                 return
             }
 
-            scheduleGestureEvaluation()
-            scheduleNumberEvaluation()
+            scheduleGestureEvaluation(penLifted: penLifted)
+            scheduleNumberEvaluation(penLifted: penLifted)
         }
 
         private func settle(
@@ -489,10 +532,20 @@ struct CanvasPageView: UIViewRepresentable {
             onMarkGesture(verdict, normalized, bounds)
         }
 
-        private func scheduleGestureEvaluation() {
+        private func scheduleGestureEvaluation(penLifted: Bool, attempt: Int = 0) {
             gestureWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
+                // Still writing — the stroke is not a mark yet, and judging a
+                // half-drawn one is how a digit got settled as a tick. Wait for
+                // quiet, but never drop the decision: a tick that has been
+                // lifted and then ignored is exactly what the teacher reports
+                // as "it didn't register".
+                if !penLifted, attempt < 6,
+                   Date().timeIntervalSince(self.lastInkChangeAt) < Self.quietInterval {
+                    self.scheduleGestureEvaluation(penLifted: penLifted, attempt: attempt + 1)
+                    return
+                }
                 let strokes = pendingStrokes
                 guard !strokes.isEmpty, let canvas else { return }
                 let verdict = MarkGestureClassifier.classify(strokes: strokes)
@@ -522,10 +575,18 @@ struct CanvasPageView: UIViewRepresentable {
         /// of the page's score boxes. A number anywhere else is annotation:
         /// the recogniser is not even asked, so a scribbled "3" beside a
         /// worked line can never silently award three marks.
-        private func scheduleNumberEvaluation() {
+        private func scheduleNumberEvaluation(penLifted: Bool, attempt: Int = 0) {
             numberWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self, let canvas else { return }
+                // The number is read only once the pen has stopped: "1" then
+                // "0" is 10, and half of it is not a mark. Never dropped,
+                // though — a score that was written should be read.
+                if !penLifted, attempt < 6,
+                   Date().timeIntervalSince(self.lastInkChangeAt) < Self.quietInterval {
+                    self.scheduleNumberEvaluation(penLifted: penLifted, attempt: attempt + 1)
+                    return
+                }
                 let strokes = numberStrokes
                 guard !strokes.isEmpty else { return }
                 let bounds = canvas.bounds.size
@@ -546,7 +607,7 @@ struct CanvasPageView: UIViewRepresentable {
                         // More ink arrived while recognizing — a longer
                         // number is being written; the next quiet period
                         // re-reads it whole.
-                        guard self.numberStrokes.count == strokes.count else { return }
+                        guard self.numberStrokes == strokes else { return }
                         self.numberStrokes.removeAll()
                         self.settledStrokeCount = canvas.drawing.strokes.count
                         NSLog("MARK-WRITTEN value=%.0f", candidate.mark)
@@ -636,5 +697,25 @@ final class CanvasWindowView: UIView {
             x: bounds.midX,
             y: scaledHeight / 2 - CGFloat(top) * scaledHeight
         )
+    }
+}
+
+/// Whether freshly reported ink is worth another look.
+///
+/// Two ways ink is new: a stroke landed since the last settled decision, or the
+/// newest stroke grew. The second is the one that used to be missed — a pause
+/// in the middle of a "2" read the half-drawn stroke, marked it as read, and
+/// then ignored the finished digit entirely. That is why a tick or a written
+/// score registered "sometimes".
+enum InkHarvest {
+    static func shouldReRead(
+        strokes: Int,
+        tailPoints: Int,
+        settledStrokes: Int,
+        harvestedStrokes: Int,
+        harvestedTailPoints: Int
+    ) -> Bool {
+        guard strokes > settledStrokes else { return false }
+        return strokes > harvestedStrokes || tailPoints > harvestedTailPoints
     }
 }
