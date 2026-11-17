@@ -281,6 +281,113 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         }
     }
 
+    private struct RegionResponse: Decodable {
+        struct Box: Decodable {
+            let x: Double
+            let y: Double
+            let w: Double
+            let h: Double
+        }
+
+        struct Item: Decodable {
+            let questionRef: String
+            let questionBox: Box
+            let answerBox: Box
+
+            enum CodingKeys: String, CodingKey {
+                case questionRef = "question_ref"
+                case questionBox = "question_box"
+                case answerBox = "answer_box"
+            }
+        }
+
+        let regions: [Item]
+    }
+
+    /// Job 4: where each question and its answer space sit on one page.
+    ///
+    /// The on-device OCR geometry could only guess the answer area from the
+    /// printed question number. A vision model sees the actual layout, so both
+    /// marking modes crop and anchor from its boxes first — OCR remains the
+    /// fallback when a box is missing or implausible.
+    func detectQuestionRegions(
+        page: PagePayload,
+        pageIndex: Int,
+        questionRefs: [String]
+    ) async throws -> QuestionRegionSet {
+        let system = """
+        You locate questions and answer spaces on one scanned worksheet page. You are precise \
+        about page geometry. Return STRICT JSON only, with no prose.
+        """
+        let user = """
+        PAGE INDEX: \(pageIndex)
+        QUESTION REFERENCES ON THIS PAGE: \(questionRefs.joined(separator: ", "))
+
+        For every reference that is actually printed on this page, return:
+        - question_box: the printed question number and its text, tightly bounded.
+        - answer_box: the area where the student's handwritten answer for that question is, \
+        or where it would be if blank. Include the working and the final answer, but never the \
+        printed question text or a neighbouring question's answer.
+
+        Boxes are normalized 0–1 with a top-left origin: \
+        {"x":0.08,"y":0.12,"w":0.84,"h":0.05}. Coordinates must describe this page image \
+        exactly. Omit references that are not on this page, and never invent a box for a \
+        question you cannot see.
+
+        Return exactly:
+        {"regions":[{"question_ref":"1(a)","question_box":{"x":0.08,"y":0.12,"w":0.84,"h":0.05},\
+        "answer_box":{"x":0.10,"y":0.18,"w":0.60,"h":0.06}}]}
+
+        OCR COORDINATE MAP (may be incomplete):
+        \(MarkingPayload.ocrMap(for: [page]))
+        """
+
+        let content: String
+        do {
+            content = try await chat(system: system, user: user, images: [page], maxTokens: 8192)
+        } catch ProviderError.badJSON {
+            content = try await chat(system: system, user: user, images: [page], maxTokens: 8192)
+        }
+
+        let decoded: RegionResponse
+        do {
+            decoded = try decode(RegionResponse.self, from: content)
+        } catch ProviderError.badJSON {
+            // One clean retry: truncation is usually a sampling accident.
+            let retry = try await chat(system: system, user: user, images: [page], maxTokens: 8192)
+            decoded = try decode(RegionResponse.self, from: retry)
+        }
+
+        let wanted = Set(questionRefs)
+        let regions = decoded.regions.compactMap { item -> QuestionRegion? in
+            guard wanted.contains(item.questionRef) else { return nil }
+            let questionBox = NormalizedBox(
+                x: item.questionBox.x,
+                y: item.questionBox.y,
+                w: item.questionBox.w,
+                h: item.questionBox.h
+            )
+            let answerBox = NormalizedBox(
+                x: item.answerBox.x,
+                y: item.answerBox.y,
+                w: item.answerBox.w,
+                h: item.answerBox.h
+            )
+            guard questionBox.isPlausible, answerBox.isPlausible else { return nil }
+            return QuestionRegion(
+                questionRef: item.questionRef,
+                questionBox: questionBox.clamped(),
+                answerBox: answerBox.clamped()
+            )
+        }
+        return QuestionRegionSet(
+            version: QuestionRegionSet.currentVersion,
+            pageIndex: pageIndex,
+            refsSignature: QuestionRegionSet.signature(for: questionRefs),
+            regions: regions
+        )
+    }
+
     /// Job 3: distil uploaded past marking schemes into a reusable Markdown
     /// brief the marker follows alongside the teacher's instructions.
     func guidanceFromReferences(text: String, images: [PagePayload]) async throws -> String {

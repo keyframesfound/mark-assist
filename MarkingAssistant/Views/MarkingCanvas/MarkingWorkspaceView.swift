@@ -62,6 +62,9 @@ struct MarkingWorkspaceView: View {
     @State private var switchDirection: Edge = .trailing
     @State private var visiblePage = 0
     @State private var zoomPercent = 100
+    /// Feed magnification: the answer crops and their marks grow, the rest of
+    /// the feed keeps its own scroll.
+    @State private var feedZoom: CGFloat = 1
     /// The workspace collapses the sidebar for full paper width (Goodnotes
     /// behaviour) and restores it on the way back.
     @State private var sidebarWasVisible = false
@@ -108,6 +111,14 @@ struct MarkingWorkspaceView: View {
     private var feedSpec: QuestionSpec? {
         guard let feedRef else { return sortedSpecs.first }
         return sortedSpecs.first { $0.questionRef == feedRef } ?? sortedSpecs.first
+    }
+
+    /// 0-based position of the visible section, for the toolbar's pager.
+    private var feedIndex: Int {
+        guard let spec = feedSpec,
+              let index = sortedSpecs.firstIndex(where: { $0.id == spec.id })
+        else { return 0 }
+        return index
     }
 
     /// What the whole-paper canvas shows.
@@ -555,6 +566,7 @@ struct MarkingWorkspaceView: View {
                         students: students,
                         specs: sortedSpecs,
                         controller: controller,
+                        zoom: feedZoom,
                         currentRef: $feedRef,
                         jump: $feedJump,
                         onStateChange: { submission in
@@ -648,14 +660,33 @@ struct MarkingWorkspaceView: View {
     private var toolStrip: some View {
         MarkingToolBar(
             controller: controller,
-            pageCount: max(reviewPages.count, 1),
-            visiblePage: visiblePage,
-            zoomPercent: zoomPercent,
-            onGotoPage: { controller.pageCommands?.scrollToPage($0) },
+            pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
+            visiblePage: feedsQuestions ? feedIndex : visiblePage,
+            zoomPercent: feedsQuestions ? Int((feedZoom * 100).rounded()) : zoomPercent,
+            onGotoPage: { index in
+                if feedsQuestions {
+                    jumpToFeedIndex(index)
+                } else {
+                    controller.pageCommands?.scrollToPage(index)
+                }
+            },
+            onZoomIn: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = min(2.5, feedZoom * 1.25) } } : nil,
+            onZoomOut: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = max(1, feedZoom / 1.25) } } : nil,
             bookmarksEnabled: !feedsQuestions,
-            showsNavigation: !feedsQuestions
+            showsNavigation: true
         )
         .padding(.bottom, 8)
+    }
+
+    private func jumpToFeedIndex(_ index: Int) {
+        guard sortedSpecs.indices.contains(index) else { return }
+        MAHaptic.fire(.light)
+        feedJump = FeedJump(
+            ref: sortedSpecs[index].questionRef,
+            studentID: nil,
+            markID: nil,
+            token: (feedJump?.token ?? 0) + 1
+        )
     }
 
     // MARK: Sidebar data
@@ -778,11 +809,37 @@ struct MarkingWorkspaceView: View {
 
 
     /// Re-anchors this student's stored results against the OCR ground truth
-    /// — repairs marks the AI dropped on the wrong page or in empty space.
+    /// — repairs marks the AI dropped on the wrong page or in empty space —
+    /// then sharpens them with the vision pass's answer boxes.
     private func reanchorCurrent() {
         guard reanchoredSubmissions.insert(current.id).inserted else { return }
         let submission = current
-        Task { AnchorPlacementService.repairAnchors(for: submission) }
+        let refs = sortedSpecs.map(\.questionRef)
+        Task {
+            AnchorPlacementService.repairAnchors(for: submission)
+            await refineAnchorsWithRegions(for: submission, refs: refs)
+        }
+    }
+
+    /// Asks the region store for this paper's boxes (cached or fresh) and
+    /// moves any mark that the model's answer box says is in the wrong place.
+    private func refineAnchorsWithRegions(for submission: Submission, refs: [String]) async {
+        guard !refs.isEmpty, !submission.results.isEmpty else { return }
+        var byPage: [Int: [String: QuestionRegion]] = [:]
+        for page in submission.pages {
+            if let regions = await PageRegionStore.shared.regions(
+                pageID: page.id,
+                pageIndex: page.pageIndex,
+                imageRelativePath: page.imageRelativePath,
+                refs: refs
+            ) {
+                byPage[page.pageIndex] = regions
+            }
+        }
+        guard !byPage.isEmpty else { return }
+        if QuestionRegionAnchoring.apply(byPage, to: submission) {
+            refreshSubmissionStatus(for: submission)
+        }
     }
 
     /// One-tap accept for every high-confidence suggestion — still just

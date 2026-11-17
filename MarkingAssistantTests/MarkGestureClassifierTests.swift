@@ -1,0 +1,81 @@
+import XCTest
+@testable import MarkingAssistant
+
+/// Tick recognition is what turns ink into a score, so the common shapes are
+/// pinned down: a one-stroke tick, a V drawn in two strokes, a cross, and the
+/// fact that a line which is neither stays plain ink.
+final class MarkGestureClassifierTests: XCTestCase {
+    private func tickPath() -> [CGPoint] {
+        var points: [CGPoint] = []
+        for index in 0...12 {
+            let t = CGFloat(index) / 12
+            points.append(CGPoint(x: 40 * t, y: 50 * t))
+        }
+        for index in 1...12 {
+            let t = CGFloat(index) / 12
+            points.append(CGPoint(x: 40 + 60 * t, y: 50 - 90 * t))
+        }
+        return points
+    }
+
+    private func straight(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
+        (0...12).map { index in
+            let t = CGFloat(index) / 12
+            return CGPoint(
+                x: start.x + (end.x - start.x) * t,
+                y: start.y + (end.y - start.y) * t
+            )
+        }
+    }
+
+    func testOneStrokeTickIsATick() {
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [tickPath()]), .tick)
+    }
+
+    func testEachQuickTickCountsOnItsOwn() {
+        // The coordinator settles single-stroke ticks immediately, so three
+        // ticks drawn quickly are three classifications, not one batch.
+        let tick = tickPath()
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [tick]), .tick)
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [tick]), .tick)
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [tick]), .tick)
+    }
+
+    func testVShapedTwoStrokeTickIsOneTick() {
+        let a = straight(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 45, y: 60))
+        let b = straight(from: CGPoint(x: 45, y: 60), to: CGPoint(x: 110, y: -10))
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [a, b]), .tick)
+    }
+
+    func testCrossIsACross() {
+        let a = straight(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 100, y: 100))
+        let b = straight(from: CGPoint(x: 10, y: 100), to: CGPoint(x: 100, y: 10))
+        XCTAssertEqual(MarkGestureClassifier.classify(strokes: [a, b]), .cross)
+    }
+
+    func testAStraightLineIsNotAMark() {
+        XCTAssertEqual(
+            MarkGestureClassifier.classify(strokes: [straight(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 80, y: 80))]),
+            .none
+        )
+    }
+
+    func testLargeHandwrittenScoreIsStillRead() {
+        // A quickly written "2" beside a big answer. The old gates rejected
+        // anything above 240 x 170 points, which is why scores were missed.
+        var points: [CGPoint] = []
+        for index in 0...30 {
+            let t = CGFloat(index) / 30
+            points.append(CGPoint(x: 20 + 180 * t, y: 30 + 260 * sin(t * .pi)))
+        }
+        XCTAssertTrue(WrittenMarkRecognizer.isCompactCluster([points]))
+    }
+
+    func testAWideLineIsNotAScore() {
+        let line = straight(from: CGPoint(x: 0, y: 50), to: CGPoint(x: 700, y: 50))
+        XCTAssertFalse(
+            WrittenMarkRecognizer.isCompactCluster([line]),
+            "A 700-point underline must never be read as a number"
+        )
+    }
+}

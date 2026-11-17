@@ -26,6 +26,40 @@ enum CropBandCalculator {
     /// label line sits unusually high.
     static let maxLead = 0.30
 
+    /// A band drawn from the vision model's boxes: from the printed question
+    /// number down to the end of the student's answer. The next printed
+    /// question on the same page caps it, so a generous box can never swallow
+    /// the following answer.
+    static func band(
+        for region: QuestionRegion,
+        nextQuestionTop: Double?
+    ) -> CropBand {
+        let top = max(
+            min(region.questionBox.minY, region.answerBox.minY) - labelPadding,
+            0.005
+        )
+        let answerBottom = max(region.answerBox.maxY, region.questionBox.maxY)
+        let hardStop = (nextQuestionTop ?? 1) - 0.004
+        let bottom = min(answerBottom + answerClearance, hardStop)
+        return CropBand(
+            top: min(top, bottom - 0.01),
+            bottom: max(bottom, top + 0.01),
+            sawLabel: true
+        )
+    }
+
+    /// The next question printed below `ref` on the same page, if any.
+    static func nextQuestionTop(
+        for ref: String,
+        in regions: [QuestionRegion]
+    ) -> Double? {
+        guard let own = regions.first(where: { $0.questionRef == ref }) else { return nil }
+        return regions
+            .filter { $0.questionRef != ref && $0.questionBox.minY > own.questionBox.minY + 0.001 }
+            .map(\.questionBox.minY)
+            .min()
+    }
+
     /// - Parameters:
     ///   - ref: the question's ref, e.g. `"1(b)"`.
     ///   - anchorY: where this student's answer to the question ends.

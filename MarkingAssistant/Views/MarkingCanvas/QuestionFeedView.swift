@@ -22,6 +22,7 @@ struct QuestionFeedView: View {
     let students: [Submission]
     let specs: [QuestionSpec]
     let controller: CanvasToolController
+    var zoom: CGFloat = 1
     @Binding var currentRef: String?
     @Binding var jump: FeedJump?
     let onStateChange: (Submission) -> Void
@@ -48,7 +49,7 @@ struct QuestionFeedView: View {
             scroll
         }
         .background(MAColor.surface)
-        .task(id: prepareKey) { await prepareBands() }
+        .task(id: prepareKey) { await prepareFeed() }
         .onAppear {
             // Fingers scroll the feed until a tool is picked, exactly like
             // the Full Paper screen. No crop has been inked yet, so undo must
@@ -244,6 +245,7 @@ struct QuestionFeedView: View {
             flashToken: isFlashed ? flashToken : 0,
             flashedMarkID: isFlashed ? flashedMarkID : nil,
             controller: controller,
+            zoom: zoom,
             onInkChanged: { onMarkMoved(student) },
             onMarkGesture: { verdict, point in
                 applyGesture(verdict, at: point, to: student, result: results.first)
@@ -268,14 +270,8 @@ struct QuestionFeedView: View {
         guard let result else { return }
         switch verdict {
         case .tick:
-            switch MarkSettlement.applyTick(to: result) {
-            case .declinedSuggestion, .crossedOut:
-                MAHaptic.fire(.warning)
-            case .ignored:
-                return
-            default:
-                MAHaptic.fire(.success)
-            }
+            guard MarkSettlement.applyTick(to: result) != .ignored else { return }
+            MAHaptic.fire(.success)
         case .cross:
             MarkSettlement.applyCross(to: result)
             MAHaptic.fire(.warning)
@@ -358,6 +354,70 @@ struct QuestionFeedView: View {
         "\(students.count)|\(specs.map(\.questionRef).joined(separator: ","))"
     }
 
+    /// Frames the feed in two passes: OCR immediately, then the vision boxes
+    /// as they arrive. The first pass is what the teacher sees on open; the
+    /// second sharpens every crop without blocking the screen.
+    private func prepareFeed() async {
+        let refs = specs.map(\.questionRef)
+        let cached = await loadRegions(refs: refs, onlyCached: true)
+        await prepareBands(regions: cached)
+
+        let complete = await loadRegions(refs: refs, onlyCached: false)
+        guard complete != cached else { return }
+        await prepareBands(regions: complete)
+    }
+
+    /// Cached boxes for every page, or — on the second pass — a bounded
+    /// detection run for the pages that have none yet.
+    private func loadRegions(
+        refs: [String],
+        onlyCached: Bool
+    ) async -> [String: [String: QuestionRegion]] {
+        var result: [String: [String: QuestionRegion]] = [:]
+        var pending: [(key: String, pageID: UUID, pageIndex: Int, image: String)] = []
+
+        for student in students {
+            for page in student.pages {
+                let key = pageKey(student, page.pageIndex)
+                if let regions = await PageRegionStore.shared.cachedRegions(
+                    pageID: page.id,
+                    refs: refs
+                ) {
+                    result[key] = regions
+                } else if !onlyCached {
+                    pending.append((key, page.id, page.pageIndex, page.imageRelativePath))
+                }
+            }
+        }
+
+        guard !onlyCached, !pending.isEmpty else { return result }
+
+        // Three at a time: a class of thirty pages should not put thirty
+        // vision requests on the wire at once.
+        var index = 0
+        while index < pending.count {
+            let batch = Array(pending[index..<min(index + 3, pending.count)])
+            index += batch.count
+            await withTaskGroup(of: (String, [String: QuestionRegion]?).self) { group in
+                for item in batch {
+                    group.addTask {
+                        let regions = await PageRegionStore.shared.regions(
+                            pageID: item.pageID,
+                            pageIndex: item.pageIndex,
+                            imageRelativePath: item.image,
+                            refs: refs
+                        )
+                        return (item.key, regions)
+                    }
+                }
+                for await (key, regions) in group {
+                    if let regions { result[key] = regions }
+                }
+            }
+        }
+        return result
+    }
+
     /// Frames every band, starting with the section on screen.
     ///
     /// Anchors are repaired first (marks the AI dropped in empty space would
@@ -370,10 +430,22 @@ struct QuestionFeedView: View {
     /// script prints the question's number tells us how far their page is
     /// shifted. A student who left the question blank therefore gets the same
     /// row of the page as their classmates — their answer space, empty —
-    /// instead of a crop framed around a guessed spot.
-    private func prepareBands() async {
+    /// instead of a crop framed around a guessed spot. When the vision pass
+    /// has boxes for the page, those take precedence.
+    private func prepareBands(
+        regions: [String: [String: QuestionRegion]]
+    ) async {
         for student in students {
             AnchorPlacementService.repairAnchors(for: student)
+            var byPage: [Int: [String: QuestionRegion]] = [:]
+            for page in student.pages {
+                if let pageRegions = regions[pageKey(student, page.pageIndex)] {
+                    byPage[page.pageIndex] = pageRegions
+                }
+            }
+            if QuestionRegionAnchoring.apply(byPage, to: student) {
+                onMarkMoved(student)
+            }
         }
 
         // One OCR read per page, shared by every question printed on it.
@@ -420,7 +492,7 @@ struct QuestionFeedView: View {
             // class-wide scroll feel unstable.
             var section: [(key: String, band: CropBand)] = []
             for student in students {
-                guard page(for: student, spec: spec) != nil else { continue }
+                guard let page = page(for: student, spec: spec) else { continue }
                 let paperBlocks = blocks(student, spec)
                 let paperShift = shift(for: student, spec, paperBlocks)
                 let result = student.results.first { $0.questionRef == spec.questionRef }
@@ -437,12 +509,25 @@ struct QuestionFeedView: View {
                             ?? (referenceAnchor[sibling.questionRef] ?? sibling.anchorY) + paperShift
                     }
 
-                let band = CropBandCalculator.band(
-                    for: spec.questionRef,
-                    anchorY: anchorY,
-                    otherAnchorsOnPage: siblings,
-                    blocks: paperBlocks
-                )
+                let pageRegions = regions[pageKey(student, page.pageIndex)]
+                let pageRegionList: [QuestionRegion] = pageRegions.map { Array($0.values) } ?? []
+                let band: CropBand
+                if let region = pageRegions?[spec.questionRef] {
+                    band = CropBandCalculator.band(
+                        for: region,
+                        nextQuestionTop: CropBandCalculator.nextQuestionTop(
+                            for: spec.questionRef,
+                            in: pageRegionList
+                        )
+                    )
+                } else {
+                    band = CropBandCalculator.band(
+                        for: spec.questionRef,
+                        anchorY: anchorY,
+                        otherAnchorsOnPage: siblings,
+                        blocks: paperBlocks
+                    )
+                }
                 section.append((bandKey(student, spec), band))
             }
             guard !section.isEmpty else { continue }

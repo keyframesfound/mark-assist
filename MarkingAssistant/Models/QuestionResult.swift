@@ -37,6 +37,9 @@ final class QuestionResult {
     /// stay open to further ink — more ticks keep counting up — while
     /// button-settled ones leave drawn marks as plain annotations.
     var markedByHand: Bool
+    /// The mark came from a number the teacher wrote, not from ticks. A
+    /// written score is final: later ticks beside it are annotation only.
+    var markedByNumber: Bool = false
 
     var submission: Submission?
 
@@ -86,5 +89,6 @@ final class QuestionResult {
         self.finalMark = finalMark
         self.teacherFeedback = teacherFeedback
         self.markedByHand = false
+        self.markedByNumber = false
     }
 }

@@ -101,20 +101,21 @@ enum WrittenMarkRecognizer {
 
     // MARK: Gating
 
-    /// A written mark is a small, roughly square cluster of a few strokes.
-    /// Wide lines of prose or tall marginalia never qualify, so ordinary
-    /// annotation ink never gets read as a score.
+    /// A written mark is a small cluster of a few strokes. The gates are
+    /// deliberately wide: a score written quickly and large beside an answer
+    /// is still a score, and rejecting it because it is 300 points tall was
+    /// the main reason handwriting appeared to be ignored.
     static func isCompactCluster(_ strokes: [[CGPoint]]) -> Bool {
-        guard (1...5).contains(strokes.count) else { return false }
+        guard (1...6).contains(strokes.count) else { return false }
         let all = strokes.flatMap { $0 }
         guard all.count > 4,
               let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
               let minY = all.map(\.y).min(), let maxY = all.map(\.y).max() else { return false }
         let width = maxX - minX
         let height = maxY - minY
-        guard width >= 10, height >= 14, width <= 240, height <= 170 else { return false }
+        guard width >= 8, height >= 10, width <= 500, height <= 500 else { return false }
         let ratio = width / max(height, 1)
-        return ratio > 0.25 && ratio < 3.4
+        return ratio > 0.2 && ratio < 5
     }
 
     // MARK: Rendering

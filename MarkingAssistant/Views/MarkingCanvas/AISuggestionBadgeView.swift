@@ -44,7 +44,6 @@ struct AISuggestionBadgeView: View {
     /// Measured badge width — the mark hangs off the answer's right edge by
     /// its leading edge, so the tick never lands on the student's writing.
     @State private var contentWidth: CGFloat = 0
-    @State private var globalFrame: CGRect = .zero
     @State private var isDragging = false
 
     private var isSuggested: Bool { result.state == .suggested }
@@ -86,13 +85,12 @@ struct AISuggestionBadgeView: View {
         }
         .fixedSize()
         .background {
+            // Width only. Reading the frame in the global space on every
+            // scroll made every badge update every frame, which is what made
+            // the feed drag; the decision overlay now uses the tap location.
             GeometryReader { proxy in
                 Color.clear
                     .preference(key: BadgeWidthKey.self, value: proxy.size.width)
-                    .onAppear { globalFrame = proxy.frame(in: .global) }
-                    .onChange(of: proxy.frame(in: .global)) { _, newValue in
-                        globalFrame = newValue
-                    }
             }
         }
         .onPreferenceChange(BadgeWidthKey.self) { contentWidth = $0 }
@@ -105,11 +103,12 @@ struct AISuggestionBadgeView: View {
     }
 
     /// A crop asks the screen for the decision card instead of drawing its
-    /// own: a band is too thin to hold a popover.
-    private func requestDecision() {
+    /// own: a band is too thin to hold a popover. The anchor is the tap point
+    /// in screen space — no live frame measurement needed.
+    private func requestDecision(at point: CGPoint) {
         guard externalDecision, !isDragging else { return }
         MAHaptic.fire(.light)
-        onRequestDecision?(globalFrame)
+        onRequestDecision?(CGRect(x: point.x, y: point.y, width: 1, height: 1))
     }
 
     /// Press, then drag: a long press takes the touch away from the feed's
@@ -182,14 +181,14 @@ struct AISuggestionBadgeView: View {
         return min(max(raw, margin), pageHeight - margin)
     }
 
-    private func handleTap() {
+    private func handleTap(at point: CGPoint) {
         guard isSuggested else { return }
         withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
             isExpanded.toggle()
         }
     }
 
-    private func handleSettledTap() {
+    private func handleSettledTap(at point: CGPoint) {
         MAHaptic.fire(.light)
         withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
             isExpanded.toggle()
@@ -200,6 +199,7 @@ struct AISuggestionBadgeView: View {
         result.finalMark = result.aiMark
         result.teacherFeedback = result.aiFeedback
         result.state = .confirmed
+        result.markedByNumber = false
         MAHaptic.fire(.success)
         collapse(withPulse: true)
         onStateChange()
@@ -209,6 +209,7 @@ struct AISuggestionBadgeView: View {
         // Declining the suggestion leaves the mark undecided — the teacher's
         // ink sets it. It must not become an automatic zero.
         result.state = .rejected
+        result.markedByNumber = false
         MAHaptic.fire(.warning)
         collapse(withPulse: true)
         onStateChange()
@@ -224,6 +225,7 @@ struct AISuggestionBadgeView: View {
         result.state = .rejected
         result.finalMark = 0
         result.markedByHand = true
+        result.markedByNumber = false
         MAHaptic.fire(.warning)
         collapse(withPulse: true)
         onStateChange()
@@ -235,6 +237,7 @@ struct AISuggestionBadgeView: View {
         result.finalMark = result.aiMark
         result.teacherFeedback = result.aiFeedback
         result.markedByHand = false
+        result.markedByNumber = false
         MAHaptic.fire(.success)
         collapse(withPulse: true)
         onStateChange()
@@ -261,7 +264,7 @@ struct MarkInkView: View {
     @Bindable var result: QuestionResult
     var showsQuickAccept: Bool = false
     var identifier: String
-    var onTap: (() -> Void)? = nil
+    var onTap: ((CGPoint) -> Void)? = nil
     var onQuickAccept: (() -> Void)? = nil
     var onQuickReject: (() -> Void)? = nil
 
@@ -292,7 +295,12 @@ struct MarkInkView: View {
             .foregroundStyle(MAInk.ai.opacity(0.72))
             .rotationEffect(.degrees(-2))
             .contentShape(Rectangle())
-            .onTapGesture { onTap?() }
+            // A spatial tap carries the screen point the decision card should
+            // hang from, so no badge needs to read its frame while scrolling.
+            .simultaneousGesture(
+                SpatialTapGesture(coordinateSpace: .global)
+                    .onEnded { value in onTap?(value.location) }
+            )
             .accessibilityLabel(
                 "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark)); tap to review"
             )
@@ -365,7 +373,10 @@ struct MarkInkView: View {
         .contentShape(Rectangle())
         // A settled mark stays tappable: reopening it offers the opposite
         // decision (confirmed → rejected, rejected → the AI's mark back).
-        .onTapGesture { onTap?() }
+        .simultaneousGesture(
+            SpatialTapGesture(coordinateSpace: .global)
+                .onEnded { value in onTap?(value.location) }
+        )
         .accessibilityLabel(
             awaitingMark
                 ? "AI suggestion declined for \(result.questionRef); awaiting your mark"

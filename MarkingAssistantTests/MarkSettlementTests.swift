@@ -2,7 +2,8 @@ import XCTest
 @testable import MarkingAssistant
 
 /// The ink rulebook: a tick, a cross and a written number have to mean the
-/// same thing on the whole-paper screen and in the question feed.
+/// same thing on the whole-paper screen and in the question feed. Ticks are
+/// the score: one tick, one mark.
 final class MarkSettlementTests: XCTestCase {
     private func makeResult(
         state: QuestionResultState = .suggested,
@@ -29,30 +30,30 @@ final class MarkSettlementTests: XCTestCase {
 
     // MARK: Ticks
 
-    func testTickOnUndecidedQuestionDeclinesTheSuggestion() {
+    func testFirstTickDiscardsTheSuggestionAndCountsOne() {
         let result = makeResult(state: .suggested, ai: 2)
 
         let outcome = MarkSettlement.applyTick(to: result)
 
-        XCTAssertEqual(outcome, .declinedSuggestion)
-        XCTAssertEqual(result.state, .rejected, "A tick is the teacher's mark, not the AI's")
-        XCTAssertEqual(result.finalMark, 0, "The AI's mark must not be kept silently")
-        XCTAssertFalse(result.markedByHand)
-    }
-
-    func testTickOnDeclinedQuestionPutsTheAIMarkBack() {
-        let result = makeResult(state: .rejected, ai: 2, final: 0, hand: false)
-
-        let outcome = MarkSettlement.applyTick(to: result)
-
-        XCTAssertEqual(outcome, .restoredMark)
+        XCTAssertEqual(outcome, .incremented)
         XCTAssertEqual(result.state, .confirmed)
-        XCTAssertEqual(result.finalMark, 2, "The rejected mark comes back, not a bare 1")
+        XCTAssertEqual(result.finalMark, 1, "The AI's 2 is replaced by the teacher's first tick")
         XCTAssertTrue(result.markedByHand)
+        XCTAssertFalse(result.markedByNumber)
     }
 
-    func testTickOnCrossedOutQuestionCountsOneMark() {
-        let result = makeResult(state: .rejected, ai: 2, final: 0, hand: true)
+    func testTicksCountTheScore() {
+        let result = makeResult(state: .suggested, ai: 0, max: 3)
+
+        MarkSettlement.applyTick(to: result)
+        MarkSettlement.applyTick(to: result)
+        MarkSettlement.applyTick(to: result)
+
+        XCTAssertEqual(result.finalMark, 3, "Three ticks beside a 3-mark question earn three marks")
+    }
+
+    func testTickOnDeclinedQuestionCountsOne() {
+        let result = makeResult(state: .rejected, ai: 2, final: 0, hand: false)
 
         let outcome = MarkSettlement.applyTick(to: result)
 
@@ -62,13 +63,22 @@ final class MarkSettlementTests: XCTestCase {
         XCTAssertTrue(result.markedByHand)
     }
 
-    func testMoreTicksKeepCountingUpToTheMaximum() {
+    func testTickOnCrossedOutQuestionCountsOne() {
+        let result = makeResult(state: .rejected, ai: 2, final: 0, hand: true)
+
+        MarkSettlement.applyTick(to: result)
+
+        XCTAssertEqual(result.state, .confirmed)
+        XCTAssertEqual(result.finalMark, 1)
+    }
+
+    func testTicksCapAtTheMaximum() {
         let result = makeResult(state: .confirmed, ai: 2, max: 3, final: 2, hand: true)
 
         XCTAssertEqual(MarkSettlement.applyTick(to: result), .incremented)
         XCTAssertEqual(result.finalMark, 3)
 
-        XCTAssertEqual(MarkSettlement.applyTick(to: result), .incremented)
+        MarkSettlement.applyTick(to: result)
         XCTAssertEqual(result.finalMark, 3, "A 3-mark question cannot become 4")
     }
 
@@ -96,6 +106,7 @@ final class MarkSettlementTests: XCTestCase {
         XCTAssertEqual(result.state, .confirmed)
         XCTAssertEqual(result.finalMark, 2.5)
         XCTAssertTrue(result.markedByHand)
+        XCTAssertTrue(result.markedByNumber)
     }
 
     func testWrittenNumberCanRewriteAnAcceptedMark() {
@@ -104,6 +115,26 @@ final class MarkSettlementTests: XCTestCase {
         MarkSettlement.applyWritten(3, to: result)
 
         XCTAssertEqual(result.finalMark, 3)
+    }
+
+    func testTicksDoNotChangeAWrittenNumber() {
+        let result = makeResult(state: .suggested, ai: 1, max: 3)
+        MarkSettlement.applyWritten(2, to: result)
+
+        let outcome = MarkSettlement.applyTick(to: result)
+
+        XCTAssertEqual(outcome, .ignored, "A written score is final; ticks beside it are annotation")
+        XCTAssertEqual(result.finalMark, 2)
+    }
+
+    func testCrossClearsTheWrittenNumberSoTicksCountAgain() {
+        let result = makeResult(state: .suggested, ai: 1, max: 3)
+        MarkSettlement.applyWritten(2, to: result)
+        MarkSettlement.applyCross(to: result)
+
+        MarkSettlement.applyTick(to: result)
+
+        XCTAssertEqual(result.finalMark, 1)
     }
 
     func testWrittenNumberAboveTheMaximumIsIgnored() {

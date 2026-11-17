@@ -6,14 +6,17 @@ import UIKit
 /// The page is drawn at full card width and clipped to the band, so every
 /// coordinate inside (the mark's anchor, the ink's offsets, the drag
 /// translation) stays in ordinary page space — nothing is rescaled, and the
-/// handwriting appears at roughly the size it was written.
+/// handwriting appears at roughly the size it was written. Zooming the feed
+/// redraws the band wider and lets the card pan horizontally, so the answer
+/// and its ink magnify together without touching the rest of the feed.
 struct AnswerCropView: View {
     let page: SubmissionPage
     let band: CropBand
     let results: [QuestionResult]
     let flashMarkID: UUID?
     let flashToken: Int
-    let controller: CanvasToolController
+    @ObservedObject var controller: CanvasToolController
+    var zoom: CGFloat = 1
     let onInkChanged: () -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
     let onWrittenMark: (Double, CGPoint) -> Void
@@ -23,85 +26,111 @@ struct AnswerCropView: View {
 
     @State private var dragStarts: [UUID: CGPoint] = [:]
 
+    private var pageAspect: CGFloat {
+        page.height / max(page.width, 1)
+    }
+
     private var aspect: CGFloat {
-        let pageAspect = page.height / max(page.width, 1)
-        return max(CGFloat(band.height) * pageAspect, 0.02)
+        max(CGFloat(band.height) * pageAspect * max(zoom, 1), 0.02)
     }
 
     var body: some View {
         GeometryReader { geo in
-            let width = geo.size.width
-            let pageHeight = width * (page.height / max(page.width, 1))
+            let viewportWidth = geo.size.width
+            let contentWidth = viewportWidth * max(zoom, 1)
+            let pageHeight = contentWidth * pageAspect
             let cropHeight = max(CGFloat(band.height) * pageHeight, 1)
 
-            ZStack(alignment: .topLeading) {
-                CropImageView(page: page, band: band, width: width)
-                    .frame(width: width, height: cropHeight)
-                    .clipped()
-
-                // Ink belongs to the page, not to the crop: the canvas is the
-                // whole page's canvas, slid up so the band is what shows. A
-                // tick drawn here lands in exactly the same coordinates as on
-                // the Full Paper screen (and in the exported PDF).
-                inkLayer(width: width, pageHeight: pageHeight)
-
-                ForEach(results, id: \.id) { result in
-                    AISuggestionBadgeView(
-                        result: result,
-                        pageWidth: width,
-                        pageHeight: pageHeight,
-                        onStateChange: onStateChange,
-                        cropTop: band.top,
-                        visibleHeight: cropHeight,
-                        externalDecision: true,
-                        onRequestDecision: { frame in onRequestDecision(result, frame) },
-                        onDragMark: { translation in
-                            move(result, by: translation, pageWidth: width, pageHeight: pageHeight)
-                        },
-                        onDragEnded: {
-                            dragStarts[result.id] = nil
-                            onDragCommit()
-                        },
-                        identifierSuffix: "-\(page.submission?.studentName ?? "")"
-                    )
-                }
-
-                if let flashMarkID,
-                   let target = results.first(where: { $0.id == flashMarkID }) {
-                    MarkFlashRing(token: flashToken, diameter: 92)
-                        .position(
-                            x: CGFloat(target.anchorX) * width,
-                            y: (CGFloat(target.anchorY) - CGFloat(band.top)) * pageHeight
-                        )
+            Group {
+                if zoom > 1.001 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        content(width: contentWidth, pageHeight: pageHeight, cropHeight: cropHeight)
+                    }
+                } else {
+                    content(width: contentWidth, pageHeight: pageHeight, cropHeight: cropHeight)
                 }
             }
-            .frame(width: width, height: cropHeight, alignment: .topLeading)
-            .clipped()
+            .frame(width: viewportWidth, height: cropHeight)
         }
         .aspectRatio(1 / aspect, contentMode: .fit)
     }
 
+    private func content(width: CGFloat, pageHeight: CGFloat, cropHeight: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            CropImageView(page: page, band: band, width: width)
+                .frame(width: width, height: cropHeight)
+                .clipped()
+
+            inkLayer(width: width, pageHeight: pageHeight)
+
+            ForEach(results, id: \.id) { result in
+                AISuggestionBadgeView(
+                    result: result,
+                    pageWidth: width,
+                    pageHeight: pageHeight,
+                    onStateChange: onStateChange,
+                    cropTop: band.top,
+                    visibleHeight: cropHeight,
+                    externalDecision: true,
+                    onRequestDecision: { frame in onRequestDecision(result, frame) },
+                    onDragMark: { translation in
+                        move(result, by: translation, pageWidth: width, pageHeight: pageHeight)
+                    },
+                    onDragEnded: {
+                        dragStarts[result.id] = nil
+                        onDragCommit()
+                    },
+                    identifierSuffix: "-\(page.submission?.studentName ?? "")"
+                )
+            }
+
+            if let flashMarkID,
+               let target = results.first(where: { $0.id == flashMarkID }) {
+                MarkFlashRing(token: flashToken, diameter: 92)
+                    .position(
+                        x: CGFloat(target.anchorX) * width,
+                        y: (CGFloat(target.anchorY) - CGFloat(band.top)) * pageHeight
+                    )
+            }
+        }
+        .frame(width: width, height: cropHeight, alignment: .topLeading)
+        .clipped()
+    }
+
+    /// Ink belongs to the page, not to the crop: the canvas is the whole
+    /// page's canvas, slid up so the band is what shows. A tick drawn here
+    /// lands in exactly the same coordinates as on the Full Paper screen (and
+    /// in the exported PDF). In scroll mode a rendered image stands in for
+    /// the live canvas.
+    @ViewBuilder
     private func inkLayer(width: CGFloat, pageHeight: CGFloat) -> some View {
-        CanvasPageView(
-            page: page,
-            controller: controller,
-            onDrawingChanged: { data in
-                page.pkDrawingData = data
-                onInkChanged()
-            },
-            onMarkGesture: { verdict, normalized, _ in
-                onMarkGesture(verdict, normalized)
-            },
-            onWrittenMark: { value, normalized, _ in
-                onWrittenMark(value, normalized)
-            },
-            fingerDrawing: false
-        )
-        // Page-image coordinates, scaled to the card — the same space the
-        // Full Paper canvas and the exporter use.
-        .frame(width: page.width, height: page.height)
-        .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
-        .offset(y: -CGFloat(band.top) * pageHeight)
+        let logical = CGSize(width: page.width, height: page.height)
+        let scale = width / max(page.width, 1)
+        if !controller.isPanMode && !controller.isBookmarkToolActive {
+            CanvasPageView(
+                page: page,
+                controller: controller,
+                onDrawingChanged: { data in
+                    page.pkDrawingData = data
+                    onInkChanged()
+                },
+                onMarkGesture: { verdict, normalized, _ in
+                    onMarkGesture(verdict, normalized)
+                },
+                onWrittenMark: { value, normalized, _ in
+                    onWrittenMark(value, normalized)
+                },
+                fingerDrawing: false
+            )
+            .frame(width: logical.width, height: logical.height)
+            .scaleEffect(scale, anchor: .topLeading)
+            .offset(y: -CGFloat(band.top) * pageHeight)
+        } else {
+            PageInkPreview(page: page, logicalSize: logical)
+                .frame(width: logical.width, height: logical.height)
+                .scaleEffect(scale, anchor: .topLeading)
+                .offset(y: -CGFloat(band.top) * pageHeight)
+        }
     }
 
     /// Marks move inside their own crop: the band is what the teacher can see,
@@ -136,7 +165,7 @@ private struct CropImageView: View {
     @State private var image: UIImage?
 
     private var key: String {
-        "\(page.id.uuidString)-\(Int(band.top * 1000))-\(Int(band.bottom * 1000))"
+        "\(page.id.uuidString)-\(Int(band.top * 1000))-\(Int(band.bottom * 1000))-\(Int(width))"
     }
 
     var body: some View {

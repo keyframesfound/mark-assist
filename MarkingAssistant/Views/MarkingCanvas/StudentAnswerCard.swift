@@ -15,7 +15,8 @@ struct StudentAnswerCard: View {
     let flashToken: Int
     /// Set when a sidebar jump landed on one of this card's marks.
     let flashedMarkID: UUID?
-    let controller: CanvasToolController
+    @ObservedObject var controller: CanvasToolController
+    var zoom: CGFloat = 1
     let onInkChanged: () -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
     let onWrittenMark: (Double, CGPoint) -> Void
@@ -35,6 +36,7 @@ struct StudentAnswerCard: View {
                     flashMarkID: flashedMarkID,
                     flashToken: flashToken,
                     controller: controller,
+                    zoom: zoom,
                     onInkChanged: onInkChanged,
                     onMarkGesture: onMarkGesture,
                     onWrittenMark: onWrittenMark,

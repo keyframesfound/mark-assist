@@ -184,7 +184,7 @@ struct CanvasPageView: UIViewRepresentable {
         context.coordinator.canvas = canvas
         context.coordinator.controller = controller
         context.coordinator.pageID = page.id
-        context.coordinator.previousStrokeCount = canvas.drawing.strokes.count
+        context.coordinator.primeStrokeCounts()
         context.coordinator.startObservingInk(pageID: page.id)
         return canvas
     }
@@ -213,6 +213,10 @@ struct CanvasPageView: UIViewRepresentable {
         private var isInking = false
         private var saveWorkItem: DispatchWorkItem?
         var previousStrokeCount = 0
+        /// Strokes up to this index have already settled a mark. A tick is
+        /// counted the moment its stroke lands, so its later "still growing"
+        /// notifications must not count it a second time.
+        private var settledStrokeCount = 0
         private var pendingStrokes: [[CGPoint]] = []
         private var gestureWorkItem: DispatchWorkItem?
         /// Every stroke since the last settled decision — the teacher may be
@@ -302,6 +306,15 @@ struct CanvasPageView: UIViewRepresentable {
             let drawing = data.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
             canvas.drawing = drawing
             previousStrokeCount = drawing.strokes.count
+            settledStrokeCount = drawing.strokes.count
+        }
+
+        /// Called once the canvas has loaded its page drawing: everything in
+        /// it is old ink, not a fresh gesture.
+        func primeStrokeCounts() {
+            guard let canvas else { return }
+            previousStrokeCount = canvas.drawing.strokes.count
+            settledStrokeCount = previousStrokeCount
         }
 
         // MARK: Tick / cross gesture watch
@@ -315,42 +328,72 @@ struct CanvasPageView: UIViewRepresentable {
                 let newStrokes = strokes.suffix(count - previousStrokeCount)
                 for stroke in newStrokes {
                     let points = stroke.path.interpolatedPoints(by: .distance(4)).map(\.location)
-                    if points.count > 4 {
+                    guard points.count > 4 else { continue }
+                    // A single tick is a complete mark on its own. Settling it
+                    // immediately means three quick ticks count as three
+                    // marks instead of being swallowed by a batched gesture.
+                    if MarkGestureClassifier.classify(strokes: [points]) == .tick {
+                        pendingStrokes.removeAll()
+                        gestureWorkItem?.cancel()
+                        numberStrokes.removeAll()
+                        numberWorkItem?.cancel()
+                        settle(.tick, strokes: [points], in: canvasView)
+                    } else {
                         pendingStrokes.append(points)
                         numberStrokes.append(points)
                     }
                 }
-                scheduleGestureEvaluation()
-                scheduleNumberEvaluation()
+                if !pendingStrokes.isEmpty {
+                    scheduleGestureEvaluation()
+                }
+                if !numberStrokes.isEmpty {
+                    scheduleNumberEvaluation()
+                }
             } else if count < previousStrokeCount {
                 // Erasing resets the pending gesture and any half-written number.
                 pendingStrokes.removeAll()
                 gestureWorkItem?.cancel()
                 numberStrokes.removeAll()
                 numberWorkItem?.cancel()
+                settledStrokeCount = count
             } else if count > 0 {
                 // Same stroke count: the newest stroke may have grown — a
                 // quick second touch that lands where the last one lifted
                 // continues the same stroke (PencilKit merges them). Re-sample
-                // so the gesture is judged on its final shape.
-                if let last = strokes.last {
-                    let points = last.path.interpolatedPoints(by: .distance(4)).map(\.location)
-                    if points.count > 4 {
-                        if !pendingStrokes.isEmpty {
-                            pendingStrokes[pendingStrokes.count - 1] = points
-                        } else {
-                            pendingStrokes.append(points)
-                        }
-                        if !numberStrokes.isEmpty {
-                            numberStrokes[numberStrokes.count - 1] = points
-                        } else {
-                            numberStrokes.append(points)
-                        }
-                        scheduleGestureEvaluation()
-                        scheduleNumberEvaluation()
+                // so the gesture is judged on its final shape — unless that
+                // stroke already settled a tick.
+                guard count > settledStrokeCount, let last = strokes.last else { return }
+                let points = last.path.interpolatedPoints(by: .distance(4)).map(\.location)
+                if points.count > 4 {
+                    if !pendingStrokes.isEmpty {
+                        pendingStrokes[pendingStrokes.count - 1] = points
+                    } else {
+                        pendingStrokes.append(points)
                     }
+                    if !numberStrokes.isEmpty {
+                        numberStrokes[numberStrokes.count - 1] = points
+                    } else {
+                        numberStrokes.append(points)
+                    }
+                    scheduleGestureEvaluation()
+                    scheduleNumberEvaluation()
                 }
             }
+        }
+
+        private func settle(
+            _ verdict: MarkGestureClassifier.Verdict,
+            strokes: [[CGPoint]],
+            in canvas: PKCanvasView
+        ) {
+            let center = MarkGestureClassifier.center(of: strokes)
+            let bounds = canvas.bounds.size
+            let normalized = CGPoint(
+                x: min(max(center.x / max(bounds.width, 1), 0), 1),
+                y: min(max(center.y / max(bounds.height, 1), 0), 1)
+            )
+            settledStrokeCount = canvas.drawing.strokes.count
+            onMarkGesture(verdict, normalized, bounds)
         }
 
         private func scheduleGestureEvaluation() {
@@ -372,16 +415,10 @@ struct CanvasPageView: UIViewRepresentable {
                 // the written-mark path from reading it.
                 numberStrokes.removeAll()
                 numberWorkItem?.cancel()
-                let center = MarkGestureClassifier.center(of: strokes)
-                let bounds = canvas.bounds.size
-                let normalized = CGPoint(
-                    x: min(max(center.x / max(bounds.width, 1), 0), 1),
-                    y: min(max(center.y / max(bounds.height, 1), 0), 1)
-                )
-                onMarkGesture(verdict, normalized, bounds)
+                settle(verdict, strokes: strokes, in: canvas)
             }
             gestureWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
         }
 
         // MARK: Written-number watch
@@ -411,6 +448,7 @@ struct CanvasPageView: UIViewRepresentable {
                         // re-reads it whole.
                         guard self.numberStrokes.count == strokes.count else { return }
                         self.numberStrokes.removeAll()
+                        self.settledStrokeCount = canvas.drawing.strokes.count
                         NSLog("MARK-WRITTEN value=%.0f", candidate.mark)
                         self.onWrittenMark(candidate.mark, normalized, bounds)
                     }

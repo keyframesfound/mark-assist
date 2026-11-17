@@ -17,7 +17,7 @@ enum MarkGestureClassifier {
     static func classify(strokes: [[CGPoint]]) -> Verdict {
         let cleaned = strokes
             .map { resample($0, count: 24) }
-            .filter { $0.count >= 8 && boundingSize($0).width > 12 && boundingSize($0).height > 12 }
+            .filter { $0.count >= 8 && boundingSize($0).width > 8 && boundingSize($0).height > 8 }
         guard !cleaned.isEmpty else { return .none }
 
         switch cleaned.count {
@@ -39,14 +39,14 @@ enum MarkGestureClassifier {
 
     // MARK: - Tick
 
-    /// A tick: sweeps down-right, turns sharply once, then sweeps up-and-right.
+    /// A tick: sweeps down-right, turns once, then sweeps up-and-right.
     private static func isTickShape(_ points: [CGPoint]) -> Bool {
         guard points.count >= 8 else { return false }
         let (first, last) = sweep(points)
         // Starts sweeping downward, finishes sweeping up-and-right.
         guard first.dy > 0, last.dy < 0, last.dx > 0 else { return false }
 
-        // Exactly one sharp corner along the path.
+        // One sharp corner along the path (a sloppy tick can show two).
         var corners = 0
         for index in 1..<(points.count - 1) {
             let previous = points[index - 1]
@@ -59,9 +59,9 @@ enum MarkGestureClassifier {
             guard l1 > 1, l2 > 1 else { continue }
             let cosine = (v1.dx * v2.dx + v1.dy * v2.dy) / (l1 * l2)
             let angle = acos(max(-1, min(1, cosine))) * 180 / .pi
-            if angle > 60 { corners += 1 }
+            if angle > 50 { corners += 1 }
         }
-        return corners == 1
+        return (1...2).contains(corners)
     }
 
     // MARK: - Two-stroke gestures

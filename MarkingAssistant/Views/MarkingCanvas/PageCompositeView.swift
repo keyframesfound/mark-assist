@@ -26,7 +26,7 @@ struct ReviewPage: Identifiable {
 /// be the app's real context.
 struct PageCompositeView: View {
     let page: SubmissionPage
-    let controller: CanvasToolController
+    @ObservedObject var controller: CanvasToolController
     let bookmarkMode: Bool
     /// The marks and highlights that belong to THIS page's student.
     let pageResults: [QuestionResult]
@@ -56,39 +56,39 @@ struct PageCompositeView: View {
                     Rectangle().fill(MAColor.surfaceContainer)
                 }
 
-                CanvasPageView(
-                    page: page,
-                    controller: controller,
-                    onDrawingChanged: { data in
-                        page.pkDrawingData = data
-                        // Fresh ink belongs to the exported paper, so let the
-                        // workspace persist it and refresh the Drive copy.
-                        notifyStateChange()
-                    },
-                    onMarkGesture: { verdict, normalized, _ in
-                        // Distance to a mark is measured in screen points, not
-                        // in the canvas's page-image coordinate space.
-                        applyMarkGesture(
-                            verdict,
-                            at: normalized,
-                            pageSize: CGSize(width: width, height: height)
-                        )
-                    },
-                    onWrittenMark: { value, normalized, _ in
-                        applyWrittenMark(
-                            value,
-                            at: normalized,
-                            pageSize: CGSize(width: width, height: height)
-                        )
-                    }
-                )
-                // The canvas lives in the page image's own coordinate space
-                // (1 pt = 1 px), so strokes mean the same thing on the paper,
-                // in the feed's crops, and in the exported PDF. SwiftUI scales
-                // it down to the on-screen page.
-                .frame(width: page.width, height: page.height)
-                .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
-                .allowsHitTesting(!bookmarkMode)
+                if !controller.isPanMode && !controller.isBookmarkToolActive {
+                    CanvasPageView(
+                        page: page,
+                        controller: controller,
+                        onDrawingChanged: { data in
+                            page.pkDrawingData = data
+                            // Fresh ink belongs to the exported paper, so let
+                            // the workspace persist it and refresh the Drive copy.
+                            notifyStateChange()
+                        },
+                        onMarkGesture: { verdict, normalized, _ in
+                            applyMarkGesture(verdict, at: normalized)
+                        },
+                        onWrittenMark: { value, normalized, _ in
+                            applyWrittenMark(value, at: normalized)
+                        }
+                    )
+                    // The canvas lives in the page image's own coordinate space
+                    // (1 pt = 1 px), so strokes mean the same thing on the paper,
+                    // in the feed's crops, and in the exported PDF. SwiftUI scales
+                    // it down to the on-screen page.
+                    .frame(width: page.width, height: page.height)
+                    .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
+                    .allowsHitTesting(!bookmarkMode)
+                } else {
+                    // Scroll mode: a static image instead of a live canvas.
+                    PageInkPreview(
+                        page: page,
+                        logicalSize: CGSize(width: page.width, height: page.height)
+                    )
+                    .frame(width: page.width, height: page.height)
+                    .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
+                }
 
                 ForEach(pageResults, id: \.id) { result in
                     AISuggestionBadgeView(
@@ -165,22 +165,15 @@ struct PageCompositeView: View {
     /// what each glyph means, so the feed and the paper can't disagree.
     private func applyMarkGesture(
         _ verdict: MarkGestureClassifier.Verdict,
-        at normalized: CGPoint,
-        pageSize: CGSize
+        at normalized: CGPoint
     ) {
         guard verdict != .none,
-              let target = nearestGestureTarget(at: normalized, pageSize: pageSize) else { return }
+              let target = gestureTarget(at: normalized, includeConfirmed: false) else { return }
 
         switch verdict {
         case .tick:
-            switch MarkSettlement.applyTick(to: target) {
-            case .declinedSuggestion, .crossedOut:
-                MAHaptic.fire(.warning)
-            case .ignored:
-                return
-            default:
-                MAHaptic.fire(.success)
-            }
+            guard MarkSettlement.applyTick(to: target) != .ignored else { return }
+            MAHaptic.fire(.success)
         case .cross:
             MarkSettlement.applyCross(to: target)
             MAHaptic.fire(.warning)
@@ -196,47 +189,30 @@ struct PageCompositeView: View {
     /// "2" to "3" is the same gesture as writing it the first time.
     private func applyWrittenMark(
         _ value: Double,
-        at normalized: CGPoint,
-        pageSize: CGSize
+        at normalized: CGPoint
     ) {
-        guard let target = nearestGestureTarget(
-            at: normalized,
-            pageSize: pageSize,
-            includeConfirmed: true
-        ) else { return }
+        guard let target = gestureTarget(at: normalized, includeConfirmed: true) else { return }
         guard MarkSettlement.applyWritten(value, to: target) != .ignored else { return }
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)
         notifyStateChange()
     }
 
-    /// Questions ink can still settle: awaiting a decision, or already marked
-    /// by hand (so more ticks keep counting). Button decisions close them to
-    /// ticks and crosses; a written number opens them again.
-    private func nearestGestureTarget(
+    /// Which question owns ink at this point. Marks split the page into
+    /// contiguous vertical bands at the midpoints between neighbours, so a
+    /// tick or score anywhere inside a question's own row attaches to it —
+    /// far more forgiving than the small radius this used to use. Closed
+    /// button decisions are not reopened by a tick; a written number still
+    /// reaches them.
+    private func gestureTarget(
         at normalized: CGPoint,
-        pageSize: CGSize,
-        includeConfirmed: Bool = false
+        includeConfirmed: Bool
     ) -> QuestionResult? {
-        let candidates = pageResults.filter {
-            $0.state == .suggested || $0.state == .rejected || $0.markedByHand
-                || (includeConfirmed && $0.state == .confirmed)
-        }
-        let nearest = candidates.min { a, b in
-            distance(from: normalized, to: a, pageSize: pageSize)
-                < distance(from: normalized, to: b, pageSize: pageSize)
-        }
-        guard let nearest else { return nil }
-        // Only apply when the ink landed near the question's badge.
-        let distanceValue = distance(from: normalized, to: nearest, pageSize: pageSize)
-        guard distanceValue < 160 else { return nil }
-        return nearest
-    }
-
-    private func distance(from point: CGPoint, to result: QuestionResult, pageSize: CGSize) -> CGFloat {
-        let dx = (CGFloat(result.anchorX) - point.x) * pageSize.width
-        let dy = (CGFloat(result.anchorY) - point.y) * pageSize.height
-        return sqrt(dx * dx + dy * dy)
+        MarkTargeting.target(
+            atY: normalized.y,
+            results: pageResults,
+            includeConfirmed: includeConfirmed
+        )
     }
 }
 

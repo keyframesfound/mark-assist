@@ -10,6 +10,9 @@ struct MarkingToolBar: View {
     var visiblePage: Int = 0
     var zoomPercent: Int = 100
     var onGotoPage: (Int) -> Void = { _ in }
+    /// The feed has no page stack; its zoom magnifies the answer crops.
+    var onZoomIn: (() -> Void)? = nil
+    var onZoomOut: (() -> Void)? = nil
     /// Highlights are per-student; the tool is hidden when one screen mixes
     /// students (question-by-question mode).
     var bookmarksEnabled: Bool = true
@@ -132,7 +135,7 @@ struct MarkingToolBar: View {
     private var zoomChip: some View {
         HStack(spacing: 2) {
             stepperIcon(symbol: "minus.magnifyingglass", label: "Zoom Out", identifier: "ZoomOut") {
-                controller.pageCommands?.zoomOut()
+                if let onZoomOut { onZoomOut() } else { controller.pageCommands?.zoomOut() }
             }
             Text("\(zoomPercent)%")
                 .font(.maLabelSM.monospacedDigit())
@@ -140,7 +143,7 @@ struct MarkingToolBar: View {
                 .accessibilityLabel("Zoom \(zoomPercent) percent")
                 .accessibilityIdentifier("zoomLabel")
             stepperIcon(symbol: "plus.magnifyingglass", label: "Zoom In", identifier: "ZoomIn") {
-                controller.pageCommands?.zoomIn()
+                if let onZoomIn { onZoomIn() } else { controller.pageCommands?.zoomIn() }
             }
         }
     }
@@ -166,20 +169,28 @@ struct MarkingToolBar: View {
                 controller.apply(tool)
             }
         } label: {
-            Circle()
-                .fill(tool.swatch)
-                .frame(width: 16, height: 16)
-                .overlay {
-                    if tool == .eraser {
-                        Image(systemName: tool.symbol)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(
-                                controller.selectedTool == tool && !controller.isPanMode
-                                    ? MAColor.primary : MAColor.onSurfaceVariant
-                            )
-                    }
-                }
-                .modifier(SelectedToolBackground(tool: tool, controller: controller))
+            if tool == .eraser {
+                // A solid eraser icon rather than an ambiguous grey dot.
+                Image(systemName: "eraser")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(
+                        controller.selectedTool == tool && inkActive
+                            ? MAColor.onPrimary
+                            : MAColor.onSurfaceVariant
+                    )
+                    .frame(width: 36, height: 36)
+                    .background(
+                        controller.selectedTool == tool && inkActive
+                            ? MAColor.primary
+                            : MAColor.surfaceContainer,
+                        in: Circle()
+                    )
+            } else {
+                Circle()
+                    .fill(tool.swatch)
+                    .frame(width: 16, height: 16)
+                    .modifier(SelectedToolBackground(tool: tool, controller: controller))
+            }
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(controller.selectedTool == tool && inkActive ? "\(tool.title), selected" : tool.title)
