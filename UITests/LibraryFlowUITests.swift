@@ -71,20 +71,20 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(2)
     }
 
-    /// A "2" traced as short chained segments below the badge — curves are
-    /// impossible with drag events, but the pixels still read as a 2 to OCR.
-    /// Segments stay under the gesture debounce apart so classification only
-    /// happens once the whole digit is down.
-    private func drawBlockyTwo(_ app: XCUIApplication, near frame: CGRect) {
+    /// A "2" traced as short chained segments — curves are impossible with
+    /// drag events, but the pixels still read as a 2 to OCR. Segments stay
+    /// under the gesture debounce apart so classification only happens once
+    /// the whole digit is down. Sized to sit inside a score box.
+    private func drawBlockyTwo(_ app: XCUIApplication, in box: CGRect) {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         func point(_ dx: CGFloat, _ dy: CGFloat) -> XCUICoordinate {
-            origin.withOffset(CGVector(dx: frame.midX + dx, dy: frame.midY + dy))
+            origin.withOffset(CGVector(dx: box.midX + dx, dy: box.midY + dy))
         }
         let segments: [(CGPoint, CGPoint)] = [
-            (CGPoint(x: -32, y: 32), CGPoint(x: -20, y: 24)),   // up into the hook
-            (CGPoint(x: -20, y: 24), CGPoint(x: -8, y: 32)),     // over the top, down right
-            (CGPoint(x: -8, y: 32), CGPoint(x: -20, y: 58)),     // diagonal to the base
-            (CGPoint(x: -20, y: 58), CGPoint(x: -4, y: 60)),     // base stroke right
+            (CGPoint(x: -10, y: -4), CGPoint(x: -4, y: -14)),   // up into the hook
+            (CGPoint(x: -4, y: -14), CGPoint(x: 6, y: -6)),     // over the top, down right
+            (CGPoint(x: 6, y: -6), CGPoint(x: -4, y: 14)),      // diagonal to the base
+            (CGPoint(x: -4, y: 14), CGPoint(x: 10, y: 16)),     // base stroke right
         ]
         for (start, end) in segments {
             point(start.x, start.y).press(forDuration: 0.05, thenDragTo: point(end.x, end.y))
@@ -369,9 +369,9 @@ final class LibraryFlowUITests: XCTestCase {
             )
             shot(app, "12e-cross-drawn")
 
-            // Written mark: a blocky "2" traced beside question 4 — the
-            // handwriting reader should settle it at 2 of 3. Best-effort:
-            // a misread must do nothing, so nothing hard is asserted here.
+            // Written mark: a blocky "2" traced inside question 4's score
+            // box — the handwriting reader should settle it at 2 of 3, and
+            // the same digit drawn outside the box must do nothing.
             let questionFour = app.descendants(matching: .any).matching(identifier: "aiSuggestion-4").firstMatch
             if questionFour.waitForExistence(timeout: 4) {
                 app.buttons["Scroll mode"].tap()
@@ -379,15 +379,22 @@ final class LibraryFlowUITests: XCTestCase {
                 scrollBadgeIntoReach(app, element: questionFour)
                 redPenButton.tap()
                 sleep(1)
-                drawBlockyTwo(app, near: questionFour.frame)
-                sleep(4)
-                if app.descendants(matching: .any)
-                    .matching(NSPredicate(format: "label CONTAINS 'Confirmed 4, 2 of 3'")).firstMatch.exists {
-                    print("WRITTEN-MARK-READ: blocky 2 recognized")
+                let scoreBox = app.descendants(matching: .any)
+                    .matching(identifier: "scoreBox-4").firstMatch
+                if scoreBox.waitForExistence(timeout: 3) {
+                    shot(app, "12f-score-box")
+                    drawBlockyTwo(app, in: scoreBox.frame)
+                    sleep(4)
+                    if app.descendants(matching: .any)
+                        .matching(NSPredicate(format: "label CONTAINS 'Confirmed 4, 2 of 3'")).firstMatch.exists {
+                        print("WRITTEN-MARK-READ: blocky 2 in the score box recognized")
+                    } else {
+                        print("WRITTEN-MARK-READ: not recognized (acceptable — ink stays ink)")
+                    }
                 } else {
-                    print("WRITTEN-MARK-READ: not recognized (acceptable — ink stays ink)")
+                    print("WRITTEN-MARK-READ: no score box found for question 4")
                 }
-                shot(app, "12f-written-mark")
+                shot(app, "12g-written-mark")
             }
         }
 

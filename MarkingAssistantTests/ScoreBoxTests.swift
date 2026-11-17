@@ -1,0 +1,95 @@
+import XCTest
+@testable import MarkingAssistant
+
+/// A score counts only when it is written in the question's red box. These pin
+/// down where that box sits and what "written in it" means, so the paper and
+/// the question feed cannot disagree about which question a digit settles.
+final class ScoreBoxTests: XCTestCase {
+    func testTheBoxSitsInTheRightMargin() {
+        let box = ScoreBox.placement(for: "2(a)", anchorY: 0.5)
+
+        XCTAssertEqual(box.rect.maxX, 1 - ScoreBox.trailingInset, accuracy: 0.0001)
+        XCTAssertEqual(box.rect.width, ScoreBox.width, accuracy: 0.0001)
+        XCTAssertEqual(box.rect.height, ScoreBox.height, accuracy: 0.0001)
+        XCTAssertEqual(box.questionRef, "2(a)")
+    }
+
+    func testTheBoxIsLevelWithTheMark() {
+        let box = ScoreBox.placement(for: "1(a)", anchorY: 0.42)
+
+        XCTAssertEqual(box.rect.midY, 0.42, accuracy: 0.0001)
+    }
+
+    func testTheBoxStaysOnThePageAtTheTopAndBottomEdges() {
+        let top = ScoreBox.placement(for: "1(a)", anchorY: 0.001)
+        let bottom = ScoreBox.placement(for: "9", anchorY: 0.999)
+
+        XCTAssertGreaterThanOrEqual(top.rect.minY, 0)
+        XCTAssertLessThanOrEqual(bottom.rect.maxY, 1)
+    }
+
+    func testACropClampsTheBoxIntoTheBandItShows() {
+        // The mark's anchor is at the very bottom of the band; a box centred
+        // there would be sliced off by the card.
+        let band = CropBand(top: 0.2, bottom: 0.3)
+        let box = ScoreBox.placement(for: "1(b)", anchorY: 0.299, band: band)
+
+        XCTAssertGreaterThanOrEqual(box.rect.minY, band.top)
+        XCTAssertLessThanOrEqual(box.rect.maxY, band.bottom)
+    }
+
+    func testAShortBandStillKeepsTheBoxVisibleFromItsTop() {
+        // A band shorter than the box itself: there is no way to fit it whole,
+        // so it starts at the band's top rather than above it.
+        let band = CropBand(top: 0.4, bottom: 0.43)
+        let box = ScoreBox.placement(for: "3", anchorY: 0.42, band: band)
+
+        XCTAssertGreaterThanOrEqual(box.rect.minY, band.top)
+    }
+
+    func testInkWrittenInsideTheBoxCounts() {
+        let box = ScoreBox.placement(for: "1(a)", anchorY: 0.4)
+
+        XCTAssertTrue(box.contains(CGPoint(x: box.rect.midX, y: box.rect.midY)))
+        // On the border, half a digit outside: still this question's score.
+        XCTAssertTrue(box.contains(CGPoint(
+            x: box.rect.minX - ScoreBox.width * 0.1,
+            y: box.rect.midY
+        )))
+    }
+
+    func testInkWrittenElsewhereOnThePageDoesNotCount() {
+        let box = ScoreBox.placement(for: "1(a)", anchorY: 0.4)
+
+        // The middle of the answer — where a teacher used to be able to write a
+        // score and have it counted.
+        XCTAssertFalse(box.contains(CGPoint(x: 0.4, y: 0.4)))
+        // A digit a line below the box, comfortably outside the tolerance.
+        XCTAssertFalse(box.contains(CGPoint(
+            x: box.rect.midX,
+            y: box.rect.maxY + ScoreBox.height
+        )))
+    }
+
+    func testNeighbouringQuestionsGetSeparateBoxes() {
+        // The demo paper's questions are 0.08 of the page apart; each box must
+        // stay inside its own row, or one digit could settle two questions.
+        let first = ScoreBox.placement(for: "1(a)", anchorY: 0.207)
+        let second = ScoreBox.placement(for: "1(b)", anchorY: 0.287)
+
+        XCTAssertLessThan(first.rect.maxY, second.rect.minY)
+    }
+
+    func testTheBadgeReservesTheBoxsWidthOnTheTrailingEdge() {
+        let box = ScoreBox.placement(for: "1(a)", anchorY: 0.4)
+        let width: CGFloat = 800
+
+        let reserved = box.reservedTrailingWidth(pageWidth: width)
+
+        XCTAssertEqual(
+            reserved,
+            (ScoreBox.width + ScoreBox.trailingInset) * width + 4,
+            accuracy: 0.001
+        )
+    }
+}

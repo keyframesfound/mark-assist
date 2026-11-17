@@ -46,10 +46,14 @@ enum MarkSettlement {
         return .crossedOut
     }
 
-    /// A hand-written number beside the mark. It wins outright — the teacher
-    /// wrote the mark they want — as long as it fits the question's maximum.
-    /// A value above the maximum is ink the recogniser misread, so it is left
-    /// alone rather than clamped into a mark the teacher never wrote.
+    /// A hand-written number inside the question's score box. It wins
+    /// outright — the teacher wrote the mark they want — as long as it fits
+    /// the question's maximum. A value above the maximum is ink the recogniser
+    /// misread, so it is left alone rather than clamped into a mark the
+    /// teacher never wrote.
+    ///
+    /// Only ink from the score box reaches this: the canvas refuses to read a
+    /// number written anywhere else on the page.
     @discardableResult
     static func applyWritten(_ value: Double, to result: QuestionResult) -> Outcome {
         guard value >= 0, value <= result.maxMark + 0.001 else { return .ignored }

@@ -142,6 +142,9 @@ struct CanvasPageView: UIViewRepresentable {
     /// A hand-written mark ("2", "2/3") read off the fresh ink once the
     /// teacher pauses — Vision reads the value, the nearest question takes it.
     var onWrittenMark: (Double, CGPoint, CGSize) -> Void = { _, _, _ in }
+    /// The red boxes on this page. Only ink written inside one of them is read
+    /// as a score; a number anywhere else stays ordinary annotation.
+    var scoreBoxes: [ScoreBox] = []
     /// The feed shows one page inside several question crops; fingers must
     /// keep scrolling them, so only a Pencil draws there. The whole-paper
     /// screen keeps the permissive behaviour.
@@ -156,7 +159,8 @@ struct CanvasPageView: UIViewRepresentable {
         Coordinator(
             onDrawingChanged: onDrawingChanged,
             onMarkGesture: onMarkGesture,
-            onWrittenMark: onWrittenMark
+            onWrittenMark: onWrittenMark,
+            scoreBoxes: scoreBoxes
         )
     }
 
@@ -203,6 +207,7 @@ struct CanvasPageView: UIViewRepresentable {
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
         controller.canvas = canvas
+        context.coordinator.scoreBoxes = scoreBoxes
         let size = CGSize(width: page.width, height: page.height)
         if window.pageSize != size || window.visibleBand != visibleBand {
             window.pageSize = size
@@ -219,6 +224,9 @@ struct CanvasPageView: UIViewRepresentable {
         let onDrawingChanged: (Data) -> Void
         let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void
         let onWrittenMark: (Double, CGPoint, CGSize) -> Void
+        /// The page's score boxes, in page-normalized coordinates. Refreshed
+        /// by `updateUIView` — an anchor can move.
+        var scoreBoxes: [ScoreBox]
         weak var canvas: PKCanvasView?
         weak var controller: CanvasToolController?
         var pageID: UUID?
@@ -244,11 +252,13 @@ struct CanvasPageView: UIViewRepresentable {
         init(
             onDrawingChanged: @escaping (Data) -> Void,
             onMarkGesture: @escaping (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void,
-            onWrittenMark: @escaping (Double, CGPoint, CGSize) -> Void
+            onWrittenMark: @escaping (Double, CGPoint, CGSize) -> Void,
+            scoreBoxes: [ScoreBox]
         ) {
             self.onDrawingChanged = onDrawingChanged
             self.onMarkGesture = onMarkGesture
             self.onWrittenMark = onWrittenMark
+            self.scoreBoxes = scoreBoxes
         }
 
         deinit {
@@ -441,8 +451,10 @@ struct CanvasPageView: UIViewRepresentable {
 
         /// After the teacher pauses (longer than the gesture debounce —
         /// writing "1", "0" takes a beat between digits), the fresh ink is
-        /// read as a possible mark number. Unreadable ink is simply left
-        /// alone; the buffer keeps accumulating until a decision settles.
+        /// read as a possible mark number — but only if it was written in one
+        /// of the page's score boxes. A number anywhere else is annotation:
+        /// the recogniser is not even asked, so a scribbled "3" beside a
+        /// worked line can never silently award three marks.
         private func scheduleNumberEvaluation() {
             numberWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
@@ -455,6 +467,12 @@ struct CanvasPageView: UIViewRepresentable {
                     x: min(max(center.x / max(bounds.width, 1), 0), 1),
                     y: min(max(center.y / max(bounds.height, 1), 0), 1)
                 )
+                // Outside every box: drop the buffer without spending a
+                // recognition pass. The ink itself stays on the page.
+                guard scoreBoxes.contains(where: { $0.contains(normalized) }) else {
+                    numberStrokes.removeAll()
+                    return
+                }
                 Task { [weak self] in
                     guard let candidate = await WrittenMarkRecognizer.recognize(strokes) else { return }
                     await MainActor.run { [weak self] in

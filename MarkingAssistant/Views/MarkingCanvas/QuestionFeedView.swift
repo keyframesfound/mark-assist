@@ -308,7 +308,9 @@ struct QuestionFeedView: View {
     }
 
     /// Ink in a crop settles that crop's own question — the card *is* the
-    /// target, so there is no nearest-mark search like the paper canvas.
+    /// target, so there is no nearest-mark search like the paper canvas. The
+    /// canvas only reports a number when it was written inside the card's
+    /// score box; anything else is ink.
     private func applyGesture(
         _ verdict: MarkGestureClassifier.Verdict,
         at _: CGPoint,

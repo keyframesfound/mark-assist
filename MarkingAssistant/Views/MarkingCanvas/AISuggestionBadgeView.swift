@@ -4,8 +4,9 @@ import SwiftUI
 /// marks directly where the answer ends: a tick or cross plus the score,
 /// weightless, no chrome. Tapping the ink opens the decision bubble; ink
 /// settles it by hand — each tick drawn nearby earns one mark, a cross
-/// zeroes the question, a written number sets it outright. Confirmed marks
-/// dry into the teacher's red pen ink on the paper.
+/// zeroes the question, a number written in the question's red score box
+/// sets it outright. Confirmed marks dry into the teacher's red pen ink on
+/// the paper.
 ///
 /// The same ink is drawn in two places now: on the whole-paper canvas (where
 /// it owns its own bubble) and inside a question-feed crop (where a tap asks
@@ -18,6 +19,10 @@ struct AISuggestionBadgeView: View {
     let pageWidth: CGFloat
     let pageHeight: CGFloat
     let onStateChange: () -> Void
+    /// Points kept clear on the page's trailing edge, where the question's
+    /// score box lives. The mark slides left instead of floating over the one
+    /// place the teacher is meant to write.
+    var reservedTrailingWidth: CGFloat = 0
 
     /// Normalized y of the crop's top edge. Question-feed cards clip the page
     /// to a band; subtracting this before positioning puts the mark in the
@@ -163,7 +168,8 @@ struct AISuggestionBadgeView: View {
         let half = max(halfWidth, 40)
         let desired = isExpanded ? anchor : anchor + half
         guard pageWidth > half * 2 else { return pageWidth / 2 }
-        return min(max(desired, half + 8), pageWidth - half - 8)
+        let limit = max(pageWidth - half - 8 - reservedTrailingWidth, half + 8)
+        return min(max(desired, half + 8), limit)
     }
 
     private var y: CGFloat {

@@ -2,10 +2,13 @@ import Foundation
 
 /// Which question owns a piece of ink on the full-page canvas.
 ///
-/// Marks split the page into contiguous vertical bands at the midpoints
-/// between neighbours, so a tick or a written score anywhere in a question's
-/// own row attaches to it. The old rule — a small radius around the mark —
-/// meant a teacher who wrote slightly to the side of the mark was ignored.
+/// Ticks split the page into contiguous vertical bands at the midpoints
+/// between neighbouring marks, so a tick anywhere in a question's own row
+/// attaches to it. The old rule — a small radius around the mark — meant a
+/// teacher who ticked slightly to the side of the mark was ignored.
+///
+/// Written scores no longer use this: they are read only from the question's
+/// red score box, which names its question exactly.
 enum MarkTargeting {
     static func target(
         atY y: Double,
@@ -22,7 +25,7 @@ enum MarkTargeting {
                 : (result.anchorY + ordered[index + 1].anchorY) / 2
             guard y >= top, y <= bottom else { continue }
             // A button decision is closed to ticks and crosses, but a written
-            // number may still correct it.
+            // score from the box may still correct it.
             if includeConfirmed || result.state != .confirmed || result.markedByHand {
                 return result
             }

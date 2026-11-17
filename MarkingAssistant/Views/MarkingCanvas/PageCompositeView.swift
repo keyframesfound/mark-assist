@@ -56,6 +56,20 @@ struct PageCompositeView: View {
                     Rectangle().fill(MAColor.surfaceContainer)
                 }
 
+                // The score boxes sit on the paper, under the ink: they read
+                // as part of the sheet, and a score written over one is still
+                // the topmost thing on the page.
+                ForEach(scoreBoxes.indices, id: \.self) { index in
+                    let box = scoreBoxes[index]
+                    ScoreBoxGuide(
+                        box: box,
+                        maxMark: maxMark(for: box.questionRef),
+                        pageWidth: width,
+                        pageHeight: height,
+                        isActive: !controller.isPanMode && !controller.isBookmarkToolActive
+                    )
+                }
+
                 if !controller.isPanMode && !controller.isBookmarkToolActive {
                     CanvasPageView(
                         page: page,
@@ -71,14 +85,20 @@ struct PageCompositeView: View {
                         },
                         onWrittenMark: { value, normalized, _ in
                             applyWrittenMark(value, at: normalized)
-                        }
+                        },
+                        scoreBoxes: scoreBoxes
                     )
                     // The canvas lives in the page image's own coordinate space
                     // (1 pt = 1 px), so strokes mean the same thing on the paper,
                     // in the feed's crops, and in the exported PDF. SwiftUI scales
-                    // it down to the on-screen page.
+                    // it down to the on-screen page. The trailing frame pins the
+                    // scaled drawing to the page's layout box: without it the
+                    // page-sized canvas reports page-sized layout, which enlarges
+                    // the stack's coordinate space and drifts every annotation —
+                    // badges, score boxes, ink — away from the paper below.
                     .frame(width: page.width, height: page.height)
                     .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
+                    .frame(width: width, height: height, alignment: .topLeading)
                     .allowsHitTesting(!bookmarkMode)
                 } else {
                     // Scroll mode: a static image instead of a live canvas.
@@ -88,6 +108,7 @@ struct PageCompositeView: View {
                     )
                     .frame(width: page.width, height: page.height)
                     .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
+                    .frame(width: width, height: height, alignment: .topLeading)
                 }
 
                 ForEach(pageResults, id: \.id) { result in
@@ -95,7 +116,9 @@ struct PageCompositeView: View {
                         result: result,
                         pageWidth: width,
                         pageHeight: height,
-                        onStateChange: notifyStateChange
+                        onStateChange: notifyStateChange,
+                        // Keep clear of the writing space in the margin.
+                        reservedTrailingWidth: (ScoreBox.width + ScoreBox.trailingInset) * width + 6
                     )
                     .allowsHitTesting(!bookmarkMode)
                 }
@@ -142,6 +165,21 @@ struct PageCompositeView: View {
         onStateChange(submission)
     }
 
+    // MARK: Score boxes
+
+    /// One red box per mark, in the page's right margin, level with the mark's
+    /// anchor. These are the mirrors of what the feed draws: ink written in
+    /// one settles that question, ink written anywhere else does not.
+    private var scoreBoxes: [ScoreBox] {
+        pageResults.map {
+            ScoreBox.placement(for: $0.questionRef, anchorY: $0.anchorY)
+        }
+    }
+
+    private func maxMark(for questionRef: String) -> Double {
+        pageResults.first { $0.questionRef == questionRef }?.maxMark ?? 0
+    }
+
     // MARK: Bookmarks
 
     /// In bookmark mode the whole page is a capture surface: drag out a
@@ -183,15 +221,17 @@ struct PageCompositeView: View {
         notifyStateChange()
     }
 
-    /// The teacher wrote a number beside a question — Vision read it; the
-    /// nearest question takes that value outright. Unlike a tick, a written
-    /// number may rewrite a mark the teacher already accepted: correcting
-    /// "2" to "3" is the same gesture as writing it the first time.
+    /// The teacher wrote a number in a question's score box — Vision read it;
+    /// that question takes the value outright. Unlike a tick, a written number
+    /// may rewrite a mark the teacher already accepted: correcting "2" to "3"
+    /// is the same gesture as writing it the first time.
     private func applyWrittenMark(
         _ value: Double,
         at normalized: CGPoint
     ) {
         guard let target = gestureTarget(at: normalized, includeConfirmed: true) else { return }
+        guard let box = scoreBoxes.first(where: { $0.questionRef == target.questionRef }),
+              box.contains(normalized) else { return }
         guard MarkSettlement.applyWritten(value, to: target) != .ignored else { return }
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)

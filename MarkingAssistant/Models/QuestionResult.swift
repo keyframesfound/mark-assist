@@ -32,13 +32,14 @@ final class QuestionResult {
     var stateRaw: String
     var finalMark: Double
     var teacherFeedback: String
-    /// True once ink settled this question (ticks / a cross / a written
-    /// number) rather than the Accept/Reject buttons. Hand-marked questions
+    /// True once ink settled this question (ticks / a cross / a number in the
+    /// score box) rather than the Accept/Reject buttons. Hand-marked questions
     /// stay open to further ink — more ticks keep counting up — while
     /// button-settled ones leave drawn marks as plain annotations.
     var markedByHand: Bool
-    /// The mark came from a number the teacher wrote, not from ticks. A
-    /// written score is final: later ticks beside it are annotation only.
+    /// The mark came from a number the teacher wrote in the question's score
+    /// box, not from ticks. A written score is final: later ticks beside it
+    /// are annotation only.
     var markedByNumber: Bool = false
 
     var submission: Submission?

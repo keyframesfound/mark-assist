@@ -69,12 +69,34 @@ struct AnswerCropView: View {
     }
 
     private func content(width: CGFloat, pageHeight: CGFloat, cropHeight: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
+        // The question's score box, clamped into this band so it is always
+        // visible. Ink written inside it settles the mark; ink anywhere else
+        // in the crop is annotation.
+        let scoreBox = results.first.map {
+            ScoreBox.placement(for: $0.questionRef, anchorY: $0.anchorY, band: band)
+        }
+        return ZStack(alignment: .topLeading) {
             CropImageView(page: page, band: band, width: width)
                 .frame(width: width, height: cropHeight)
                 .clipped()
 
-            inkLayer(width: width, pageHeight: pageHeight, cropHeight: cropHeight)
+            if let scoreBox {
+                ScoreBoxGuide(
+                    box: scoreBox,
+                    maxMark: results.first?.maxMark ?? 0,
+                    pageWidth: width,
+                    pageHeight: pageHeight,
+                    isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
+                    pageOffsetY: -CGFloat(band.top) * pageHeight
+                )
+            }
+
+            inkLayer(
+                width: width,
+                pageHeight: pageHeight,
+                cropHeight: cropHeight,
+                scoreBox: scoreBox
+            )
 
             // Draw the highlight before the existing ones so a drag starting
             // on a highlight moves it instead of drawing a second rectangle.
@@ -110,6 +132,8 @@ struct AnswerCropView: View {
                     pageWidth: width,
                     pageHeight: pageHeight,
                     onStateChange: onStateChange,
+                    reservedTrailingWidth: scoreBox?
+                        .reservedTrailingWidth(pageWidth: width) ?? 0,
                     cropTop: band.top,
                     visibleHeight: cropHeight,
                     externalDecision: true,
@@ -151,7 +175,12 @@ struct AnswerCropView: View {
     /// in the exported PDF). In scroll mode a rendered image stands in for
     /// the live canvas.
     @ViewBuilder
-    private func inkLayer(width: CGFloat, pageHeight: CGFloat, cropHeight: CGFloat) -> some View {
+    private func inkLayer(
+        width: CGFloat,
+        pageHeight: CGFloat,
+        cropHeight: CGFloat,
+        scoreBox: ScoreBox?
+    ) -> some View {
         if !controller.isPanMode && !controller.isBookmarkToolActive {
             CanvasPageView(
                 page: page,
@@ -166,6 +195,7 @@ struct AnswerCropView: View {
                 onWrittenMark: { value, normalized, _ in
                     onWrittenMark(value, normalized)
                 },
+                scoreBoxes: scoreBox.map { [$0] } ?? [],
                 fingerDrawing: false,
                 // The canvas keeps page coordinates, but its window is only
                 // the band: page-sized hit areas were covering the feed.
@@ -180,6 +210,10 @@ struct AnswerCropView: View {
             .frame(width: page.width, height: page.height)
             .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
             .offset(y: -CGFloat(band.top) * pageHeight)
+            // Pinned to the crop's layout box: a page-sized child would
+            // otherwise enlarge the stack's coordinate space and drag the
+            // annotations off the band.
+            .frame(width: width, height: cropHeight, alignment: .topLeading)
         }
     }
 
