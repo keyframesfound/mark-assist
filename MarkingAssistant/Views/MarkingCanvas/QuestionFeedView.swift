@@ -53,7 +53,18 @@ struct QuestionFeedView: View {
     @State private var feedWidth: CGFloat = 0
     @State private var widthTask: Task<Void, Never>?
 
+    /// The one answer card being magnified, keyed by student + question. Zoom
+    /// is a lens on that card rather than a scale for the whole feed: nothing
+    /// above it re-flows, so the teacher keeps exactly the answer they pinched.
+    @State private var zoomedCard: String?
+    /// Where every laid-out card sits in the viewport right now — a pinch asks
+    /// this which answer is under the fingers.
+    @State private var cardFrames: [String: CGRect] = [:]
+    /// The feed's List frame in the screen space the cards are measured in.
+    @State private var listFrame: CGRect = .zero
+
     private static let feedSpace = "questionFeed"
+    private static let viewportSpace = "questionFeedViewport"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,6 +72,7 @@ struct QuestionFeedView: View {
             Divider().overlay(MAColor.hairline)
             scroll
         }
+        .coordinateSpace(name: Self.viewportSpace)
         .background(MAColor.surface)
         .task(id: prepareKey) { await prepareFeed() }
         .onAppear {
@@ -96,33 +108,65 @@ struct QuestionFeedView: View {
             .coordinateSpace(name: Self.feedSpace)
             .background {
                 GeometryReader { proxy in
-                    Color.clear.preference(key: FeedWidthKey.self, value: proxy.size.width)
+                    Color.clear.preference(
+                        key: FeedFrameKey.self,
+                        value: proxy.frame(in: .named(Self.viewportSpace))
+                    )
                 }
             }
-            .onPreferenceChange(FeedWidthKey.self) { width in
-                reanchorIfWidthChanged(width, proxy)
+            .onPreferenceChange(FeedFrameKey.self) { frame in
+                if frame.width > 0, frame.height > 0, frame != listFrame {
+                    listFrame = frame
+                    reanchorIfWidthChanged(frame.width, proxy)
+                }
             }
             .onPreferenceChange(SectionOffsetKey.self) { offsets in
                 updateCurrentSection(from: offsets)
             }
+            .onPreferenceChange(CardFrameKey.self) { frames in
+                cardFrames = frames
+            }
             .onChange(of: jump?.token) { _, _ in
                 performJump(proxy)
+            }
+            .onChange(of: zoom) { _, next in
+                // The rail's chips have no fingers to tell them which card to
+                // magnify, so they take the answer in the middle of the screen.
+                if next <= 1.001 {
+                    zoomedCard = nil
+                } else if zoomedCard == nil {
+                    zoomedCard = cardKey(under: UnitPoint(x: 0.5, y: 0.5)) ?? leadingCardKey()
+                }
+            }
+            .onChange(of: currentRef) { _, _ in
+                // A different question means a different answer: the lens
+                // follows the teacher instead of lingering behind them.
+                guard zoomedCard != nil else { return }
+                zoomedCard = nil
+                if zoom > 1.001 { zoom = 1 }
             }
             .onAppear {
                 currentRef = currentRef ?? specs.first?.questionRef
             }
-            // Two fingers magnify the answers; one finger keeps scrolling.
+            // Two fingers magnify the answer under them; one finger keeps
+            // scrolling.
             .simultaneousGesture(feedPinch)
         }
     }
 
-    /// Pinch is the same zoom the toolbar chips drive, so the two media agree:
-    /// the crops (and their marks and highlights) grow in place.
+    /// Pinch magnifies the card under the fingers, at the scale the toolbar
+    /// chips share. Only that answer grows, so the feed above it does not run
+    /// away from the hand doing the pinching.
     private var feedPinch: some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                if pinchBase == nil {
+                    pinchBase = zoom
+                    if zoom <= 1.001, zoomedCard == nil {
+                        zoomedCard = cardKey(under: value.startAnchor) ?? leadingCardKey()
+                    }
+                }
                 let base = pinchBase ?? zoom
-                if pinchBase == nil { pinchBase = zoom }
                 let next = min(max(base * value.magnification, 1), 2.5)
                 if abs(next - zoom) > 0.005 {
                     zoom = next
@@ -130,6 +174,9 @@ struct QuestionFeedView: View {
             }
             .onEnded { _ in
                 pinchBase = nil
+                if zoom <= 1.001 {
+                    zoomedCard = nil
+                }
             }
     }
 
@@ -288,7 +335,7 @@ struct QuestionFeedView: View {
             flashToken: isFlashed ? flashToken : 0,
             flashedMarkID: isFlashed ? flashedMarkID : nil,
             controller: controller,
-            zoom: zoom,
+            zoom: zoomFor(student, spec),
             onInkChanged: { onInkChanged(student) },
             onMarkGesture: { verdict, point in
                 applyGesture(verdict, at: point, to: student, result: results.first)
@@ -307,6 +354,49 @@ struct QuestionFeedView: View {
             onMoveBookmark: onMoveBookmark,
             onEditNoteBookmark: onEditNoteBookmark
         )
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: CardFrameKey.self,
+                    value: [cardKey(student, spec): proxy.frame(in: .named(Self.viewportSpace))]
+                )
+            }
+        }
+    }
+
+    // MARK: Zoom lens
+
+    private func cardKey(_ student: Submission, _ spec: QuestionSpec) -> String {
+        "\(student.id.uuidString)|\(spec.questionRef)"
+    }
+
+    /// Only the card the pinch landed on carries the magnification; every
+    /// other answer stays at its fit size.
+    private func zoomFor(_ student: Submission, _ spec: QuestionSpec) -> CGFloat {
+        zoomedCard == cardKey(student, spec) ? zoom : 1
+    }
+
+    /// Which answer sits under a point given as a fraction of the list.
+    private func cardKey(under anchor: UnitPoint) -> String? {
+        let y = listFrame.minY + anchor.y * max(listFrame.height, 1)
+        if let hit = cardFrames.first(where: { $0.value.minY <= y && $0.value.maxY >= y }) {
+            return hit.key
+        }
+        // Between two cards (a section header, the gap under the rail): the
+        // nearest answer is still the one the teacher meant.
+        return cardFrames.min {
+            abs($0.value.midY - y) < abs($1.value.midY - y)
+        }?.key
+    }
+
+    /// The card to magnify when geometry hasn't caught up — the first answer
+    /// of the question on screen. A chip tap that lands before the feed has
+    /// measured itself still zooms something the teacher can see.
+    private func leadingCardKey() -> String? {
+        guard let ref = currentRef ?? specs.first?.questionRef,
+              let student = students.first
+        else { return nil }
+        return "\(student.id.uuidString)|\(ref)"
     }
 
     /// Ink in a crop settles that crop's own question — the card *is* the
@@ -647,12 +737,21 @@ private struct SectionOffsetKey: PreferenceKey {
     }
 }
 
-/// The feed's rendered width — opening the drawer changes it, and the crop
-/// heights go with it.
-private struct FeedWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+/// The feed's List frame in the screen space its cards are measured in —
+/// opening the drawer changes the width, and the crop heights go with it.
+private struct FeedFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
-        if next > 0 { value = next }
+        if next.width > 0, next.height > 0 { value = next }
+    }
+}
+
+/// Every laid-out answer card, positioned in the viewport. A pinch reads this
+/// to find the answer under the fingers.
+private struct CardFrameKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }

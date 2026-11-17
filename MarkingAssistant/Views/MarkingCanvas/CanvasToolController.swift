@@ -17,7 +17,7 @@ enum MarkingTool: String, CaseIterable, Identifiable {
         case .bluePen:
             PKInkingTool(.pen, color: UIColor(red: 0.16, green: 0.35, blue: 0.7, alpha: 1), width: 4.5)
         case .highlighter:
-            PKInkingTool(.marker, color: UIColor(red: 1.0, green: 0.84, blue: 0.15, alpha: 0.45), width: 26)
+            PKInkingTool(.marker, color: UIColor(red: 1.0, green: 0.84, blue: 0.15, alpha: 0.55), width: 26)
         case .eraser:
             PKEraserTool(.vector)
         }
@@ -212,14 +212,17 @@ struct CanvasPageView: UIViewRepresentable {
         // must never intercept those gestures for its own (no-op) scrolling.
         canvas.isScrollEnabled = false
         canvas.alwaysBounceVertical = false
-        // On real iPad hardware only Apple Pencil draws so fingers scroll pages
-        // (plan §5.3). The simulator and the Mac "Designed for iPad" runtime
-        // have no pencil — mouse input draws unless the teacher toggles pan.
+        // On real iPad hardware the pen tools accept any input: a teacher with
+        // a finger, a capacitive stylus or an Apple Pencil all draw. Navigation
+        // stays explicit — the Scroll tool takes the canvas away — which is
+        // what the rail's two-mode model already promises. `-pencilOnlyDrawing`
+        // restores Apple's pencil-only behaviour for classes that prefer it.
         let anyInput = ProcessInfo.processInfo.arguments.contains("-allowAnyInput")
+        let pencilOnly = ProcessInfo.processInfo.arguments.contains("-pencilOnlyDrawing")
         #if targetEnvironment(simulator)
         canvas.drawingPolicy = (fingerDrawing || anyInput) ? .anyInput : .pencilOnly
         #else
-        canvas.drawingPolicy = anyInput ? .anyInput : .pencilOnly
+        canvas.drawingPolicy = pencilOnly ? .pencilOnly : .anyInput
         #endif
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive

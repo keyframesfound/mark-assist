@@ -505,7 +505,7 @@ extension MarkingTool {
         switch self {
         case .redPen: "Red"
         case .bluePen: "Blue"
-        case .highlighter: "Marker"
+        case .highlighter: "Highlighter"
         case .eraser: "Eraser"
         }
     }

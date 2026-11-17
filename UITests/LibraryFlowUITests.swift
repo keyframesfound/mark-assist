@@ -1236,6 +1236,7 @@ final class LibraryFlowUITests: XCTestCase {
             evaluatedWith: app.staticTexts["zoomLabel"]
         )
         waitForExpectations(timeout: 4)
+        shot(app, "15-zoom-lens")
         app.buttons["ZoomOut"].tap()
 
         // A pinch is the same zoom as the chips, so both media agree.
