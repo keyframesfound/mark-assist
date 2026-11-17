@@ -174,9 +174,7 @@ struct ReferenceSidebar: View {
                                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                                             .fill(tint(for: result).opacity(0.14))
                                             .frame(width: 36, height: 36)
-                                        Image(systemName: icon(for: result))
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(tint(for: result))
+                                        badge(for: result)
                                     }
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
@@ -270,19 +268,37 @@ struct ReferenceSidebar: View {
             .accessibilityIdentifier("sidebarGroup-\(groupTitle(for: result))")
     }
 
+    /// The row's colour is the mark's own verdict — green at full marks, red
+    /// with marks, grey at zero — never an approval tick or cross.
     private func tint(for result: QuestionResult) -> Color {
         switch result.state {
         case .suggested: MAInk.ai
-        case .confirmed: MAInk.pen
-        case .rejected: MAColor.outline
+        case .confirmed: MAInk.score(result.finalMark, of: result.maxMark)
+        case .rejected:
+            result.markedByHand
+                ? MAInk.score(result.finalMark, of: result.maxMark)
+                : MAColor.outline
         }
     }
 
-    private func icon(for result: QuestionResult) -> String {
+    /// The leading cell says what the row is, without a verdict glyph: the
+    /// mark itself once decided, the AI sparkle while a decision is pending,
+    /// a dash for a declined suggestion the teacher still has to mark.
+    @ViewBuilder
+    private func badge(for result: QuestionResult) -> some View {
         switch result.state {
-        case .suggested: "sparkles"
-        case .confirmed: result.finalMark > 0 ? "checkmark" : "xmark"
-        case .rejected: result.markedByHand ? "xmark" : "minus"
+        case .suggested:
+            Image(systemName: "sparkles")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(tint(for: result))
+        case .rejected where !result.markedByHand:
+            Image(systemName: "minus")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(tint(for: result))
+        case .confirmed, .rejected:
+            Text(Format.mark(result.finalMark))
+                .font(.system(size: 15, weight: .bold).monospacedDigit())
+                .foregroundStyle(tint(for: result))
         }
     }
 

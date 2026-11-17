@@ -186,7 +186,7 @@ struct MarkingWorkspaceView: View {
                     .safeAreaInset(edge: .bottom) {
                         // Both screens take ink. The feed hides the page
                         // pager and zoom because it has neither.
-                        toolStrip
+                        toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
                     }
                     // Hold the canvas on the leading edge: a ZStack aligned
                     // trailing would slide the paper under the drawer.
@@ -638,7 +638,18 @@ struct MarkingWorkspaceView: View {
         }
     }
 
-    private var toolStrip: some View {
+    private func toolStrip(available: CGFloat) -> some View {
+        // The inset is proposed the whole screen even when the drawer takes a
+        // third of it, so the rail is capped and pinned leading: centred on
+        // the screen it would sit under the drawer, half of it unreachable.
+        HStack(spacing: 0) {
+            rail(available: available)
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func rail(available: CGFloat) -> some View {
         MarkingToolBar(
             controller: controller,
             pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
@@ -656,9 +667,11 @@ struct MarkingWorkspaceView: View {
             // Highlights work in both modes now: in the feed, a highlight is
             // drawn on the student's page under the crop it was drawn in.
             bookmarksEnabled: true,
-            showsNavigation: true
+            showsNavigation: true,
+            // The rail may only use the width the drawer leaves it.
+            availableWidth: available
         )
-        .padding(.bottom, 8)
+        .frame(maxWidth: available)
     }
 
     // MARK: Bookmarks

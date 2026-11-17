@@ -28,6 +28,10 @@ struct MarkingToolBar: View {
     /// Legacy switch for a strip without navigation. Both marking surfaces
     /// now share the full rail (pager, zoom, ink tools).
     var showsNavigation: Bool = true
+    /// Points the rail may use. The workspace knows this exactly — it already
+    /// subtracts the reference drawer — so the toolbar never has to guess from
+    /// its own ideal size (a guess that drew the wide rail under the drawer).
+    var availableWidth: CGFloat = 1000
 
     @State private var canUndo = false
     @State private var canRedo = false
@@ -46,12 +50,20 @@ struct MarkingToolBar: View {
     private let cell: CGFloat = 46
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            rail
-            ScrollView(.horizontal, showsIndicators: false) {
+        Group {
+            if availableWidth >= Self.oneRowWidth {
                 rail
+            } else if availableWidth >= Self.twoRowWidth {
+                // With the drawer open in portrait the screen is roughly half
+                // as wide as the rail: two rows keep every control visible and
+                // full-size instead of hiding undo behind a scroll.
+                stackedRail
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    rail
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(maxWidth: .infinity)
         .offset(y: appeared ? 0 : 18)
@@ -65,6 +77,11 @@ struct MarkingToolBar: View {
             canRedo = manager.canRedo
         }
     }
+
+    /// Enough for every panel on one line.
+    private static let oneRowWidth: CGFloat = 780
+    /// Enough for inks + highlights and navigation stacked two rows deep.
+    private static let twoRowWidth: CGFloat = 340
 
     private var rail: some View {
         HStack(spacing: 8) {
@@ -96,6 +113,44 @@ struct MarkingToolBar: View {
             }
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
+
+    /// The narrow-width fallback: inks on one row, navigation on the next.
+    private var stackedRail: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 8) {
+                panel {
+                    scrollCell
+                    ForEach(MarkingTool.allCases) { tool in
+                        toolCell(tool)
+                    }
+                }
+
+                if bookmarksEnabled {
+                    panel { bookmarkCell }
+                }
+            }
+
+            HStack(spacing: 8) {
+                if showsNavigation {
+                    if pageCount > 1 {
+                        panel { pager }
+                    }
+                    panel { zoom }
+                }
+
+                panel {
+                    undoCell(symbol: "arrow.uturn.backward", title: "Undo", allowed: canUndo && inkActive) {
+                        controller.undo()
+                    }
+                    undoCell(symbol: "arrow.uturn.forward", title: "Redo", allowed: canRedo && inkActive) {
+                        controller.redo()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
         .padding(.vertical, 4)
     }
 

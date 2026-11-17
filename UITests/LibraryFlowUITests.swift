@@ -1455,4 +1455,40 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(2)
         shot(app, "L4-live-canvas")
     }
+
+    /// The rail has to stay clear of the reference drawer: it used to be
+    /// centred on the whole screen and disappear under the sidebar, taking
+    /// undo, zoom and the pager with it.
+    func testToolbarStaysClearOfTheDrawer() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting", "-questionModeDemo"]
+        app.launch()
+        settleLaunch(app)
+        openNewtonDetail(app)
+        app.buttons["entry-question-1(a)"].tap()
+        _ = app.descendants(matching: .any).matching(identifier: "questionSection-1(a)").firstMatch
+            .waitForExistence(timeout: 10)
+        app.buttons["referenceToggle"].tap()
+
+        let drawerAnchor = app.descendants(matching: .any)
+            .matching(identifier: "sidebarQuestionContext").firstMatch
+        XCTAssertTrue(drawerAnchor.waitForExistence(timeout: 6), "The drawer should be open")
+        let drawerEdge = drawerAnchor.frame.minX
+
+        let controls = ["panModeToggle", "tool-redPen", "tool-bluePen", "tool-highlighter",
+                        "tool-eraser", "bookmarkTool", "PagePrev", "PageNext", "zoomLabel", "ZoomIn"]
+        for name in controls {
+            let el = app.descendants(matching: .any).matching(identifier: name).firstMatch
+            XCTAssertTrue(el.waitForExistence(timeout: 4), "\(name) should stay on screen with the drawer open")
+            XCTAssertLessThanOrEqual(el.frame.maxX, drawerEdge + 1,
+                                     "\(name) should not slide under the drawer")
+        }
+
+        // Two rows: navigation sits below the inks instead of being pushed off.
+        let inkRow = app.buttons["tool-eraser"].frame
+        let pagerRow = app.buttons["PagePrev"].frame
+        XCTAssertGreaterThan(pagerRow.minY, inkRow.maxY,
+                             "In the narrow layout navigation wraps below the ink tools")
+        shot(app, "diag-toolbar-drawer")
+    }
 }
