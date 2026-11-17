@@ -25,8 +25,9 @@ struct AnswerCropView: View {
     let onInkChanged: () -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
     let onWrittenMark: (Double, CGPoint) -> Void
-    /// Ticks still on the page after an erase, by page-normalized centre.
-    let onTickInkChanged: ([CGPoint]) -> Void
+    /// Ticks still on the page after an erase (page-normalized centres), plus
+    /// the score boxes that no longer hold ink.
+    let onTickInkChanged: ([CGPoint], Set<String>) -> Void
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
     let onDragCommit: () -> Void
@@ -104,7 +105,10 @@ struct AnswerCropView: View {
 
             // Scribble lives on the box: the score is read as text the moment
             // the pen lifts, with no recognition wait at all.
-            if let scoreBox, !controller.isPanMode && !controller.isBookmarkToolActive {
+            if let scoreBox,
+               !controller.isPanMode,
+               !controller.isBookmarkToolActive,
+               controller.selectedTool != .eraser {
                 ScoreScribbleBox(
                     box: scoreBox,
                     maxMark: results.first?.maxMark ?? 0,
@@ -118,7 +122,7 @@ struct AnswerCropView: View {
                         )
                     },
                     onStroke: { lines in
-                        commitScribbleInk(lines)
+                        commitScribbleInk(lines, box: scoreBox)
                     }
                 )
             }
@@ -191,10 +195,10 @@ struct AnswerCropView: View {
     }
 
     /// The ink Scribble consumed stays on the page.
-    private func commitScribbleInk(_ lines: [[CGPoint]]) {
-        let ink = (controller.selectedTool.pkTool as? PKInkingTool)?.ink
-            ?? PKInk(.pen, color: UIColor(MAInk.pen))
-        guard let data = ScoreInk.append(lines, to: page, ink: ink) else { return }
+    private func commitScribbleInk(_ lines: [[CGPoint]], box: ScoreBox) {
+        let ink = controller.style(for: controller.selectedTool).pkInk
+        guard let data = ScoreInk.append(lines, to: page, ink: ink, replacing: box.rect)
+        else { return }
         onInkChanged()
         NotificationCenter.default.post(
             name: .pageInkChanged,

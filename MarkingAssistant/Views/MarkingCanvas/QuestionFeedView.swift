@@ -343,8 +343,8 @@ struct QuestionFeedView: View {
             onWrittenMark: { value, point in
                 applyWritten(value, at: point, to: student, result: results.first)
             },
-            onTickInkChanged: { centres in
-                repairTicks(centres, for: student, spec: spec, page: page)
+            onTickInkChanged: { centres, emptiedBoxes in
+                repairTicks(centres, emptiedBoxes: emptiedBoxes, for: student, spec: spec, page: page)
             },
             onStateChange: { onStateChange(student) },
             onRequestDecision: onRequestDecision,
@@ -431,6 +431,7 @@ struct QuestionFeedView: View {
     /// ignored here — the card showing that question repairs itself.
     private func repairTicks(
         _ centres: [CGPoint],
+        emptiedBoxes: Set<String>,
         for student: Submission,
         spec: QuestionSpec,
         page: SubmissionPage?
@@ -438,10 +439,21 @@ struct QuestionFeedView: View {
         guard let page,
               let result = student.results.first(where: {
                   $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
-              }),
-              result.markedByHand, !result.markedByNumber
+              })
         else { return }
 
+        // A written score whose ink was erased is gone with it.
+        if result.markedByNumber {
+            guard emptiedBoxes.contains(spec.questionRef) else { return }
+            result.finalMark = 0
+            result.state = .rejected
+            result.markedByNumber = false
+            result.markedByHand = true
+            onStateChange(student)
+            return
+        }
+
+        guard result.markedByHand else { return }
         let pageResults = student.results.filter { $0.pageIndex == page.pageIndex }
         let count = min(
             centres.filter {

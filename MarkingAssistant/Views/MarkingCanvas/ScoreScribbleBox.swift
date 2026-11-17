@@ -74,18 +74,49 @@ private struct ScoreScribbleField: UIViewRepresentable {
     let onScore: (Double) -> Void
     let onStroke: ([[CGPoint]]) -> Void
 
-    func makeUIView(context: Context) -> ScribbleTextField {
-        let field = ScribbleTextField()
-        field.maxMark = maxMark
-        field.onScore = onScore
-        field.onStroke = onStroke
-        return field
+    func makeUIView(context: Context) -> ScribbleScoreHost {
+        let host = ScribbleScoreHost()
+        host.onStroke = onStroke
+        host.field.maxMark = maxMark
+        host.field.onScore = onScore
+        return host
     }
 
-    func updateUIView(_ field: ScribbleTextField, context: Context) {
-        field.maxMark = maxMark
-        field.onScore = onScore
-        field.onStroke = onStroke
+    func updateUIView(_ host: ScribbleScoreHost, context: Context) {
+        host.onStroke = onStroke
+        host.field.maxMark = maxMark
+        host.field.onScore = onScore
+    }
+}
+
+/// The field, plus a pencil watcher on the *container*.
+///
+/// A recognizer attached to the field itself never saw the touches: Scribble
+/// takes them first, so the handwriting was drawn by the system, then vanished
+/// when the recogniser committed text. One level up the hierarchy sees them
+/// too, and keeps the path.
+final class ScribbleScoreHost: UIView {
+    let field = ScribbleTextField()
+    var onStroke: (([[CGPoint]]) -> Void)?
+    private let observer = PencilStrokeObserver()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        field.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: leadingAnchor),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor),
+            field.topAnchor.constraint(equalTo: topAnchor),
+            field.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        observer.onStroke = { [weak self] lines in self?.onStroke?(lines) }
+        addGestureRecognizer(observer)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not supported")
     }
 }
 
@@ -94,12 +125,7 @@ private struct ScoreScribbleField: UIViewRepresentable {
 final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
     var maxMark: Double = 0
     var onScore: (Double) -> Void = { _ in }
-    var onStroke: ([[CGPoint]]) -> Void = { _ in }
 
-    /// Watches the pencil beside Scribble — a recognizer that never claims the
-    /// touch, so the system's recognition is untouched — and hands the path
-    /// back so it can be kept as ink.
-    private let inkObserver = PencilStrokeObserver()
 
     /// Set while the field's own text is being cleared, so the clearing does
     /// not look like another score.
@@ -125,8 +151,6 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
         textContentType = .none
         addInteraction(UIScribbleInteraction(delegate: self))
         addTarget(self, action: #selector(textChanged), for: .editingChanged)
-        inkObserver.onStroke = { [weak self] lines in self?.onStroke(lines) }
-        addGestureRecognizer(inkObserver)
     }
 
     required init?(coder: NSCoder) {
@@ -249,9 +273,27 @@ final class PencilStrokeObserver: UIGestureRecognizer, UIGestureRecognizerDelega
 /// Turns a captured pencil path into real page ink: persisted with the page,
 /// exported in the PDF, and identical on every crop that shows it.
 enum ScoreInk {
-    static func append(_ lines: [[CGPoint]], to page: SubmissionPage, ink: PKInk) -> Data? {
+    /// Adds the handwriting to the page. When the box already holds a number
+    /// it is replaced: a score box keeps one score, not a pile of attempts.
+    static func append(
+        _ lines: [[CGPoint]],
+        to page: SubmissionPage,
+        ink: PKInk,
+        replacing box: CGRect? = nil
+    ) -> Data? {
         guard !lines.isEmpty else { return nil }
-        let existing = page.pkDrawingData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+        let drawing = page.pkDrawingData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+        let existing = box.map { rect in
+            let pageRect = CGRect(
+                x: rect.minX * page.width,
+                y: rect.minY * page.height,
+                width: rect.width * page.width,
+                height: rect.height * page.height
+            ).insetBy(dx: -12, dy: -12)
+            return PKDrawing(strokes: drawing.strokes.filter { stroke in
+                !stroke.renderBounds.intersects(pageRect)
+            })
+        } ?? drawing
         let strokes: [PKStroke] = lines.compactMap { line in
             guard line.count > 1 else { return nil }
             let points = line.enumerated().map { index, fraction in

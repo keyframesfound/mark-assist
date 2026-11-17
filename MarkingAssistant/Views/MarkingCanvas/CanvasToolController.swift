@@ -291,10 +291,11 @@ struct CanvasPageView: UIViewRepresentable {
     /// A hand-written mark ("2", "2/3") read off the fresh ink once the
     /// teacher pauses — Vision reads the value, the nearest question takes it.
     var onWrittenMark: (Double, CGPoint, CGSize) -> Void = { _, _, _ in }
-    /// Fires after ink is erased or undone, with the centre of every tick that
-    /// is still on the page. The mark is re-derived from that count, so a
-    /// deleted tick takes its mark with it.
-    var onTickInkChanged: (([CGPoint]) -> Void)? = nil
+    /// Fires after ink is erased or undone: the centre of every tick still on
+    /// the page, and the score boxes that were emptied. The mark is re-derived
+    /// from that, so a deleted tick — or a deleted written score — takes its
+    /// mark with it.
+    var onTickInkChanged: (([CGPoint], Set<String>) -> Void)? = nil
     /// The red boxes on this page. Only ink written inside one of them is read
     /// as a score; a number anywhere else stays ordinary annotation.
     var scoreBoxes: [ScoreBox] = []
@@ -379,9 +380,9 @@ struct CanvasPageView: UIViewRepresentable {
         let onDrawingChanged: (Data) -> Void
         let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void
         let onWrittenMark: (Double, CGPoint, CGSize) -> Void
-        /// The ticks still on the page after an erase, by page-normalized
-        /// centre: the score is their count.
-        var onTickInkChanged: (([CGPoint]) -> Void)?
+        /// Ticks still on the page after an erase (by page-normalized centre),
+        /// plus the score boxes that no longer hold ink.
+        var onTickInkChanged: (([CGPoint], Set<String>) -> Void)?
         /// The page's score boxes, in page-normalized coordinates. Refreshed
         /// by `updateUIView` — an anchor can move.
         var scoreBoxes: [ScoreBox]
@@ -420,6 +421,9 @@ struct CanvasPageView: UIViewRepresentable {
         /// mid-stroke, once when the pen lifts — and a tick must only ever
         /// count once.
         private var decidedStrokes: Set<Int> = []
+        /// Score boxes that held ink at the last look. A box that had a number
+        /// and now has none is a written score the teacher erased.
+        private var boxesWithInk: Set<String> = []
         /// The last stroke that was not a mark on its own, kept so the next
         /// stroke can pair with it into a two-stroke V. Cleared as soon as a
         /// decision is made.
@@ -439,7 +443,7 @@ struct CanvasPageView: UIViewRepresentable {
             onMarkGesture: @escaping (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void,
             onWrittenMark: @escaping (Double, CGPoint, CGSize) -> Void,
             scoreBoxes: [ScoreBox],
-            onTickInkChanged: (([CGPoint]) -> Void)? = nil
+            onTickInkChanged: (([CGPoint], Set<String>) -> Void)? = nil
         ) {
             self.onDrawingChanged = onDrawingChanged
             self.onMarkGesture = onMarkGesture
@@ -460,6 +464,8 @@ struct CanvasPageView: UIViewRepresentable {
             if count < previousStrokeCount || count < settledStrokeCount {
                 // Erasing (or undo) resets the pending gesture and any
                 // half-written number.
+                let emptied = boxesWithInk.subtracting(inkedBoxes(in: canvasView))
+                boxesWithInk = inkedBoxes(in: canvasView)
                 pendingStrokes.removeAll()
                 gestureWorkItem?.cancel()
                 numberStrokes.removeAll()
@@ -469,7 +475,7 @@ struct CanvasPageView: UIViewRepresentable {
                 harvestedTailPoints = -1
                 decidedStrokes = decidedStrokes.filter { $0 < count }
                 pairCandidate = nil
-                scheduleTickRepair(of: canvasView)
+                scheduleTickRepair(of: canvasView, emptiedBoxes: emptied)
             }
             previousStrokeCount = count
             scheduleSave(of: canvasView)
@@ -588,11 +594,12 @@ struct CanvasPageView: UIViewRepresentable {
             harvestedTailPoints = -1
             decidedStrokes.removeAll()
             pairCandidate = nil
+            boxesWithInk = inkedBoxes(in: canvas)
         }
 
         /// After ink goes away, recount the ticks that are left: the score is
         /// the number of ticks on the page, so erasing one has to lower it.
-        private func scheduleTickRepair(of canvasView: PKCanvasView) {
+        private func scheduleTickRepair(of canvasView: PKCanvasView, emptiedBoxes: Set<String>) {
             repairWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self, weak canvasView] in
                 guard let self, let canvasView, let onTickInkChanged else { return }
@@ -606,11 +613,31 @@ struct CanvasPageView: UIViewRepresentable {
                         y: min(max($0.y / max(bounds.height, 1), 0), 1)
                     )
                 }
-                NSLog("MARK-REPAIR ticks=%d", centres.count)
-                onTickInkChanged(centres)
+                NSLog("MARK-REPAIR ticks=%d emptied=%d", centres.count, emptiedBoxes.count)
+                onTickInkChanged(centres, emptiedBoxes)
             }
             repairWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        }
+
+        /// Which score boxes hold ink right now.
+        private func inkedBoxes(in canvasView: PKCanvasView) -> Set<String> {
+            let strokes = canvasView.drawing.strokes
+            guard !scoreBoxes.isEmpty, !strokes.isEmpty else { return [] }
+            let size = canvasView.bounds.size
+            var filled = Set<String>()
+            for box in scoreBoxes {
+                let rect = CGRect(
+                    x: box.rect.minX * size.width,
+                    y: box.rect.minY * size.height,
+                    width: box.rect.width * size.width,
+                    height: box.rect.height * size.height
+                ).insetBy(dx: -8, dy: -8)
+                if strokes.contains(where: { $0.renderBounds.intersects(rect) }) {
+                    filled.insert(box.questionRef)
+                }
+            }
+            return filled
         }
 
         /// Called once the canvas has loaded its page drawing: everything in
@@ -623,6 +650,7 @@ struct CanvasPageView: UIViewRepresentable {
             harvestedTailPoints = -1
             decidedStrokes.removeAll()
             pairCandidate = nil
+            boxesWithInk = inkedBoxes(in: canvas)
         }
 
         // MARK: Tick / cross gesture watch

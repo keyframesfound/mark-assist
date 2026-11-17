@@ -22,7 +22,7 @@ struct StudentAnswerCard: View {
     let onInkChanged: () -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
     let onWrittenMark: (Double, CGPoint) -> Void
-    let onTickInkChanged: ([CGPoint]) -> Void
+    let onTickInkChanged: ([CGPoint], Set<String>) -> Void
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
     let onDragCommit: () -> Void

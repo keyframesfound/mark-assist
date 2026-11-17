@@ -96,8 +96,8 @@ struct PageCompositeView: View {
                         onWrittenMark: { value, normalized, _ in
                             applyWrittenMark(value, at: normalized)
                         },
-                        onTickInkChanged: { centres in
-                            repairTickMarks(centres)
+                        onTickInkChanged: { centres, emptiedBoxes in
+                            repairTickMarks(centres, emptiedBoxes: emptiedBoxes)
                         },
                         scoreBoxes: scoreBoxes
                     )
@@ -119,7 +119,9 @@ struct PageCompositeView: View {
                 // itself: write the score there and it is read as text the
                 // instant the pen lifts. Ink anywhere else stays ink and goes
                 // to the stroke reader, which is the fallback.
-                if !controller.isPanMode && !controller.isBookmarkToolActive {
+                if !controller.isPanMode,
+                   !controller.isBookmarkToolActive,
+                   controller.selectedTool != .eraser {
                     ForEach(scoreBoxes.indices, id: \.self) { index in
                         let box = scoreBoxes[index]
                         ScoreScribbleBox(
@@ -134,7 +136,7 @@ struct PageCompositeView: View {
                                 )
                             },
                             onStroke: { lines in
-                                commitScribbleInk(lines)
+                                commitScribbleInk(lines, box: box)
                             }
                         )
                     }
@@ -240,8 +242,13 @@ struct PageCompositeView: View {
 
     /// Keep the handwriting that Scribble read: it belongs on the paper, in the
     /// export, and under the teacher's eye.
-    private func commitScribbleInk(_ lines: [[CGPoint]]) {
-        guard let data = ScoreInk.append(lines, to: page, ink: inkForScribble) else { return }
+    private func commitScribbleInk(_ lines: [[CGPoint]], box: ScoreBox) {
+        guard let data = ScoreInk.append(
+            lines,
+            to: page,
+            ink: inkForScribble,
+            replacing: box.rect
+        ) else { return }
         notifyInkChange()
         NotificationCenter.default.post(
             name: .pageInkChanged,
@@ -250,9 +257,10 @@ struct PageCompositeView: View {
         )
     }
 
+    /// The ink the teacher is actually holding: its saved colour and nib, not
+    /// the tool's factory default.
     private var inkForScribble: PKInk {
-        (controller.selectedTool.pkTool as? PKInkingTool)?.ink
-            ?? PKInk(.pen, color: UIColor(MAInk.pen))
+        controller.style(for: controller.selectedTool).pkInk
     }
 
     private func deleteBookmark(_ bookmark: BookmarkRect) {
@@ -302,7 +310,7 @@ struct PageCompositeView: View {
     /// After ink is erased, the ticks left on the page are the score. A
     /// question the teacher marked with ticks loses a mark when a tick is
     /// deleted, and goes back to zero when none are left.
-    private func repairTickMarks(_ centres: [CGPoint]) {
+    private func repairTickMarks(_ centres: [CGPoint], emptiedBoxes: Set<String>) {
         var counts: [String: Int] = [:]
         for centre in centres {
             guard let target = MarkTargeting.target(atY: centre.y, results: pageResults)
@@ -311,7 +319,17 @@ struct PageCompositeView: View {
         }
 
         var changed = false
-        for result in pageResults where result.markedByHand && !result.markedByNumber {
+        for result in pageResults {
+            // A written score whose ink was erased is gone with it.
+            if result.markedByNumber, emptiedBoxes.contains(result.questionRef) {
+                result.finalMark = 0
+                result.state = .rejected
+                result.markedByNumber = false
+                result.markedByHand = true
+                changed = true
+                continue
+            }
+            guard result.markedByHand, !result.markedByNumber else { continue }
             let count = min(counts[result.questionRef] ?? 0, Int(result.maxMark))
             guard result.finalMark != Double(count) else { continue }
             result.finalMark = Double(count)
