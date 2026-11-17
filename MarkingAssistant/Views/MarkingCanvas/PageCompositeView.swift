@@ -65,13 +65,29 @@ struct PageCompositeView: View {
                         // workspace persist it and refresh the Drive copy.
                         notifyStateChange()
                     },
-                    onMarkGesture: { verdict, normalized, pageSize in
-                        applyMarkGesture(verdict, at: normalized, pageSize: pageSize)
+                    onMarkGesture: { verdict, normalized, _ in
+                        // Distance to a mark is measured in screen points, not
+                        // in the canvas's page-image coordinate space.
+                        applyMarkGesture(
+                            verdict,
+                            at: normalized,
+                            pageSize: CGSize(width: width, height: height)
+                        )
                     },
-                    onWrittenMark: { value, normalized, pageSize in
-                        applyWrittenMark(value, at: normalized, pageSize: pageSize)
+                    onWrittenMark: { value, normalized, _ in
+                        applyWrittenMark(
+                            value,
+                            at: normalized,
+                            pageSize: CGSize(width: width, height: height)
+                        )
                     }
                 )
+                // The canvas lives in the page image's own coordinate space
+                // (1 pt = 1 px), so strokes mean the same thing on the paper,
+                // in the feed's crops, and in the exported PDF. SwiftUI scales
+                // it down to the on-screen page.
+                .frame(width: page.width, height: page.height)
+                .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
                 .allowsHitTesting(!bookmarkMode)
 
                 ForEach(pageResults, id: \.id) { result in

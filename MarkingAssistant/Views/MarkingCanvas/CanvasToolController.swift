@@ -10,12 +10,14 @@ enum MarkingTool: String, CaseIterable, Identifiable {
     var pkTool: PKTool {
         switch self {
         case .redPen:
-            // The guidelines' deep red ink (#7D201D) — matches MAInk.pen.
-            PKInkingTool(.pen, color: UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1), width: 3)
+            // The guidelines' deep red ink (#7D201D) — matches MAInk.pen. The
+            // canvas draws in page-image coordinates and is scaled down to the
+            // screen, so the width is sized to land at ~3pt on glass.
+            PKInkingTool(.pen, color: UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1), width: 4.5)
         case .bluePen:
-            PKInkingTool(.pen, color: UIColor(red: 0.16, green: 0.35, blue: 0.7, alpha: 1), width: 3)
+            PKInkingTool(.pen, color: UIColor(red: 0.16, green: 0.35, blue: 0.7, alpha: 1), width: 4.5)
         case .highlighter:
-            PKInkingTool(.marker, color: UIColor(red: 1.0, green: 0.84, blue: 0.15, alpha: 0.45), width: 18)
+            PKInkingTool(.marker, color: UIColor(red: 1.0, green: 0.84, blue: 0.15, alpha: 0.45), width: 26)
         case .eraser:
             PKEraserTool(.vector)
         }

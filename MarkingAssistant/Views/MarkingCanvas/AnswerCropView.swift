@@ -97,7 +97,10 @@ struct AnswerCropView: View {
             },
             fingerDrawing: false
         )
-        .frame(width: width, height: pageHeight)
+        // Page-image coordinates, scaled to the card — the same space the
+        // Full Paper canvas and the exporter use.
+        .frame(width: page.width, height: page.height)
+        .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
         .offset(y: -CGFloat(band.top) * pageHeight)
     }
 
