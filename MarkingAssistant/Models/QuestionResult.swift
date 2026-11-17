@@ -41,6 +41,11 @@ final class QuestionResult {
     /// box, not from ticks. A written score is final: later ticks beside it
     /// are annotation only.
     var markedByNumber: Bool = false
+    /// The AI's number the teacher approved with Accept. Recorded so a score
+    /// written later that disagrees can be shown as a conflict rather than
+    /// silently replacing the AI's mark. Nil when the AI's mark was never
+    /// accepted, or was declined.
+    var aiApprovedMark: Double?
 
     var submission: Submission?
 
@@ -59,6 +64,17 @@ final class QuestionResult {
     /// it myself", never an automatic zero.
     var hasDecidedMark: Bool {
         state == .confirmed || (state == .rejected && markedByHand)
+    }
+
+    /// The AI mark a hand-written score replaced, when that mark had already
+    /// been approved. Non-nil exactly when the teacher should be warned that
+    /// their score box disagrees with the AI they accepted.
+    var aiMarkConflict: Double? {
+        guard markedByNumber,
+              let approved = aiApprovedMark,
+              abs(finalMark - approved) > 0.001
+        else { return nil }
+        return approved
     }
 
     init(

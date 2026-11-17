@@ -66,6 +66,12 @@ enum MAColor {
     static let errorContainer = Color(hex: "FFDAD6")
     static let onErrorContainer = Color(hex: "93000A")
 
+    // Attention — a third signal, kept clear of both the navy chrome and the
+    // teacher's deep-red ink. Used when a score disagrees with an AI mark the
+    // teacher had already approved.
+    static let warning = Color(hex: "A15C00")
+    static let warningContainer = Color(hex: "FFF0D4")
+
     // Inverse (badges over imagery)
     static let inverseSurface = Color(hex: "2F3130")
     static let inverseOnSurface = Color(hex: "F1F1EF")
@@ -109,6 +115,17 @@ enum MAInk {
     /// AI-suggested marks awaiting the teacher's decision — navy like every
     /// other AI accent in the guidelines (violet retired 2026-11).
     static let ai = MAColor.primary
+    /// A mark at full marks reads green — the only place the palette spends
+    /// green on a mark.
+    static let full = Color(hex: "2E7D32")
+
+    /// A mark's colour at a glance: full marks green, some marks red, none
+    /// grey. The score speaks for itself — no tick or cross glyph.
+    static func score(_ value: Double, of maxMark: Double) -> Color {
+        if value <= 0.001 { return MAColor.outline }
+        if value >= maxMark - 0.001 { return full }
+        return pen
+    }
 }
 
 /// Palette offered when creating a class folder. Fixed, user-chosen identity colors.

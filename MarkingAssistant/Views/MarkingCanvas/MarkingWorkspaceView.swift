@@ -884,6 +884,7 @@ struct MarkingWorkspaceView: View {
                 result.finalMark = result.aiMark
                 result.teacherFeedback = result.aiFeedback
                 result.state = .confirmed
+                result.aiApprovedMark = result.aiMark
             }
         }
         if !targets.isEmpty { MAHaptic.fire(.success) }

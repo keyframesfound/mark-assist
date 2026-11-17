@@ -88,22 +88,39 @@ struct StudentAnswerCard: View {
     @ViewBuilder
     private var scoreChip: some View {
         if let result = results.first {
-            HStack(spacing: 5) {
-                if result.state == .suggested {
-                    Text("AI")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(MAColor.onPrimary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(MAInk.ai, in: Capsule())
+            HStack(spacing: 6) {
+                if let conflict = result.aiMarkConflict {
+                    HStack(spacing: 3) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("AI \(Format.mark(conflict))")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .strikethrough()
+                    }
+                    .foregroundStyle(MAColor.warning)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(MAColor.warningContainer, in: Capsule())
+                    .accessibilityLabel("Score box overrides the approved AI mark of \(Format.mark(conflict))")
+                    .accessibilityIdentifier("aiConflict-\(spec.questionRef)-\(submission.studentName)")
                 }
-                Text(markText(for: result))
-                    .font(.maScore(13).monospacedDigit())
+                HStack(spacing: 5) {
+                    if result.state == .suggested {
+                        Text("AI")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(MAColor.onPrimary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(MAInk.ai, in: Capsule())
+                    }
+                    Text(markText(for: result))
+                        .font(.maScore(13).monospacedDigit())
+                }
+                .foregroundStyle(tint(for: result))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(tint(for: result).opacity(0.12), in: Capsule())
             }
-            .foregroundStyle(tint(for: result))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint(for: result).opacity(0.12), in: Capsule())
         } else {
             Text(page == nil ? "No answer" : "Not marked")
                 .font(.maLabelSM)
@@ -122,12 +139,14 @@ struct StudentAnswerCard: View {
         return "\(Format.mark(value)) / \(Format.mark(result.maxMark))"
     }
 
+    /// The chip's colour is the mark's own: green for full marks, red for
+    /// some, grey for none — never an approval glyph.
     private func tint(for result: QuestionResult) -> Color {
-        switch result.state {
-        case .suggested: MAInk.ai
-        case .confirmed: MAInk.pen
-        case .rejected: MAColor.outline
+        if result.state == .rejected && !result.markedByHand {
+            return MAColor.outline
         }
+        let value = result.state == .suggested ? result.aiMark : result.finalMark
+        return MAInk.score(value, of: result.maxMark)
     }
 
     private var missingAnswer: some View {

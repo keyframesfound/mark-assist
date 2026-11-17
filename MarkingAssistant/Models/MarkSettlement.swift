@@ -53,7 +53,11 @@ enum MarkSettlement {
     /// teacher never wrote.
     ///
     /// Only ink from the score box reaches this: the canvas refuses to read a
-    /// number written anywhere else on the page.
+    /// number written anywhere else on the page. When the number replaces a
+    /// mark the teacher had already approved from the AI, `aiApprovedMark`
+    /// keeps that number so both marking screens can flag the conflict
+    /// (`QuestionResult.aiMarkConflict`) instead of letting the AI's mark
+    /// vanish without comment.
     @discardableResult
     static func applyWritten(_ value: Double, to result: QuestionResult) -> Outcome {
         guard value >= 0, value <= result.maxMark + 0.001 else { return .ignored }

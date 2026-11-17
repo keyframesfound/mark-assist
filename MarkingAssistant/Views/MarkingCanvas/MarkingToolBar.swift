@@ -1,9 +1,18 @@
 import PencilKit
 import SwiftUI
 
-/// Goodnotes-style floating tool rail: ink tools, page pager and zoom stepper
-/// (Goodnotes keeps navigation in the same bar), then undo/redo. A light
-/// glass capsule that floats over the paper — content scrolls beneath it.
+/// The floating marking rail.
+///
+/// Modelled on the iPad note apps teachers already use: each tool is a large
+/// icon-over-label cell, and related controls live in their own rounded panel
+/// rather than one long strip of 36-point dots. Bigger targets matter here —
+/// a teacher picks a tool mid-sentence, with the Pencil already in hand, and
+/// the old colour dots were easy to miss and easy to hit twice.
+///
+/// Layout, left to right: scroll/everyday tools panel, highlights panel, page
+/// pager, zoom, undo/redo. The rail scrolls horizontally only when the screen
+/// is too narrow for all of it (drawer open in portrait), so no panel is ever
+/// cut off.
 struct MarkingToolBar: View {
     @ObservedObject var controller: CanvasToolController
     var pageCount: Int = 0
@@ -32,69 +41,19 @@ struct MarkingToolBar: View {
         !controller.isPanMode && !controller.isBookmarkToolActive
     }
 
+    /// Side of a tool cell's tap area. Comfortably above the 44-point minimum,
+    /// so a hurried Pencil tap lands.
+    private let cell: CGFloat = 46
+
     var body: some View {
-        HStack(spacing: 4) {
-            // Pan mode: ink input off so the page scrolls under the finger.
-            Button {
-                MAHaptic.fire(.light)
-                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                    controller.setPanMode(!controller.isPanMode)
-                }
-            } label: {
-                Image(systemName: controller.isPanMode ? "hand.draw.fill" : "hand.draw")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(controller.isPanMode ? MAColor.onPrimary : MAColor.onSurfaceVariant)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        controller.isPanMode ? MAColor.primary : .clear,
-                        in: Circle()
-                    )
+        ViewThatFits(in: .horizontal) {
+            rail
+            ScrollView(.horizontal, showsIndicators: false) {
+                rail
             }
-            .buttonStyle(.pressable)
-            .accessibilityLabel(controller.isPanMode ? "Scroll mode, selected" : "Scroll mode")
-            .accessibilityIdentifier("panModeToggle")
-
-            ForEach(MarkingTool.allCases) { tool in
-                toolButton(tool)
-            }
-
-            if bookmarksEnabled {
-                bookmarkButton
-            }
-
-            if showsNavigation {
-                Divider()
-                    .frame(height: 22)
-                    .padding(.horizontal, 2)
-
-                if pageCount > 1 {
-                    pagerChip
-                    Divider()
-                        .frame(height: 22)
-                        .padding(.horizontal, 2)
-                }
-
-                zoomChip
-
-                Divider()
-                    .frame(height: 22)
-                    .padding(.horizontal, 2)
-            }
-
-            undoButton(symbol: "arrow.uturn.backward", label: "Undo", allowed: canUndo && inkActive) {
-                controller.undo()
-            }
-            undoButton(symbol: "arrow.uturn.forward", label: "Redo", allowed: canRedo && inkActive) {
-                controller.redo()
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(MAColor.paperEdge, lineWidth: 1)
-        }
-        .maElevation(.floating)
+        .frame(maxWidth: .infinity)
         .offset(y: appeared ? 0 : 18)
         .opacity(appeared ? 1 : 0)
         .onAppear {
@@ -107,10 +66,182 @@ struct MarkingToolBar: View {
         }
     }
 
+    private var rail: some View {
+        HStack(spacing: 8) {
+            panel {
+                scrollCell
+                ForEach(MarkingTool.allCases) { tool in
+                    toolCell(tool)
+                }
+            }
+
+            if bookmarksEnabled {
+                panel { bookmarkCell }
+            }
+
+            if showsNavigation {
+                if pageCount > 1 {
+                    panel { pager }
+                }
+                panel { zoom }
+            }
+
+            panel {
+                undoCell(symbol: "arrow.uturn.backward", title: "Undo", allowed: canUndo && inkActive) {
+                    controller.undo()
+                }
+                undoCell(symbol: "arrow.uturn.forward", title: "Redo", allowed: canRedo && inkActive) {
+                    controller.redo()
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
+
+    // MARK: Panels
+
+    /// One rounded panel of related controls, the way the reference toolbar
+    /// groups ink tools apart from navigation.
+    private func panel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 2) {
+            content()
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(
+            .ultraThinMaterial,
+            in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(MAColor.paperEdge, lineWidth: 1)
+        }
+        .shadow(color: MAShadow.tint.opacity(0.05), radius: 6, x: 0, y: 2)
+    }
+
+    /// The shared cell: icon over a short label, with the selected state
+    /// carried by a tinted rounded background.
+    private func cell<Icon: View>(
+        title: String,
+        selected: Bool,
+        tint: Color,
+        action: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        Button {
+            MAHaptic.fire(.light)
+            action()
+        } label: {
+            VStack(spacing: 2) {
+                icon()
+                    .frame(height: 24)
+                Text(title)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(selected ? MAColor.onSurface : MAColor.onSurfaceVariant)
+            .frame(width: cell + 4, height: cell)
+            .background(
+                selected ? tint : Color.clear,
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.pressable)
+    }
+
+    // MARK: Everyday tools
+
+    /// Pan mode: ink input off so the page scrolls under the finger.
+    private var scrollCell: some View {
+        let selected = controller.isPanMode
+        return cell(
+            title: "Scroll",
+            selected: selected,
+            tint: MAColor.primary,
+            action: {
+                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                    controller.setPanMode(!controller.isPanMode)
+                }
+            }
+        ) {
+            Image(systemName: selected ? "hand.draw.fill" : "hand.draw")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(selected ? MAColor.onPrimary : MAColor.onSurfaceVariant)
+        }
+        .accessibilityLabel(selected ? "Scroll mode, selected" : "Scroll mode")
+        .accessibilityIdentifier("panModeToggle")
+    }
+
+    private func toolCell(_ tool: MarkingTool) -> some View {
+        let selected = controller.selectedTool == tool && inkActive
+        return cell(
+            title: tool.shortTitle,
+            selected: selected,
+            tint: tool == .eraser ? MAColor.inkWash : tool.swatch.opacity(0.18),
+            action: {
+                // Tapping the tool that is already in hand hands the surface
+                // back to scrolling — the quickest way out of ink mode, and a
+                // teacher can never get stuck in a tool they no longer want.
+                if controller.selectedTool == tool && inkActive {
+                    withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                        controller.setPanMode(true)
+                    }
+                    return
+                }
+                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                    controller.apply(tool)
+                }
+            }
+        ) {
+            if tool == .eraser {
+                Image(systemName: "eraser")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(selected ? MAColor.primary : MAColor.onSurfaceVariant)
+            } else {
+                // A pen tip in the ink's own colour beats a bare dot: it says
+                // "this draws" as well as "this colour".
+                Image(systemName: tool == .highlighter ? "highlighter" : "pencil.tip")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tool.iconTint)
+            }
+        }
+        .accessibilityLabel(selected ? "\(tool.title), selected" : tool.title)
+        .accessibilityIdentifier("tool-\(tool.rawValue)")
+    }
+
+    private var bookmarkCell: some View {
+        let selected = controller.isBookmarkToolActive
+        return cell(
+            title: "Highlight",
+            selected: selected,
+            tint: MABookmark.ink,
+            action: {
+                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                    if selected {
+                        // Leaving highlight mode returns to scrolling;
+                        // otherwise the pen would take over the next touch.
+                        controller.setBookmarkMode(false)
+                        controller.setPanMode(true)
+                    } else {
+                        controller.setBookmarkMode(true)
+                    }
+                }
+            }
+        ) {
+            Image(systemName: selected ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(selected ? MAColor.onPrimary : MAColor.onSurfaceVariant)
+        }
+        .accessibilityLabel(selected ? "Bookmark tool, selected" : "Bookmark tool")
+        .accessibilityIdentifier("bookmarkTool")
+    }
+
     // MARK: Pager + zoom
 
-    @ViewBuilder
-    private var pagerChip: some View {
+    private var pager: some View {
         HStack(spacing: 2) {
             stepperIcon(symbol: "chevron.left", label: "Previous Page", identifier: "PagePrev") {
                 onGotoPage(visiblePage - 1)
@@ -118,11 +249,18 @@ struct MarkingToolBar: View {
             .disabled(visiblePage <= 0)
             .opacity(visiblePage > 0 ? 1 : 0.35)
 
-            Text("Page \(visiblePage + 1) of \(pageCount)")
-                .font(.maLabelSM.monospacedDigit())
-                .padding(.horizontal, 4)
-                .accessibilityLabel("Page \(visiblePage + 1) of \(pageCount)")
-                .accessibilityIdentifier("pageChip")
+            VStack(spacing: 1) {
+                Text("Page")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(MAColor.outline)
+                Text("\(visiblePage + 1) of \(pageCount)")
+                    .font(.maLabelSM.monospacedDigit())
+                    .foregroundStyle(MAColor.onSurface)
+            }
+            .frame(minWidth: 54)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Page \(visiblePage + 1) of \(pageCount)")
+            .accessibilityIdentifier("pageChip")
 
             stepperIcon(symbol: "chevron.right", label: "Next Page", identifier: "PageNext") {
                 onGotoPage(visiblePage + 1)
@@ -132,14 +270,15 @@ struct MarkingToolBar: View {
         }
     }
 
-    private var zoomChip: some View {
+    private var zoom: some View {
         HStack(spacing: 2) {
             stepperIcon(symbol: "minus.magnifyingglass", label: "Zoom Out", identifier: "ZoomOut") {
                 if let onZoomOut { onZoomOut() } else { controller.pageCommands?.zoomOut() }
             }
             Text("\(zoomPercent)%")
                 .font(.maLabelSM.monospacedDigit())
-                .frame(minWidth: 36)
+                .foregroundStyle(MAColor.onSurface)
+                .frame(minWidth: 40)
                 .accessibilityLabel("Zoom \(zoomPercent) percent")
                 .accessibilityIdentifier("zoomLabel")
             stepperIcon(symbol: "plus.magnifyingglass", label: "Zoom In", identifier: "ZoomIn") {
@@ -149,133 +288,59 @@ struct MarkingToolBar: View {
     }
 
     private func stepperIcon(symbol: String, label: String, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            MAHaptic.fire(.light)
+            action()
+        } label: {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(MAColor.onSurfaceVariant)
-                .frame(width: 28, height: 28)
+                .frame(width: 36, height: 36)
                 .background(MAColor.surfaceContainer, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
 
-    // MARK: Tools
+    // MARK: Undo
 
-    private func toolButton(_ tool: MarkingTool) -> some View {
-        Button {
-            // Tapping the tool that is already in hand hands the surface back
-            // to scrolling. It is the quickest way out of ink mode without
-            // hunting for the hand toggle — and it means a teacher can never
-            // get stuck in a tool they no longer want.
-            if controller.selectedTool == tool && inkActive {
-                MAHaptic.fire(.light)
-                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                    controller.setPanMode(true)
-                }
-                return
-            }
-            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                controller.apply(tool)
-            }
-        } label: {
-            if tool == .eraser {
-                // A solid eraser icon rather than an ambiguous grey dot.
-                Image(systemName: "eraser")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(
-                        controller.selectedTool == tool && inkActive
-                            ? MAColor.onPrimary
-                            : MAColor.onSurfaceVariant
-                    )
-                    .frame(width: 36, height: 36)
-                    .background(
-                        controller.selectedTool == tool && inkActive
-                            ? MAColor.primary
-                            : MAColor.surfaceContainer,
-                        in: Circle()
-                    )
-            } else {
-                Circle()
-                    .fill(tool.swatch)
-                    .frame(width: 16, height: 16)
-                    .modifier(SelectedToolBackground(tool: tool, controller: controller))
-            }
-        }
-        .buttonStyle(.pressable)
-        .accessibilityLabel(controller.selectedTool == tool && inkActive ? "\(tool.title), selected" : tool.title)
-        .accessibilityIdentifier("tool-\(tool.rawValue)")
-    }
-
-    // MARK: Bookmark tool
-
-    private var bookmarkButton: some View {
-        Button {
-            MAHaptic.fire(.light)
-            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                if controller.isBookmarkToolActive {
-                    // Leaving highlight mode returns to scrolling; otherwise
-                    // the pen would take over the very next touch.
-                    controller.setBookmarkMode(false)
-                    controller.setPanMode(true)
-                } else {
-                    controller.setBookmarkMode(true)
-                }
-            }
-        } label: {
-            Image(systemName: controller.isBookmarkToolActive ? "bookmark.fill" : "bookmark")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(controller.isBookmarkToolActive ? MAColor.onPrimary : MAColor.onSurfaceVariant)
-                .frame(width: 36, height: 36)
-                .background(
-                    controller.isBookmarkToolActive ? MABookmark.ink : .clear,
-                    in: Circle()
-                )
-        }
-        .buttonStyle(.pressable)
-        .accessibilityLabel(controller.isBookmarkToolActive ? "Bookmark tool, selected" : "Bookmark tool")
-        .accessibilityIdentifier("bookmarkTool")
-    }
-
-    private func undoButton(symbol: String, label: String, allowed: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func undoCell(symbol: String, title: String, allowed: Bool, action: @escaping () -> Void) -> some View {
+        cell(
+            title: title,
+            selected: false,
+            tint: .clear,
+            action: action
+        ) {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(allowed ? MAColor.onSurface : MAColor.onSurfaceVariant.opacity(0.35))
-                .frame(width: 36, height: 36)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(allowed ? MAColor.onSurface : MAColor.onSurfaceVariant.opacity(0.3))
         }
-        .buttonStyle(.pressable)
         .disabled(!allowed)
-        .accessibilityLabel(label)
+        .accessibilityLabel(title)
     }
 }
 
-/// Selected tools sit on DESIGN.md's ink-tinted ghost pill
-/// (`rgba(44,64,117,0.08)`); dimmed while pan or bookmark mode holds the
-/// input. Icons only — the accessibility labels carry the names.
-private struct SelectedToolBackground: ViewModifier {
-    let tool: MarkingTool
-    @ObservedObject var controller: CanvasToolController
-
-    private var isSelected: Bool {
-        controller.selectedTool == tool && !controller.isPanMode && !controller.isBookmarkToolActive
+extension MarkingTool {
+    /// Caption under the tool cell — short enough for a 50-point column.
+    var shortTitle: String {
+        switch self {
+        case .redPen: "Red"
+        case .bluePen: "Blue"
+        case .highlighter: "Marker"
+        case .eraser: "Eraser"
+        }
     }
 
-    private var dimmed: Bool {
-        controller.isPanMode || controller.isBookmarkToolActive
-    }
-
-    func body(content: Content) -> some View {
-        if tool == .eraser {
-            content
-                .background(isSelected ? MAColor.inkWash : .clear, in: Circle())
-                .opacity(dimmed ? 0.45 : 1)
-        } else {
-            content
-                .padding(5)
-                .background(isSelected ? MAColor.inkWash : .clear, in: Circle())
-                .opacity(dimmed ? 0.45 : 1)
+    /// The glyph's colour. The highlighter's own ink is too pale to read as an
+    /// icon, so it is darkened to amber; the blue pen likewise deepens.
+    var iconTint: Color {
+        switch self {
+        case .redPen: MAInk.pen
+        case .bluePen: Color(hex: "2A5AA8")
+        case .highlighter: Color(hex: "C08A00")
+        case .eraser: MAColor.onSurfaceVariant
         }
     }
 }

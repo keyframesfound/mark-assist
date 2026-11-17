@@ -11,6 +11,10 @@ struct ScoreBoxGuide: View {
     let maxMark: Double
     let pageWidth: CGFloat
     let pageHeight: CGFloat
+    /// The AI mark this question's written score displaced, when the teacher
+    /// had already approved it. Turns the box amber and names the other
+    /// number — the conflict lives where it was created.
+    var aiMark: Double? = nil
     /// True while a pen is in hand: the box brightens to become a target.
     var isActive: Bool = false
     /// Points to slide the box up when the page is shown through a crop —
@@ -21,13 +25,17 @@ struct ScoreBoxGuide: View {
         box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
     }
 
+    private var ink: Color {
+        aiMark == nil ? MAInk.pen : MAColor.warning
+    }
+
     private var stroke: Color {
-        MAInk.pen.opacity(isActive ? 0.7 : 0.45)
+        ink.opacity(isActive ? 0.7 : 0.45)
     }
 
     var body: some View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(MAInk.pen.opacity(isActive ? 0.07 : 0.035))
+            .fill(ink.opacity(isActive ? 0.07 : 0.035))
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(
@@ -46,11 +54,28 @@ struct ScoreBoxGuide: View {
                     .padding(.trailing, 4)
                     .accessibilityHidden(true)
             }
+            .overlay(alignment: .bottomLeading) {
+                // Only when the score box displaced an approved AI mark.
+                if let aiMark {
+                    HStack(spacing: 2) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 7, weight: .bold))
+                        Text("AI \(Format.mark(aiMark))")
+                            .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                            .strikethrough()
+                    }
+                    .foregroundStyle(MAColor.warning)
+                    .padding(.bottom, 1)
+                    .padding(.leading, 4)
+                }
+            }
             .frame(width: frame.width, height: frame.height)
             .position(x: frame.midX, y: frame.midY + pageOffsetY)
             .allowsHitTesting(false)
             .accessibilityElement()
-            .accessibilityLabel("Score box for \(box.questionRef), out of \(Format.mark(maxMark))")
+            .accessibilityLabel(aiMark.map {
+                "Score box for \(box.questionRef), out of \(Format.mark(maxMark)); this score overrides the approved AI mark of \(Format.mark($0))"
+            } ?? "Score box for \(box.questionRef), out of \(Format.mark(maxMark))")
             .accessibilityHint("Write the mark here with the pen")
             .accessibilityIdentifier("scoreBox-\(box.questionRef)")
     }

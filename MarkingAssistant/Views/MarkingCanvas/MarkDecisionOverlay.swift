@@ -82,6 +82,9 @@ struct MarkDecisionOverlay: View {
         result.finalMark = result.aiMark
         result.teacherFeedback = result.aiFeedback
         result.state = .confirmed
+        // The accepted number is kept — a score written later that disagrees
+        // is shown as a conflict instead of quietly replacing the AI's mark.
+        result.aiApprovedMark = result.aiMark
         MAHaptic.fire(.success)
         finish()
     }
@@ -89,6 +92,7 @@ struct MarkDecisionOverlay: View {
     private func reject() {
         // Declined, not zeroed: the question stays open for the teacher's ink.
         result.state = .rejected
+        result.aiApprovedMark = nil
         MAHaptic.fire(.warning)
         finish()
     }
@@ -97,6 +101,7 @@ struct MarkDecisionOverlay: View {
         result.state = .rejected
         result.finalMark = 0
         result.markedByHand = true
+        result.aiApprovedMark = nil
         MAHaptic.fire(.warning)
         finish()
     }
@@ -106,6 +111,7 @@ struct MarkDecisionOverlay: View {
         result.finalMark = result.aiMark
         result.teacherFeedback = result.aiFeedback
         result.markedByHand = false
+        result.aiApprovedMark = result.aiMark
         MAHaptic.fire(.success)
         finish()
     }

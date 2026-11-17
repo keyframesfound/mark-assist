@@ -205,6 +205,9 @@ struct AISuggestionBadgeView: View {
         result.finalMark = result.aiMark
         result.teacherFeedback = result.aiFeedback
         result.state = .confirmed
+        // Remember what was approved: a later score-box entry that disagrees
+        // is a conflict worth showing, not a silent overwrite.
+        result.aiApprovedMark = result.aiMark
         result.markedByNumber = false
         MAHaptic.fire(.success)
         collapse(withPulse: true)
@@ -215,6 +218,7 @@ struct AISuggestionBadgeView: View {
         // Declining the suggestion leaves the mark undecided — the teacher's
         // ink sets it. It must not become an automatic zero.
         result.state = .rejected
+        result.aiApprovedMark = nil
         result.markedByNumber = false
         MAHaptic.fire(.warning)
         collapse(withPulse: true)
@@ -231,6 +235,7 @@ struct AISuggestionBadgeView: View {
         result.state = .rejected
         result.finalMark = 0
         result.markedByHand = true
+        result.aiApprovedMark = nil
         result.markedByNumber = false
         MAHaptic.fire(.warning)
         collapse(withPulse: true)
@@ -243,6 +248,7 @@ struct AISuggestionBadgeView: View {
         result.finalMark = result.aiMark
         result.teacherFeedback = result.aiFeedback
         result.markedByHand = false
+        result.aiApprovedMark = result.aiMark
         result.markedByNumber = false
         MAHaptic.fire(.success)
         collapse(withPulse: true)
@@ -292,25 +298,23 @@ struct MarkInkView: View {
 
     private var suggestedInk: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 7) {
-                VerdictGlyph(kind: result.aiMark > 0.001 ? .tick : .cross)
-                    .frame(width: 30, height: 24)
-                Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
-                    .font(.maScore(20).monospacedDigit())
-            }
-            .foregroundStyle(MAInk.ai.opacity(0.72))
-            .rotationEffect(.degrees(-2))
-            .contentShape(Rectangle())
-            // A spatial tap carries the screen point the decision card should
-            // hang from, so no badge needs to read its frame while scrolling.
-            .simultaneousGesture(
-                SpatialTapGesture(coordinateSpace: .global)
-                    .onEnded { value in onTap?(value.location) }
-            )
-            .accessibilityLabel(
-                "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark)); tap to review"
-            )
-            .accessibilityIdentifier(identifier)
+            Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
+                .font(.maScore(20).monospacedDigit())
+                // The AI's proposal wears the score's own colour, faint —
+                // the ghost weight is what says "not decided yet".
+                .foregroundStyle(MAInk.score(result.aiMark, of: result.maxMark).opacity(0.72))
+                .rotationEffect(.degrees(-2))
+                .contentShape(Rectangle())
+                // A spatial tap carries the screen point the decision card should
+                // hang from, so no badge needs to read its frame while scrolling.
+                .simultaneousGesture(
+                    SpatialTapGesture(coordinateSpace: .global)
+                        .onEnded { value in onTap?(value.location) }
+                )
+                .accessibilityLabel(
+                    "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark)); tap to review"
+                )
+                .accessibilityIdentifier(identifier)
 
             if showsQuickAccept, let onQuickAccept {
                 // Quick accept on the paper. Rejecting is a considered
@@ -358,23 +362,29 @@ struct MarkInkView: View {
         // Declining the AI is not a zero: the question stays open for the
         // teacher's own ink (a written number, ticks, or a cross).
         let awaitingMark = result.state == .rejected && !result.markedByHand
-        return HStack(spacing: 7) {
-            if awaitingMark {
-                Image(systemName: "minus")
-                    .font(.system(size: 18, weight: .bold))
-                    .frame(width: 30, height: 24)
-            } else {
-                VerdictGlyph(kind: confirmed ? .tick : .cross)
-                    .frame(width: 30, height: 24)
-            }
+        // The teacher accepted the AI's number and then wrote a different one
+        // in the score box. The box wins, but both numbers stay on screen.
+        let conflict = result.aiMarkConflict
+        return VStack(alignment: .leading, spacing: 3) {
             Text(awaitingMark
                  ? "– / \(Format.mark(result.maxMark))"
                  : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
                 .font(.maScore(20).monospacedDigit())
+                // No tick, no cross: the colour of the score says how it went —
+                // green at full marks, red with marks, grey at zero.
+                .foregroundStyle(
+                    awaitingMark
+                        ? MAColor.outline
+                        : MAInk.score(result.finalMark, of: result.maxMark)
+                )
+                .opacity(confirmed ? 1 : 0.8)
+                .rotationEffect(.degrees(confirmed ? -2 : 0))
+
+            if let conflict {
+                conflictChip(conflict)
+                    .opacity(confirmed ? 1 : 0.85)
+            }
         }
-        .foregroundStyle(confirmed ? MAInk.pen : MAColor.outline)
-        .opacity(confirmed ? 0.95 : 0.8)
-        .rotationEffect(.degrees(confirmed ? -2 : 0))
         .padding(10)
         .contentShape(Rectangle())
         // A settled mark stays tappable: reopening it offers the opposite
@@ -383,13 +393,33 @@ struct MarkInkView: View {
             SpatialTapGesture(coordinateSpace: .global)
                 .onEnded { value in onTap?(value.location) }
         )
-        .accessibilityLabel(
-            awaitingMark
-                ? "AI suggestion declined for \(result.questionRef); awaiting your mark"
-                : "\(confirmed ? "Confirmed" : "Rejected") \(result.questionRef), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(awaitingMark
+            ? "AI suggestion declined for \(result.questionRef); awaiting your mark"
+            : "\(confirmed ? "Confirmed" : "Rejected") \(result.questionRef), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
+                + (conflict.map { ", overriding the approved AI mark of \(Format.mark($0))" } ?? "")
         )
         .accessibilityHint("Tap to change this decision")
         .accessibilityIdentifier(identifier)
+    }
+
+    /// The mismatch, worn next to the mark: the score box overwrote a number
+    /// the teacher had already accepted from the AI.
+    private func conflictChip(_ aiMark: Double) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 9, weight: .bold))
+            Text("AI gave \(Format.mark(aiMark))")
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .strikethrough()
+        }
+        .foregroundStyle(MAColor.warning)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(MAColor.warningContainer, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(MAColor.warning.opacity(0.3), lineWidth: 0.5)
+        }
     }
 }
 
@@ -489,8 +519,7 @@ struct MarkDecisionCard: View {
     private var settledCard: some View {
         let confirmed = result.state == .confirmed
         let feedback = result.teacherFeedback.isEmpty ? result.aiFeedback : result.teacherFeedback
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: 10) {            HStack(spacing: 6) {
                 Text(result.questionRef)
                     .font(.maScore(12))
                     .foregroundStyle(MAColor.onPrimary)
@@ -502,7 +531,11 @@ struct MarkDecisionCard: View {
 
                 Text("\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
                     .font(.maScore(15))
-                    .foregroundStyle(confirmed ? MAInk.pen : MAColor.outline)
+                    .foregroundStyle(
+                        confirmed
+                            ? MAInk.score(result.finalMark, of: result.maxMark)
+                            : MAColor.outline
+                    )
                     .monospacedDigit()
 
                 dismissButton(identifier: "closeSettled-\(result.questionRef)")
@@ -514,6 +547,10 @@ struct MarkDecisionCard: View {
                     .foregroundStyle(MAColor.onSurface)
                     .lineLimit(5)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let conflict = result.aiMarkConflict {
+                conflictNotice(conflict)
             }
 
             if confirmed {
@@ -561,11 +598,44 @@ struct MarkDecisionCard: View {
         .shadow(color: MAShadow.tint.opacity(0.18), radius: 16, x: 0, y: 6)
     }
 
+    /// A score-box entry replaced an AI mark the teacher had already
+    /// approved. Both numbers are named, and the AI's is one tap away if the
+    /// override was a slip.
+    private func conflictNotice(_ aiMark: Double) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11, weight: .bold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mark conflict")
+                        .font(.maLabelSM.weight(.semibold))
+                    Text("Your score box says \(Format.mark(result.finalMark)); you approved the AI's \(Format.mark(aiMark)).")
+                        .font(.system(size: 11))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .foregroundStyle(MAColor.warning)
+
+            Button(action: onSetConfirmed) {
+                Text("Use the AI's \(Format.mark(aiMark))")
+                    .font(.maLabelSM.weight(.semibold))
+                    .foregroundStyle(MAColor.warning)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background(MAColor.warningContainer, in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous))
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("Restore the AI's mark of \(Format.mark(aiMark)) for \(result.questionRef)")
+            .accessibilityIdentifier("restoreAI-\(result.questionRef)")
+        }
+        .padding(9)
+        .background(MAColor.warningContainer.opacity(0.55), in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous))
+    }
+
     /// The card's own ✕ — closes the popup without deciding anything. Both
     /// cards need one: tapping the mark again is a hidden way out, and the
     /// teacher shouldn't have to guess it.
-    private func dismissButton(identifier: String) -> some View {
-        Button(action: onDismiss) {
+    private func dismissButton(identifier: String) -> some View {        Button(action: onDismiss) {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(MAColor.onSurfaceVariant)
@@ -576,35 +646,6 @@ struct MarkDecisionCard: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Close \(result.questionRef) card")
         .accessibilityIdentifier(identifier)
-    }
-}
-
-/// A hand-drawn tick or cross — pen strokes, not SF Symbols, so the marks
-/// read as ink on paper rather than UI chrome.
-struct VerdictGlyph: View {
-    enum Kind { case tick, cross }
-    let kind: Kind
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            Path { path in
-                switch kind {
-                case .tick:
-                    path.move(to: CGPoint(x: w * 0.06, y: h * 0.58))
-                    path.addLine(to: CGPoint(x: w * 0.36, y: h * 0.94))
-                    path.addLine(to: CGPoint(x: w * 0.96, y: h * 0.05))
-                case .cross:
-                    path.move(to: CGPoint(x: w * 0.08, y: h * 0.08))
-                    path.addLine(to: CGPoint(x: w * 0.92, y: h * 0.92))
-                    path.move(to: CGPoint(x: w * 0.92, y: h * 0.08))
-                    path.addLine(to: CGPoint(x: w * 0.08, y: h * 0.92))
-                }
-            }
-            .stroke(style: StrokeStyle(lineWidth: 3.6, lineCap: .round, lineJoin: .round))
-        }
-        .allowsHitTesting(false)
     }
 }
 

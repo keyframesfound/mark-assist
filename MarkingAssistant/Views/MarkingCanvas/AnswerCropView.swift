@@ -86,6 +86,7 @@ struct AnswerCropView: View {
                     maxMark: results.first?.maxMark ?? 0,
                     pageWidth: width,
                     pageHeight: pageHeight,
+                    aiMark: results.first?.aiMarkConflict,
                     isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
                     pageOffsetY: -CGFloat(band.top) * pageHeight
                 )
