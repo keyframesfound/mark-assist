@@ -1,0 +1,150 @@
+import SwiftUI
+import UIKit
+
+/// The system's handwriting recogniser, in the score box.
+///
+/// Apple's recogniser is the one behind the Chinese handwriting keyboard and
+/// Scribble: you write a glyph and it becomes text, instantly, without a
+/// keyboard. It is not a public drawing API, but a text field is a public door
+/// into it — so each score box carries a transparent, keyboard-less field with
+/// Scribble attached. Writing "2" in the box produces "2" as text; a number
+/// written anywhere else on the page stays ink and goes to the stroke reader.
+struct ScoreScribbleBox: View {
+    let box: ScoreBox
+    let maxMark: Double
+    /// True while a pen is in hand — the box is only a target then.
+    var isActive: Bool = true
+    /// Points to slide the box up when the page is shown through a crop.
+    var pageOffsetY: CGFloat = 0
+    let pageWidth: CGFloat
+    let pageHeight: CGFloat
+    let onScore: (Double) -> Void
+
+    private var frame: CGRect {
+        box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
+    }
+
+    /// Scribble is only worth mounting when the person actually writes with a
+    /// Pencil — otherwise the field would sit over the box and swallow the
+    /// handwriting that the ink reader still handles. `-forceScribble` is the
+    /// escape hatch for checking it on a device whose settings disagree.
+    private var scribbleAvailable: Bool {
+        UIScribbleInteraction.isPencilInputExpected
+            || ProcessInfo.processInfo.arguments.contains("-forceScribble")
+    }
+
+    var body: some View {
+        if isActive, scribbleAvailable {
+            ScoreScribbleField(maxMark: maxMark, onScore: onScore)
+                .frame(width: frame.width, height: frame.height)
+                .position(x: frame.midX, y: frame.midY + pageOffsetY)
+                // The mark itself is the accessible value; the field is an
+                // input surface, not something to read out.
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct ScoreScribbleField: UIViewRepresentable {
+    let maxMark: Double
+    let onScore: (Double) -> Void
+
+    func makeUIView(context: Context) -> ScribbleTextField {
+        let field = ScribbleTextField()
+        field.maxMark = maxMark
+        field.onScore = onScore
+        return field
+    }
+
+    func updateUIView(_ field: ScribbleTextField, context: Context) {
+        field.maxMark = maxMark
+        field.onScore = onScore
+    }
+}
+
+/// A text field that exists only to host Scribble: no text, no caret, no
+/// keyboard, no visible chrome.
+final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
+    var maxMark: Double = 0
+    var onScore: (Double) -> Void = { _ in }
+
+    /// Set while the field's own text is being cleared, so the clearing does
+    /// not look like another score.
+    private var isResetting = false
+    private var settleWorkItem: DispatchWorkItem?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        textColor = .clear
+        tintColor = .clear
+        borderStyle = .none
+        // A number pad keeps the recogniser in numeric territory, and an empty
+        // input view means a stray tap can never summon a keyboard over the
+        // paper.
+        keyboardType = .decimalPad
+        inputView = UIView(frame: .zero)
+        autocorrectionType = .no
+        spellCheckingType = .no
+        smartInsertDeleteType = .no
+        smartQuotesType = .no
+        smartDashesType = .no
+        textContentType = .none
+        addInteraction(UIScribbleInteraction(delegate: self))
+        addTarget(self, action: #selector(textChanged), for: .editingChanged)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not supported")
+    }
+
+    // MARK: Scribble
+
+    func scribbleInteraction(_ interaction: UIScribbleInteraction, shouldBeginAt location: CGPoint) -> Bool {
+        bounds.contains(location)
+    }
+
+    func scribbleInteraction(_ interaction: UIScribbleInteraction, willBeginAt location: CGPoint) {
+        // Scribble writes into the focused field; with no keyboard attached,
+        // focusing is silent.
+        becomeFirstResponder()
+    }
+
+    func scribbleInteractionDidFinishWriting(_ interaction: UIScribbleInteraction) {
+        settleWorkItem?.cancel()
+        settle()
+    }
+
+    // MARK: Reading
+
+    @objc private func textChanged() {
+        guard !isResetting else { return }
+        // Scribble streams characters as it recognises them; wait for the
+        // stroke to finish rather than settling on "2" of "2.5".
+        settleWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.settle() }
+        settleWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    private func settle() {
+        guard !isResetting else { return }
+        let text = self.text ?? ""
+        guard let candidate = WrittenMarkRecognizer.parse(text),
+              candidate.mark <= maxMark + 0.001
+        else {
+            // Not a number we can trust — leave the box clean for a retry.
+            if !text.isEmpty { reset() }
+            return
+        }
+        NSLog("SCRIBBLE-SCORE text=%@ value=%.1f", text, candidate.mark)
+        reset()
+        onScore(candidate.mark)
+    }
+
+    private func reset() {
+        isResetting = true
+        text = ""
+        isResetting = false
+    }
+}

@@ -25,15 +25,66 @@ enum WrittenMarkRecognizer {
     /// earlier in the row sat in the group and made the digit beside it
     /// unreadable.
     static func recognize(_ strokes: [[CGPoint]]) async -> Candidate? {
-        var groups: [[[CGPoint]]] = []
-        if isCompactCluster(strokes) { groups.append(strokes) }
-        if let newest = strokes.last { groups.append([newest]) }
-
-        for group in groups where isCompactCluster(group) {
+        for group in candidateGroups(strokes) {
             guard let cgImage = render(group)?.cgImage else { continue }
             if let candidate = await read(cgImage) { return candidate }
         }
         return nil
+    }
+
+    /// What to show the recogniser.
+    ///
+    /// A compact group is read whole — never partially, because half of "2.5"
+    /// is a wrong mark. When the buffered ink has a stray stroke from an
+    /// earlier annotation in it, the buffer is not compact, so the group is
+    /// rebuilt around the newest stroke: the digit just written wins.
+    static func candidateGroups(_ strokes: [[CGPoint]]) -> [[[CGPoint]]] {
+        guard let newest = strokes.last else { return [] }
+
+        var groups: [[[CGPoint]]] = []
+        let near = clustered(around: newest, in: strokes)
+        if isCompactCluster(near) { groups.append(near) }
+        // The whole buffer is second: a number written in one go is all of it,
+        // but stray ink from an earlier annotation must not be shown to the
+        // reader if a tighter group already holds the digit.
+        if near.count != strokes.count, isCompactCluster(strokes) {
+            groups.append(strokes)
+        }
+        if groups.isEmpty, isCompactCluster([newest]) {
+            groups.append([newest])
+        }
+        return groups
+    }
+
+    /// The strokes that belong to the ink the teacher just finished: start
+    /// with the newest stroke and grow outwards, joining anything that touches
+    /// the patch so far. A digit's own strokes can be far apart (the base of a
+    /// "2" is written away from its hook) while an annotation from earlier in
+    /// the row stays out of reach.
+    static func clustered(around newest: [CGPoint], in strokes: [[CGPoint]]) -> [[CGPoint]] {
+        guard var patch = bounds(newest) else { return [newest] }
+        var group = [newest]
+        var grew = true
+        while grew {
+            grew = false
+            let margin = Swift.max(patch.width, patch.height) * 0.35
+            let reach = patch.insetBy(dx: -margin, dy: -margin)
+            for stroke in strokes where !group.contains(stroke) {
+                guard let box = bounds(stroke), reach.intersects(box) else { continue }
+                group.append(stroke)
+                patch = patch.union(box)
+                grew = true
+            }
+        }
+        return group
+    }
+
+    private static func bounds(_ points: [CGPoint]) -> CGRect? {
+        guard let minX = points.map(\.x).min(),
+              let maxX = points.map(\.x).max(),
+              let minY = points.map(\.y).min(),
+              let maxY = points.map(\.y).max() else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     private static func read(_ cgImage: CGImage) async -> Candidate? {

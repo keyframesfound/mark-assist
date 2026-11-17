@@ -82,14 +82,17 @@ final class MarkSettlementTests: XCTestCase {
         XCTAssertEqual(result.finalMark, 3, "A 3-mark question cannot become 4")
     }
 
-    /// Approving the AI's number is a decision about the suggestion, not a
-    /// lock on the question: the teacher's pen still has the last word.
-    func testTickAfterApprovingTheAiStillCounts() {
+    /// Ticks outrank an approved AI mark: the number of ticks *is* the score.
+    /// The AI's 2 does not get a tick added on top of it.
+    func testTickAfterApprovingTheAiReplacesTheAiMark() {
         let result = makeResult(state: .confirmed, ai: 2, max: 3, final: 2, hand: false)
 
         XCTAssertEqual(MarkSettlement.applyTick(to: result), .incremented)
-        XCTAssertEqual(result.finalMark, 3)
+        XCTAssertEqual(result.finalMark, 1, "One tick is one mark, whatever the AI had")
         XCTAssertTrue(result.markedByHand)
+
+        MarkSettlement.applyTick(to: result)
+        XCTAssertEqual(result.finalMark, 2)
     }
 
     // MARK: Crosses
@@ -182,5 +185,54 @@ final class MarkSettlementTests: XCTestCase {
         XCTAssertNil(WrittenMarkRecognizer.parse("2 marks"))
         XCTAssertNil(WrittenMarkRecognizer.parse("2..5"))
         XCTAssertNil(WrittenMarkRecognizer.parse("2/0"))
+    }
+}
+
+/// A score written after other ink (a tick, an annotation) must not be
+/// poisoned by it: the buffered strokes may include strokes that are nowhere
+/// near the digit.
+final class WrittenMarkClusterTests: XCTestCase {
+    private func digit(_ scale: CGFloat, at origin: CGPoint) -> [[CGPoint]] {
+        func segment(_ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
+            (0...6).map { index in
+                let t = CGFloat(index) / 6
+                return CGPoint(
+                    x: origin.x + (from.x + (to.x - from.x) * t) * scale,
+                    y: origin.y + (from.y + (to.y - from.y) * t) * scale
+                )
+            }
+        }
+        return [
+            segment(CGPoint(x: -10, y: -4), CGPoint(x: -4, y: -14)),
+            segment(CGPoint(x: -4, y: -14), CGPoint(x: 6, y: -6)),
+            segment(CGPoint(x: 6, y: -6), CGPoint(x: -4, y: 14)),
+            segment(CGPoint(x: -4, y: 14), CGPoint(x: 10, y: 16)),
+        ]
+    }
+
+    private func strayTick(at point: CGPoint) -> [CGPoint] {
+        (0...10).map { index in
+            let t = CGFloat(index) / 10
+            return CGPoint(x: point.x + 120 * t, y: point.y - 90 * t)
+        }
+    }
+
+    func testAStrayStrokeIsDroppedFromTheGroup() {
+        // The stray came first — leftover ink from an earlier annotation —
+        // and the digit was written last, as the teacher would.
+        let stray = strayTick(at: CGPoint(x: 120, y: 180))
+        let two = digit(8, at: CGPoint(x: 600, y: 500))
+        let buffered = [stray] + two
+
+        let groups = WrittenMarkRecognizer.candidateGroups(buffered)
+        XCTAssertFalse(groups.isEmpty, "The digit itself is still readable")
+        XCTAssertEqual(groups.first?.count, 4, "Only the four strokes of the digit are shown to the reader")
+    }
+
+    func testACompactBufferIsReadWhole() {
+        let two = digit(8, at: CGPoint(x: 600, y: 500))
+        let groups = WrittenMarkRecognizer.candidateGroups(two)
+        XCTAssertEqual(groups.count, 1, "A clean group is read once")
+        XCTAssertEqual(groups.first?.count, 4, "…and never in pieces")
     }
 }

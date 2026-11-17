@@ -9,14 +9,12 @@ final class InkHarvestTests: XCTestCase {
     private func shouldReRead(
         strokes: Int,
         tailPoints: Int,
-        settled: Int = 0,
         harvested: Int = 0,
         harvestedTail: Int = -1
     ) -> Bool {
         InkHarvest.shouldReRead(
             strokes: strokes,
             tailPoints: tailPoints,
-            settledStrokes: settled,
             harvestedStrokes: harvested,
             harvestedTailPoints: harvestedTail
         )
@@ -42,14 +40,8 @@ final class InkHarvestTests: XCTestCase {
         XCTAssertFalse(shouldReRead(strokes: 1, tailPoints: 90, harvested: 1, harvestedTail: 90))
     }
 
-    /// A settled tick keeps its stroke in the count; PencilKit's later
-    /// "still growing" notifications must not count it a second time.
-    func testInkAlreadyDecidedIsNotReadAgain() {
-        XCTAssertFalse(shouldReRead(strokes: 3, tailPoints: 80, settled: 3, harvested: 3, harvestedTail: 80))
-    }
-
     func testANewStrokeAfterADecisionIsRead() {
-        XCTAssertTrue(shouldReRead(strokes: 4, tailPoints: 30, settled: 3, harvested: 3, harvestedTail: 80))
+        XCTAssertTrue(shouldReRead(strokes: 4, tailPoints: 30, harvested: 3, harvestedTail: 80))
     }
 
     // MARK: End to end, against a real PencilKit canvas

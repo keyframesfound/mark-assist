@@ -118,6 +118,28 @@ struct PageCompositeView: View {
                     .frame(width: width, height: height, alignment: .topLeading)
                 }
 
+                // The system handwriting recogniser is attached to the box
+                // itself: write the score there and it is read as text the
+                // instant the pen lifts. Ink anywhere else stays ink and goes
+                // to the stroke reader, which is the fallback.
+                if !controller.isPanMode && !controller.isBookmarkToolActive {
+                    ForEach(scoreBoxes.indices, id: \.self) { index in
+                        let box = scoreBoxes[index]
+                        ScoreScribbleBox(
+                            box: box,
+                            maxMark: maxMark(for: box.questionRef),
+                            pageWidth: width,
+                            pageHeight: height,
+                            onScore: { value in
+                                applyWrittenMark(
+                                    value,
+                                    at: CGPoint(x: box.rect.midX, y: box.rect.midY)
+                                )
+                            }
+                        )
+                    }
+                }
+
                 ForEach(pageResults, id: \.id) { result in
                     AISuggestionBadgeView(
                         result: result,

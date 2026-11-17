@@ -99,6 +99,24 @@ struct AnswerCropView: View {
                 scoreBox: scoreBox
             )
 
+            // Scribble lives on the box: the score is read as text the moment
+            // the pen lifts, with no recognition wait at all.
+            if let scoreBox, !controller.isPanMode && !controller.isBookmarkToolActive {
+                ScoreScribbleBox(
+                    box: scoreBox,
+                    maxMark: results.first?.maxMark ?? 0,
+                    pageOffsetY: -CGFloat(band.top) * pageHeight,
+                    pageWidth: width,
+                    pageHeight: pageHeight,
+                    onScore: { value in
+                        onWrittenMark(
+                            value,
+                            CGPoint(x: scoreBox.rect.midX, y: scoreBox.rect.midY)
+                        )
+                    }
+                )
+            }
+
             // Draw the highlight before the existing ones so a drag starting
             // on a highlight moves it instead of drawing a second rectangle.
             if bookmarkMode, controller.bookmarkSubmode == .add {

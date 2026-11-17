@@ -148,3 +148,54 @@ final class MarkGestureClassifierTests: XCTestCase {
         )
     }
 }
+
+/// The four segments the UI test traces for "2", at page scale. None of them
+/// is a mark on its own, and no pair of them is either — a digit that settled
+/// itself as a tick (or worse, a cross) is a wrong mark on a real paper.
+extension MarkGestureClassifierTests {
+    private func blockyTwo() -> [[CGPoint]] {
+        func segment(_ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
+            (0...14).map { index in
+                let t = CGFloat(index) / 14
+                return CGPoint(
+                    x: from.x + (to.x - from.x) * t,
+                    y: from.y + (to.y - from.y) * t
+                )
+            }
+        }
+        let points: [(CGPoint, CGPoint)] = [
+            (CGPoint(x: 60, y: 90), CGPoint(x: 92, y: 26)),
+            (CGPoint(x: 92, y: 26), CGPoint(x: 148, y: 70)),
+            (CGPoint(x: 148, y: 70), CGPoint(x: 92, y: 184)),
+            (CGPoint(x: 92, y: 184), CGPoint(x: 168, y: 196)),
+        ]
+        return points.map { segment($0.0, $0.1) }
+    }
+
+    func testNoSegmentOfADigitIsAMark() {
+        for (index, stroke) in blockyTwo().enumerated() {
+            XCTAssertEqual(
+                MarkGestureClassifier.classify(strokes: [stroke]),
+                .none,
+                "segment \(index) of a \"2\" is not a tick"
+            )
+        }
+    }
+
+    func testNoPairOfADigitIsAMark() {
+        let strokes = blockyTwo()
+        for first in 0..<strokes.count {
+            for second in (first + 1)..<strokes.count {
+                XCTAssertNotEqual(
+                    MarkGestureClassifier.classify(joined: strokes[first], strokes[second]),
+                    .tick,
+                    "segments \(first)+\(second) of a \"2\" are not a tick"
+                )
+                XCTAssertFalse(
+                    MarkGestureClassifier.isCross(strokes[first], strokes[second]),
+                    "segments \(first)+\(second) of a \"2\" are not a cross"
+                )
+            }
+        }
+    }
+}

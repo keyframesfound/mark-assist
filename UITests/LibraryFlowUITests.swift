@@ -343,6 +343,14 @@ final class LibraryFlowUITests: XCTestCase {
             XCTAssertTrue(twoOfThree.waitForExistence(timeout: 8), "A second tick should add one more mark")
             shot(app, "12d-second-tick")
 
+            // A third, straight after the second: every tick is judged at the
+            // pen lift, so a quick run of ticks counts one by one instead of
+            // collapsing into a single mark.
+            drawTick(app, near: twoA.frame)
+            let threeOfThree = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 3 of 3'")).firstMatch
+            XCTAssertTrue(threeOfThree.waitForExistence(timeout: 8), "A third tick should reach the maximum")
+
             // A drawn cross zeroes the question: 3(a) on page 2.
             let scrollMode = app.buttons["Scroll mode"]
             XCTAssertTrue(scrollMode.waitForExistence(timeout: 3), "Scroll mode toggle should exist")

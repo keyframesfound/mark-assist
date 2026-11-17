@@ -297,6 +297,15 @@ struct CanvasPageView: UIViewRepresentable {
         /// register and the score that sometimes vanished.
         private var harvestedStrokeCount = 0
         private var harvestedTailPoints = -1
+        /// Strokes (by index in the drawing) that have already produced a
+        /// tick or a cross. A burst can be looked at more than once — once
+        /// mid-stroke, once when the pen lifts — and a tick must only ever
+        /// count once.
+        private var decidedStrokes: Set<Int> = []
+        /// The last stroke that was not a mark on its own, kept so the next
+        /// stroke can pair with it into a two-stroke V. Cleared as soon as a
+        /// decision is made.
+        private var pairCandidate: (points: [CGPoint], at: Date)?
         private var harvestWorkItem: DispatchWorkItem?
         /// When the ink last changed. Quiet time, not the tool callbacks, is
         /// how a stroke is known to be finished: `canvasViewDidEndUsingTool`
@@ -336,6 +345,8 @@ struct CanvasPageView: UIViewRepresentable {
                 settledStrokeCount = count
                 harvestedStrokeCount = count
                 harvestedTailPoints = -1
+                decidedStrokes = decidedStrokes.filter { $0 < count }
+                pairCandidate = nil
             }
             previousStrokeCount = count
             scheduleSave(of: canvasView)
@@ -347,14 +358,12 @@ struct CanvasPageView: UIViewRepresentable {
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             isInking = true
-            NSLog("MARK-BEGIN")
             // Undo/redo follows the canvas the teacher is actually writing on.
             controller?.canvas = canvasView
         }
 
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             isInking = false
-            NSLog("MARK-END strokes=%d", canvasView.drawing.strokes.count)
             harvestWorkItem?.cancel()
             // A finished stroke has always grown since any mid-stroke pause
             // harvest, so this reads it and decides straight away.
@@ -454,6 +463,8 @@ struct CanvasPageView: UIViewRepresentable {
             settledStrokeCount = drawing.strokes.count
             harvestedStrokeCount = drawing.strokes.count
             harvestedTailPoints = -1
+            decidedStrokes.removeAll()
+            pairCandidate = nil
         }
 
         /// Called once the canvas has loaded its page drawing: everything in
@@ -464,6 +475,8 @@ struct CanvasPageView: UIViewRepresentable {
             settledStrokeCount = previousStrokeCount
             harvestedStrokeCount = previousStrokeCount
             harvestedTailPoints = -1
+            decidedStrokes.removeAll()
+            pairCandidate = nil
         }
 
         // MARK: Tick / cross gesture watch
@@ -481,14 +494,9 @@ struct CanvasPageView: UIViewRepresentable {
         private func harvestLastStroke(in canvasView: PKCanvasView, penLifted: Bool) {
             let strokes = canvasView.drawing.strokes
             let tailPoints = strokes.last?.path.count ?? 0
-            NSLog(
-                "MARK-HARVEST strokes=%d settled=%d harvested=%d tail=%d pending=%d",
-                strokes.count, settledStrokeCount, harvestedStrokeCount, tailPoints, pendingStrokes.count
-            )
             guard InkHarvest.shouldReRead(
                 strokes: strokes.count,
                 tailPoints: tailPoints,
-                settledStrokes: settledStrokeCount,
                 harvestedStrokes: harvestedStrokeCount,
                 harvestedTailPoints: harvestedTailPoints
             ) else { return }
@@ -496,25 +504,119 @@ struct CanvasPageView: UIViewRepresentable {
             harvestedTailPoints = tailPoints
 
             let fresh = strokes.suffix(max(strokes.count - settledStrokeCount, 1))
-            pendingStrokes = fresh
-                .map { $0.path.interpolatedPoints(by: .distance(4)).map(\.location) }
-                .filter { $0.count > 4 }
-            numberStrokes = pendingStrokes
-            guard let newest = pendingStrokes.last else { return }
+            // One entry per stroke, in order: the burst classifier reports
+            // decisions by stroke index, so dropping a too-short stroke here
+            // would shift every decision onto the wrong stroke.
+            pendingStrokes = fresh.map {
+                $0.path.interpolatedPoints(by: .distance(4)).map(\.location)
+            }
+            guard !pendingStrokes.isEmpty else { return }
 
-            // A tick counts the moment the pen leaves the page. Mid-stroke it
-            // is just a line — the opening arm of a "2" looks exactly like it.
-            if penLifted, MarkGestureClassifier.classify(strokes: [newest]) == .tick {
-                pendingStrokes.removeAll()
-                gestureWorkItem?.cancel()
-                numberStrokes.removeAll()
-                numberWorkItem?.cancel()
-                settle(.tick, strokes: [newest], in: canvasView)
+            // The pen is up: every stroke that arrived since the last mark is
+            // judged now, one by one. Settling only the newest stroke was why
+            // a burst of quick ticks counted once — the earlier ones were
+            // skipped over and never looked at again.
+            if penLifted {
+                settleBurst(in: canvasView)
+                scheduleNumberEvaluation(penLifted: true)
                 return
             }
 
-            scheduleGestureEvaluation(penLifted: penLifted)
-            scheduleNumberEvaluation(penLifted: penLifted)
+            scheduleGestureEvaluation(penLifted: false)
+            scheduleNumberEvaluation(penLifted: false)
+        }
+
+        /// Classifies every unsettled stroke, oldest first, and hands the
+        /// leftovers to the number reader.
+        ///
+        /// Each stroke is tried on its own before pairing, because a teacher
+        /// drawing three ticks quickly produces three separate one-stroke
+        /// ticks; a two-stroke V is only considered when a stroke is not a
+        /// tick by itself.
+        private func settleBurst(in canvas: PKCanvasView) {
+            let points = pendingStrokes
+            guard !points.isEmpty else { return }
+            // Stroke indices are absolute, so a stroke judged once is never
+            // judged again as more ink arrives — that is what stops a burst
+            // settling, then re-settling, the same tick.
+            let base = canvas.drawing.strokes.count - points.count
+            var consumed = Set<Int>()
+            var index = 0
+            while index < points.count {
+                let absolute = base + index
+                if decidedStrokes.contains(absolute) {
+                    consumed.insert(index)
+                    index += 1
+                    continue
+                }
+                let single = points[index]
+
+                if MarkGestureClassifier.classify(strokes: [single]) == .tick {
+                    consumed.insert(index)
+                    decidedStrokes.insert(absolute)
+                    settle(.tick, strokes: [single], in: canvas)
+                    index += 1
+                    continue
+                }
+
+                if index + 1 < points.count, !decidedStrokes.contains(absolute + 1) {
+                    let pair = [single, points[index + 1]]
+                    if let verdict = pairedVerdict(single, points[index + 1]) {
+                        consumed.insert(index)
+                        consumed.insert(index + 1)
+                        decidedStrokes.insert(absolute)
+                        decidedStrokes.insert(absolute + 1)
+                        pairCandidate = nil
+                        settle(verdict, strokes: pair, in: canvas)
+                        index += 2
+                        continue
+                    }
+                }
+
+                // A V is two strokes with a pen lift between them: the second
+                // arm pairs with the one just before it, if it is recent
+                // enough to belong to the same mark.
+                if let candidate = pairCandidate,
+                   Date().timeIntervalSince(candidate.at) < 1.5 {
+                    if let verdict = pairedVerdict(candidate.points, single) {
+                        consumed.insert(index)
+                        decidedStrokes.insert(absolute)
+                        pairCandidate = nil
+                        settle(verdict, strokes: [candidate.points, single], in: canvas)
+                        index += 1
+                        continue
+                    }
+                }
+
+                pairCandidate = (single, Date())
+                index += 1
+            }
+
+            // Ink that was not a mark is a possible written number — a "2"
+            // drawn as four strokes must survive the ticks beside it.
+            for (offset, stroke) in points.enumerated() where !consumed.contains(offset) {
+                numberStrokes.append(stroke)
+            }
+            settledStrokeCount = canvas.drawing.strokes.count
+            harvestedStrokeCount = canvas.drawing.strokes.count
+            pendingStrokes.removeAll()
+        }
+
+        /// What two strokes drawn together mean: a V tick reads as one joined
+        /// gesture, a cross as two strokes that meet in the middle. Judging the
+        /// pair by intersection alone made a digit's own strokes look like a
+        /// tick.
+        private func pairedVerdict(
+            _ first: [CGPoint],
+            _ second: [CGPoint]
+        ) -> MarkGestureClassifier.Verdict? {
+            if MarkGestureClassifier.classify(joined: first, second) == .tick {
+                return .tick
+            }
+            if MarkGestureClassifier.isCross(first, second) {
+                return .cross
+            }
+            return nil
         }
 
         private func settle(
@@ -528,14 +630,14 @@ struct CanvasPageView: UIViewRepresentable {
                 x: min(max(center.x / max(bounds.width, 1), 0), 1),
                 y: min(max(center.y / max(bounds.height, 1), 0), 1)
             )
-            settledStrokeCount = canvas.drawing.strokes.count
             onMarkGesture(verdict, normalized, bounds)
+            NSLog("MARK-DECISION verdict=%@ at=%.2f,%.2f", String(describing: verdict), normalized.x, normalized.y)
         }
 
         private func scheduleGestureEvaluation(penLifted: Bool, attempt: Int = 0) {
             gestureWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
+                guard let self, let canvas else { return }
                 // Still writing — the stroke is not a mark yet, and judging a
                 // half-drawn one is how a digit got settled as a tick. Wait for
                 // quiet, but never drop the decision: a tick that has been
@@ -546,22 +648,9 @@ struct CanvasPageView: UIViewRepresentable {
                     self.scheduleGestureEvaluation(penLifted: penLifted, attempt: attempt + 1)
                     return
                 }
-                let strokes = pendingStrokes
-                guard !strokes.isEmpty, let canvas else { return }
-                let verdict = MarkGestureClassifier.classify(strokes: strokes)
-                NSLog("MARK-GESTURE strokes=%d verdict=%@", strokes.count, String(describing: verdict))
-                if verdict == .none {
-                    // No decision yet — keep the newest stroke so the next
-                    // stroke can chain into a two-stroke mark.
-                    pendingStrokes = [strokes.last!]
-                    return
-                }
-                pendingStrokes.removeAll()
-                // A settled tick/cross is not the start of a number — stop
-                // the written-mark path from reading it.
-                numberStrokes.removeAll()
-                numberWorkItem?.cancel()
-                settle(verdict, strokes: strokes, in: canvas)
+                guard !self.pendingStrokes.isEmpty else { return }
+                self.settleBurst(in: canvas)
+                self.scheduleNumberEvaluation(penLifted: penLifted)
             }
             gestureWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
@@ -589,6 +678,7 @@ struct CanvasPageView: UIViewRepresentable {
                 }
                 let strokes = numberStrokes
                 guard !strokes.isEmpty else { return }
+                NSLog("MARK-NUMBER-EVAL strokes=%d", strokes.count)
                 let bounds = canvas.bounds.size
                 let ink = self.inkRect(strokes)
                 // A score is read wherever the teacher wrote it beside the
@@ -601,7 +691,9 @@ struct CanvasPageView: UIViewRepresentable {
                     .map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
                     ?? CGPoint(x: ink.midX, y: ink.midY)
                 Task { [weak self] in
-                    guard let candidate = await WrittenMarkRecognizer.recognize(strokes) else { return }
+                    let read = await WrittenMarkRecognizer.recognize(strokes)
+                    NSLog("MARK-NUMBER-RESULT %@", read.map { "\($0.mark)" } ?? "nil")
+                    guard let candidate = read else { return }
                     await MainActor.run { [weak self] in
                         guard let self else { return }
                         // More ink arrived while recognizing — a longer
@@ -616,7 +708,9 @@ struct CanvasPageView: UIViewRepresentable {
                 }
             }
             numberWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: work)
+            // Fast enough to feel immediate, long enough that the digits of a
+            // two-stroke number ("2.5") arrive before it is read.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
         }
 
         /// The buffered ink's footprint as a page-normalized rect.
@@ -711,11 +805,9 @@ enum InkHarvest {
     static func shouldReRead(
         strokes: Int,
         tailPoints: Int,
-        settledStrokes: Int,
         harvestedStrokes: Int,
         harvestedTailPoints: Int
     ) -> Bool {
-        guard strokes > settledStrokes else { return false }
-        return strokes > harvestedStrokes || tailPoints > harvestedTailPoints
+        strokes > harvestedStrokes || tailPoints > harvestedTailPoints
     }
 }

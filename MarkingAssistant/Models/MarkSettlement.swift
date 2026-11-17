@@ -14,20 +14,25 @@ enum MarkSettlement {
     }
 
     /// A tick is one mark. Three ticks beside a 3-mark question earn three
-    /// marks, whatever the AI suggested; the AI's number is discarded when the
-    /// teacher starts ticking. Once a score has been written by hand, further
-    /// ticks are annotation and leave the written number alone.
+    /// marks, whatever the AI suggested or approved. The precedence is the
+    /// teacher's own: a written score first, then the number of ticks, then the
+    /// AI's mark.
+    ///
+    /// Once a score has been written by hand, further ticks are annotation and
+    /// leave the written number alone.
     @discardableResult
     static func applyTick(to result: QuestionResult) -> Outcome {
-        if result.state == .confirmed, result.markedByNumber {
+        if result.markedByNumber {
             return .ignored
         }
-        switch result.state {
-        case .suggested:
-            // The teacher's tick replaces the AI's suggestion.
-            result.finalMark = min(1, result.maxMark)
-        case .rejected, .confirmed:
+        if result.markedByHand, result.state == .confirmed {
+            // Continuing the teacher's tick count.
             result.finalMark = min(result.finalMark + 1, result.maxMark)
+        } else {
+            // The first tick starts the count at one: ticks outrank both a
+            // suggestion and an approved AI mark, so the AI's number is
+            // replaced rather than added to.
+            result.finalMark = min(1, result.maxMark)
         }
         result.state = .confirmed
         result.markedByHand = true

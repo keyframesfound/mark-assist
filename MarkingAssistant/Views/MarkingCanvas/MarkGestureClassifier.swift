@@ -30,6 +30,17 @@ enum MarkGestureClassifier {
         }
     }
 
+    /// Two strokes with a pen lift between them, judged as the one gesture
+    /// the hand actually made. A V tick is a tick; the two strokes of a "2"
+    /// are not, even though they meet at an endpoint — the concatenated
+    /// polyline ends low, like any digit.
+    static func classify(joined first: [CGPoint], _ second: [CGPoint]) -> Verdict {
+        let path = smoothed(resample(first + second, count: 24))
+        guard path.count >= 8, boundingSize(path).width > 8, boundingSize(path).height > 8
+        else { return .none }
+        return isTickShape(path) ? .tick : .none
+    }
+
     static func center(of strokes: [[CGPoint]]) -> CGPoint {
         let all = strokes.flatMap { $0 }
         guard !all.isEmpty else { return .zero }
@@ -86,6 +97,40 @@ enum MarkGestureClassifier {
         guard l1 > 0.01, l2 > 0.01 else { return 0 }
         let cosine = (v1.dx * v2.dx + v1.dy * v2.dy) / (l1 * l2)
         return acos(max(-1, min(1, cosine))) * 180 / .pi
+    }
+
+    /// Two strokes that cross like an X. Intersection alone is not enough —
+    /// the strokes of a handwritten "2" also meet, and reading them as a cross
+    /// zeroed the question. The arms of an X cover the same patch of paper;
+    /// a digit's strokes stack.
+    static func isCross(_ first: [CGPoint], _ second: [CGPoint]) -> Bool {
+        guard isDiagonalSweep(first), isDiagonalSweep(second),
+              let a1 = first.first, let a2 = first.last,
+              let b1 = second.first, let b2 = second.last,
+              let (tA, tB) = segmentIntersection(a1, a2, b1, b2)
+        else { return false }
+        guard !(tA < 0.22 || tA > 0.78), !(tB < 0.22 || tB > 0.78) else { return false }
+        return boundingOverlap(first, second) > 0.45
+    }
+
+    /// Intersection-over-union of the two strokes' bounding boxes.
+    private static func boundingOverlap(_ a: [CGPoint], _ b: [CGPoint]) -> CGFloat {
+        let ra = boundingRect(a)
+        let rb = boundingRect(b)
+        let intersection = ra.intersection(rb)
+        guard !intersection.isNull, !intersection.isEmpty else { return 0 }
+        let union = ra.width * ra.height + rb.width * rb.height
+            - intersection.width * intersection.height
+        guard union > 0 else { return 0 }
+        return (intersection.width * intersection.height) / union
+    }
+
+    private static func boundingRect(_ points: [CGPoint]) -> CGRect {
+        guard let minX = points.map(\.x).min(),
+              let maxX = points.map(\.x).max(),
+              let minY = points.map(\.y).min(),
+              let maxY = points.map(\.y).max() else { return .zero }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     // MARK: - Two-stroke gestures
