@@ -101,7 +101,7 @@ struct AnswerCropView: View {
 
             // Draw the highlight before the existing ones so a drag starting
             // on a highlight moves it instead of drawing a second rectangle.
-            if bookmarkMode {
+            if bookmarkMode, controller.bookmarkSubmode == .add {
                 BookmarkCaptureSurface { rect in
                     onCreateBookmark(
                         band.pageRect(
@@ -125,6 +125,9 @@ struct AnswerCropView: View {
                 // The overlay positions itself on the whole page; the crop
                 // shows the page from its band's top down.
                 .offset(y: -CGFloat(band.top) * pageHeight)
+                // Only the highlight tool's Edit mode may drag a rectangle —
+                // the rest of the time it is part of the page under the pen.
+                .allowsHitTesting(controller.isBookmarkEditing)
             }
 
             ForEach(results, id: \.id) { result in

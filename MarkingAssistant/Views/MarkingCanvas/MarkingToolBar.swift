@@ -1,5 +1,6 @@
 import PencilKit
 import SwiftUI
+import UIKit
 
 /// The floating marking rail.
 ///
@@ -37,6 +38,8 @@ struct MarkingToolBar: View {
     @State private var canRedo = false
     /// The rail rises in from the bottom when the workspace opens.
     @State private var appeared = false
+    /// The Add / Edit chooser behind the highlight cell.
+    @State private var bookmarkChooserPresented = false
 
     private let undoCheck = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
@@ -93,7 +96,13 @@ struct MarkingToolBar: View {
             }
 
             if bookmarksEnabled {
-                panel { bookmarkCell }
+                panel {
+                    bookmarkCell
+                    if controller.isBookmarkToolActive {
+                        bookmarkSubmodeCell(.add)
+                        bookmarkSubmodeCell(.edit)
+                    }
+                }
             }
 
             if showsNavigation {
@@ -128,7 +137,13 @@ struct MarkingToolBar: View {
                 }
 
                 if bookmarksEnabled {
-                    panel { bookmarkCell }
+                    panel {
+                        bookmarkCell
+                        if controller.isBookmarkToolActive {
+                            bookmarkSubmodeCell(.add)
+                            bookmarkSubmodeCell(.edit)
+                        }
+                    }
                 }
             }
 
@@ -196,7 +211,7 @@ struct MarkingToolBar: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(selected ? MAColor.onSurface : MAColor.onSurfaceVariant)
+            .foregroundStyle(selected ? selectionForeground(tint) : MAColor.onSurfaceVariant)
             .frame(width: cell + 4, height: cell)
             .background(
                 selected ? tint : Color.clear,
@@ -205,6 +220,21 @@ struct MarkingToolBar: View {
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.pressable)
+    }
+
+    /// Label colour on the selected cell. A navy selection with navy text was
+    /// there but unreadable; pale washes keep the ink colour instead.
+    private func selectionForeground(_ tint: Color) -> Color {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 1
+        guard UIColor(tint).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else {
+            return MAColor.onSurface
+        }
+        // Composite the tint over the light panel it sits on.
+        let r = red * alpha + (1 - alpha)
+        let g = green * alpha + (1 - alpha)
+        let b = blue * alpha + (1 - alpha)
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        return luminance < 0.62 ? MAColor.onPrimary : MAColor.onSurface
     }
 
     // MARK: Everyday tools
@@ -274,24 +304,116 @@ struct MarkingToolBar: View {
             selected: selected,
             tint: MABookmark.ink,
             action: {
-                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                    if selected {
-                        // Leaving highlight mode returns to scrolling;
-                        // otherwise the pen would take over the next touch.
+                if selected {
+                    // Leaving highlight mode returns to scrolling;
+                    // otherwise the pen would take over the next touch.
+                    withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
                         controller.setBookmarkMode(false)
                         controller.setPanMode(true)
-                    } else {
-                        controller.setBookmarkMode(true)
                     }
+                } else {
+                    // One glyph, two jobs: ask which one before taking the
+                    // page's touches away from scrolling.
+                    bookmarkChooserPresented = true
                 }
             }
         ) {
             Image(systemName: selected ? "bookmark.fill" : "bookmark")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(selected ? MAColor.onPrimary : MAColor.onSurfaceVariant)
+                .foregroundStyle(selected ? selectionForeground(MABookmark.ink) : MAColor.onSurfaceVariant)
         }
         .accessibilityLabel(selected ? "Bookmark tool, selected" : "Bookmark tool")
         .accessibilityIdentifier("bookmarkTool")
+        .popover(isPresented: $bookmarkChooserPresented, arrowEdge: .bottom) {
+            bookmarkChooser
+        }
+    }
+
+    /// The two jobs the highlight tool does. Nothing on the page can be
+    /// dragged outside `edit`, so this is also the only way to get there.
+    private var bookmarkChooser: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Highlights")
+                .font(.maLabelSM)
+                .foregroundStyle(MAColor.onSurfaceVariant)
+            chooserRow(
+                .add,
+                title: "Add highlight",
+                detail: "Drag out a new section to come back to."
+            )
+            chooserRow(
+                .edit,
+                title: "Edit highlights",
+                detail: "Move, resize or delete the ones on this page."
+            )
+        }
+        .padding(16)
+        .frame(width: 286)
+        .presentationCompactAdaptation(.popover)
+    }
+
+    private func chooserRow(
+        _ mode: BookmarkSubmode,
+        title: String,
+        detail: String
+    ) -> some View {
+        Button {
+            bookmarkChooserPresented = false
+            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                controller.setBookmarkMode(true, submode: mode)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: mode.symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(MABookmark.ink)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        MABookmark.fill,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text(detail)
+                        .font(.maCaption)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("bookmarkMode-\(mode.rawValue)")
+    }
+
+    /// Compact switch shown while the highlight tool is in hand, so the
+    /// teacher can flip between drawing and rearranging without reopening
+    /// the chooser.
+    private func bookmarkSubmodeCell(_ mode: BookmarkSubmode) -> some View {
+        let selected = controller.bookmarkSubmode == mode
+        return Button {
+            MAHaptic.fire(.light)
+            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                controller.setBookmarkSubmode(mode)
+            }
+        } label: {
+            Image(systemName: mode.symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(selected ? MAColor.primary : MAColor.onSurfaceVariant)
+                .frame(width: 34, height: 40)
+                .background(
+                    selected ? MAColor.secondaryContainer : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel(selected ? "\(mode.title) highlights, selected" : "\(mode.title) highlights")
+        .accessibilityIdentifier("bookmarkSubmode-\(mode.rawValue)")
     }
 
     // MARK: Pager + zoom

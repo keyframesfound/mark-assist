@@ -57,7 +57,11 @@ final class MarkedPDFSyncService {
         defer { uploading.remove(submission.id) }
 
         guard isSyncable(submission, assignment) else { return }
-        guard let data = ExportService.renderMarkedPDF(for: submission, assignment: assignment) else { return }
+        guard let job = ExportService.makeMarkedPDFJob(for: submission, assignment: assignment) else { return }
+        // Rasterising pages and ink at full size is hundreds of ms — keep it off
+        // the main thread so a tick never freezes the canvas.
+        let data = await Task.detached(priority: .utility) { ExportService.renderMarkedPDF(job) }.value
+        guard let data else { return }
         do {
             let fileID = try await GoogleDriveService.shared.uploadMarkedPDF(
                 data: data,

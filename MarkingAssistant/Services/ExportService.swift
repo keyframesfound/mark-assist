@@ -3,6 +3,30 @@ import PencilKit
 import SwiftData
 import UIKit
 
+/// Everything one marked-PDF render needs, copied out of SwiftData so the
+/// render can run off the main thread. No model references — values only.
+struct MarkedPDFJob: Sendable {
+    struct Page: Sendable {
+        let imagePath: String?
+        let drawingData: Data?
+        let results: [Mark]
+        let isTitlePage: Bool
+    }
+
+    struct Mark: Sendable {
+        let questionRef: String
+        let anchorX: Double
+        let anchorY: Double
+        let finalMark: Double
+        let maxMark: Double
+        let feedback: String
+    }
+
+    let pages: [Page]
+    let total: Double
+    let maxTotal: Double
+}
+
 /// Renders flattened marked PDFs, bundles exports, and writes back to Drive.
 enum ExportService {
     // MARK: Marked PDF rendering (plan §5.4)
@@ -11,22 +35,52 @@ enum ExportService {
     /// in red-pen style + a total box on page 1. Rejected and still-undecided
     /// questions are deliberately left off — the PDF only ever shows what the
     /// teacher has approved. Review highlights are not drawn at all.
+    ///
+    /// Snapshots the models, then renders. Callers that need the freeze gone
+    /// should do the two steps themselves and push `renderMarkedPDF(_:)` onto
+    /// a background task.
     static func renderMarkedPDF(for submission: Submission, assignment: Assignment) -> Data? {
+        guard let job = makeMarkedPDFJob(for: submission, assignment: assignment) else { return nil }
+        return renderMarkedPDF(job)
+    }
+
+    /// Reads the models into a plain job. Run this on the main actor — SwiftData
+    /// models are only touched here.
+    static func makeMarkedPDFJob(for submission: Submission, assignment: Assignment) -> MarkedPDFJob? {
         let pages = submission.pages.sorted { $0.pageIndex < $1.pageIndex }
         guard !pages.isEmpty else { return nil }
 
-        var pagePairs: [(base: UIImage, overlay: UIImage?)] = []
-        for page in pages {
-            guard let base = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath) else { continue }
-            let overlay = renderOverlay(
-                for: page.pageIndex,
-                pageSize: base.size,
+        let confirmed = submission.results.filter { $0.state == .confirmed }
+        let jobPages = pages.map { page in
+            let marks = confirmed
+                .filter { $0.pageIndex == page.pageIndex }
+                .map {
+                    MarkedPDFJob.Mark(
+                        questionRef: $0.questionRef,
+                        anchorX: $0.anchorX,
+                        anchorY: $0.anchorY,
+                        finalMark: $0.finalMark,
+                        maxMark: $0.maxMark,
+                        feedback: $0.teacherFeedback
+                    )
+                }
+            return MarkedPDFJob.Page(
+                imagePath: page.imageRelativePath,
                 drawingData: page.pkDrawingData,
-                results: submission.results.filter { $0.pageIndex == page.pageIndex && $0.state == .confirmed },
-                isTitlePage: page.pageIndex == 0,
-                total: submission.totalFinalMark,
-                maxTotal: assignment.maxTotal
+                results: marks,
+                isTitlePage: page.pageIndex == 0
             )
+        }
+        return MarkedPDFJob(pages: jobPages, total: submission.totalFinalMark, maxTotal: assignment.maxTotal)
+    }
+
+    /// Does the rasterising. Safe off the main thread: no SwiftData, no models.
+    static func renderMarkedPDF(_ job: MarkedPDFJob) -> Data? {
+        var pagePairs: [(base: UIImage, overlay: UIImage?)] = []
+        for page in job.pages {
+            guard let path = page.imagePath,
+                  let base = PDFProcessingService.shared.loadPageImage(relativePath: path) else { continue }
+            let overlay = renderOverlay(for: page, pageSize: base.size, total: job.total, maxTotal: job.maxTotal)
             pagePairs.append((base, overlay))
         }
         guard !pagePairs.isEmpty else { return nil }
@@ -34,39 +88,36 @@ enum ExportService {
     }
 
     private static func renderOverlay(
-        for pageIndex: Int,
+        for page: MarkedPDFJob.Page,
         pageSize: CGSize,
-        drawingData: Data?,
-        results: [QuestionResult],
-        isTitlePage: Bool,
         total: Double,
         maxTotal: Double
     ) -> UIImage? {
-        let needsOverlay = drawingData != nil || !results.isEmpty || isTitlePage
+        let needsOverlay = page.drawingData != nil || !page.results.isEmpty || page.isTitlePage
         guard needsOverlay else { return nil }
 
         let renderer = UIGraphicsImageRenderer(size: pageSize)
         return renderer.image { context in
-            if let drawingData, let drawing = try? PKDrawing(data: drawingData) {
+            if let drawingData = page.drawingData, let drawing = try? PKDrawing(data: drawingData) {
                 let image = drawing.image(from: CGRect(origin: .zero, size: pageSize), scale: 1.0)
                 image.draw(at: .zero)
             }
 
             // Accepted marks in red-pen style (plan: #D32F2F at anchor).
-            for result in results {
+            for mark in page.results {
                 let color = UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1)
                 let text = NSMutableAttributedString()
                 let fontSize = pageSize.width * 0.024
                 text.append(NSAttributedString(
-                    string: "✓ \(result.questionRef) \(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))  ",
+                    string: "✓ \(mark.questionRef) \(Format.mark(mark.finalMark))/\(Format.mark(mark.maxMark))  ",
                     attributes: [
                         .font: UIFont.systemFont(ofSize: fontSize, weight: .black),
                         .foregroundColor: color,
                     ]
                 ))
-                if !result.teacherFeedback.isEmpty {
+                if !mark.feedback.isEmpty {
                     text.append(NSAttributedString(
-                        string: result.teacherFeedback,
+                        string: mark.feedback,
                         attributes: [
                             .font: UIFont.italicSystemFont(ofSize: fontSize * 0.8),
                             .foregroundColor: color,
@@ -75,8 +126,8 @@ enum ExportService {
                 }
                 let boxSize = text.size()
                 let origin = CGPoint(
-                    x: CGFloat(result.anchorX) * pageSize.width,
-                    y: CGFloat(result.anchorY) * pageSize.height
+                    x: CGFloat(mark.anchorX) * pageSize.width,
+                    y: CGFloat(mark.anchorY) * pageSize.height
                 )
                 // Keep the badge inside the page.
                 let clampedX = min(origin.x, pageSize.width - boxSize.width - 8)
@@ -85,7 +136,7 @@ enum ExportService {
             }
 
             // Summary score box on page 1.
-            if isTitlePage {
+            if page.isTitlePage {
                 let text = NSAttributedString(
                     string: "Total: \(Format.mark(total)) / \(Format.mark(maxTotal))",
                     attributes: [

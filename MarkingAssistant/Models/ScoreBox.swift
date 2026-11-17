@@ -54,11 +54,34 @@ struct ScoreBox: Equatable {
     /// the border still counts, while a number written across the page — the
     /// old behaviour — does not.
     func contains(_ point: CGPoint) -> Bool {
-        let tolerated = rect.insetBy(
+        tolerated.contains(point)
+    }
+
+    /// True when the ink's whole footprint touches this box. Teachers write
+    /// the score quickly and rarely centre it, so the recogniser asks "did
+    /// this go in the box?" of the full stroke cluster, not one sample point.
+    ///
+    /// The margin either side of the box is wider horizontally than
+    /// vertically: the box hugs the page's right edge, where there is nothing
+    /// else to confuse a stray digit with, while the questions above and below
+    /// are only a line away.
+    func intersects(_ inkRect: CGRect) -> Bool {
+        guard inkRect.width > 0 || inkRect.height > 0 else {
+            return contains(CGPoint(x: inkRect.midX, y: inkRect.midY))
+        }
+        let reach = rect.insetBy(
+            dx: -ScoreBox.width * 0.45,
+            dy: -ScoreBox.height * 0.25
+        )
+        return reach.intersects(inkRect)
+    }
+
+    /// The drawn box, grown by the same tolerance `contains` uses.
+    var tolerated: CGRect {
+        rect.insetBy(
             dx: -ScoreBox.width * 0.16,
             dy: -ScoreBox.height * 0.22
         )
-        return tolerated.contains(point)
     }
 
     /// The box's on-screen frame for a page drawn at this size.

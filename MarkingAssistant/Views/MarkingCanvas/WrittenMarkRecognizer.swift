@@ -53,10 +53,13 @@ enum WrittenMarkRecognizer {
     // MARK: Parsing
 
     /// Classic single-glyph confusions Vision makes on isolated digits —
-    /// mapped back so a bare "1" read as "I" still counts.
+    /// mapped back so a bare "1" read as "I" still counts. A score box holds
+    /// exactly one number, so mapping generously here is safe: the worst case
+    /// is a digit that reads like a different digit and is still in range.
     private static let ocrConfusions: [Character: Character] = [
-        "O": "0", "o": "0", "I": "1", "l": "1", "L": "1", "|": "1",
-        "S": "5", "s": "5", "B": "8", "Z": "2", "G": "6", "g": "9",
+        "O": "0", "o": "0", "D": "0", "I": "1", "l": "1", "L": "1", "|": "1",
+        "S": "5", "s": "5", "B": "8", "b": "6", "Z": "2", "z": "2",
+        "G": "6", "g": "9", "q": "9", "A": "4", "T": "7",
     ]
 
     /// Chooses the mark from the engine readings: a fraction form ("2/3")
@@ -106,18 +109,20 @@ enum WrittenMarkRecognizer {
     /// A written mark is a small cluster of a few strokes. The gates are
     /// deliberately wide: a score written quickly and large beside an answer
     /// is still a score, and rejecting it because it is 300 points tall was
-    /// the main reason handwriting appeared to be ignored.
+    /// the main reason handwriting appeared to be ignored. The box it was
+    /// written in already supplies the context, so size is a sanity check,
+    /// not a filter.
     static func isCompactCluster(_ strokes: [[CGPoint]]) -> Bool {
         guard (1...6).contains(strokes.count) else { return false }
         let all = strokes.flatMap { $0 }
-        guard all.count > 4,
+        guard all.count > 3,
               let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
               let minY = all.map(\.y).min(), let maxY = all.map(\.y).max() else { return false }
         let width = maxX - minX
         let height = maxY - minY
-        guard width >= 8, height >= 10, width <= 500, height <= 500 else { return false }
+        guard width >= 6, height >= 8, width <= 700, height <= 700 else { return false }
         let ratio = width / max(height, 1)
-        return ratio > 0.2 && ratio < 5
+        return ratio > 0.15 && ratio < 6
     }
 
     // MARK: Rendering

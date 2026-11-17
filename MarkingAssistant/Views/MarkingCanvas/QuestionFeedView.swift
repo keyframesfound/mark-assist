@@ -31,6 +31,8 @@ struct QuestionFeedView: View {
     var bookmarkEpoch: Int = 0
     let onStateChange: (Submission) -> Void
     let onMarkMoved: (Submission) -> Void
+    /// Fresh ink in a crop — saved and re-exported on the paper's slow clock.
+    var onInkChanged: (Submission) -> Void = { _ in }
     let onRequestDecision: (QuestionResult, CGRect) -> Void
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
@@ -287,7 +289,7 @@ struct QuestionFeedView: View {
             flashedMarkID: isFlashed ? flashedMarkID : nil,
             controller: controller,
             zoom: zoom,
-            onInkChanged: { onMarkMoved(student) },
+            onInkChanged: { onInkChanged(student) },
             onMarkGesture: { verdict, point in
                 applyGesture(verdict, at: point, to: student, result: results.first)
             },

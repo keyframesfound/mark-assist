@@ -77,6 +77,9 @@ struct MarkingWorkspaceView: View {
     /// Submissions already re-anchored this session — the repair is
     /// idempotent, but skipping the OCR reload keeps re-appears free.
     @State private var reanchoredSubmissions: Set<UUID> = []
+    /// Ink is persisted on its own slow clock. A stroke is not a decision, so
+    /// it must not drag a status re-check and a PDF re-render behind it.
+    @State private var inkSaveWorkItem: DispatchWorkItem?
 
     private var students: [Submission] {
         assignment.submissions.sorted {
@@ -579,6 +582,7 @@ struct MarkingWorkspaceView: View {
                             try? modelContext.save()
                             MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
                         },
+                        onInkChanged: commitInk,
                         onRequestDecision: { result, frame in
                             guard let submission = result.submission else { return }
                             MAHaptic.fire(.light)
@@ -610,6 +614,7 @@ struct MarkingWorkspaceView: View {
                     onStateChange: { submission in
                         refreshSubmissionStatus(for: submission)
                     },
+                    onInkChanged: commitInk,
                     // Bookmark model mutations live here — the hosted page
                     // stack can't reach the environment's model context.
                     onCreateBookmark: createBookmark,
@@ -907,6 +912,20 @@ struct MarkingWorkspaceView: View {
                 refreshSubmissionStatus(for: submission)
             }
         }
+    }
+
+    /// Fresh ink only: the strokes are already in the model by the time this
+    /// fires, so all that is left is getting them to disk and re-exporting the
+    /// flattened paper. Both are slow on purpose — a teacher writes for
+    /// minutes, and saving or re-rendering a PDF between ticks is what made
+    /// the pen feel heavy.
+    private func commitInk(_ submission: Submission) {
+        inkSaveWorkItem?.cancel()
+        let context = modelContext
+        let save = DispatchWorkItem { try? context.save() }
+        inkSaveWorkItem = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: save)
+        MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment, debounce: 8)
     }
 
     /// When every question in the rubric is decided, the submission is

@@ -401,7 +401,7 @@ final class LibraryFlowUITests: XCTestCase {
         // Bookmark tool: drag a rectangle onto the paper — a second overlay appears.
         let bookmarkTool = app.buttons["bookmarkTool"]
         XCTAssertTrue(bookmarkTool.waitForExistence(timeout: 4), "Bookmark tool should exist in the tool strip")
-        bookmarkTool.tap()
+        activateHighlightTool(app, mode: "add")
         sleep(1)
         shot(app, "12d-bookmark-mode")
         let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -455,7 +455,7 @@ final class LibraryFlowUITests: XCTestCase {
     private func createHighlight(_ app: XCUIApplication, note: String) {
         let tool = app.buttons["bookmarkTool"]
         guard tool.waitForExistence(timeout: 4) else { return }
-        tool.tap()
+        activateHighlightTool(app, mode: "add")
         sleep(1)
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: 330, dy: 620))
@@ -476,6 +476,23 @@ final class LibraryFlowUITests: XCTestCase {
             app.buttons["Scroll mode"].tap()
         }
         sleep(1)
+    }
+
+    /// The highlight cell asks which job it does before taking the page's
+    /// touches — Add draws a new rectangle, Edit moves the ones already there.
+    private func activateHighlightTool(_ app: XCUIApplication, mode: String = "add") {
+        let tool = app.buttons["bookmarkTool"]
+        guard tool.waitForExistence(timeout: 4) else { return }
+        if tool.label.contains("selected") {
+            if mode == "edit" { app.buttons["bookmarkSubmode-edit"].tap() }
+            if mode == "add" { app.buttons["bookmarkSubmode-add"].tap() }
+            return
+        }
+        tool.tap()
+        let choice = app.buttons["bookmarkMode-\(mode)"]
+        if choice.waitForExistence(timeout: 3) {
+            choice.tap()
+        }
     }
 
     /// Regressions for the review-paper interactions:
@@ -502,6 +519,10 @@ final class LibraryFlowUITests: XCTestCase {
             createHighlight(app, note: "Whole class struggled here")
         }
         XCTAssertTrue(overlay.waitForExistence(timeout: 8), "A review bookmark should render")
+        // Moving a highlight is the highlight tool's Edit job — anywhere else
+        // the rectangle belongs to the page.
+        activateHighlightTool(app, mode: "edit")
+        sleep(1)
         let before = settledFrame(of: overlay)
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let from = origin.withOffset(CGVector(dx: before.midX, dy: before.midY))
@@ -1249,7 +1270,7 @@ final class LibraryFlowUITests: XCTestCase {
 
         // Highlights are available here too, and leaving the tool returns to
         // scrolling instead of dropping the teacher into the pen.
-        app.buttons["bookmarkTool"].tap()
+        activateHighlightTool(app, mode: "add")
         expectation(
             for: NSPredicate(format: "label == 'Bookmark tool, selected'"),
             evaluatedWith: app.buttons["bookmarkTool"]

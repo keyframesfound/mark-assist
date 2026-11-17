@@ -51,6 +51,29 @@ enum MarkingTool: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the highlight tool does on this touch: draw a new rectangle, or move
+/// and resize the ones already on the page. Two jobs with one glyph, so the
+/// rail asks which one the teacher wants instead of guessing.
+enum BookmarkSubmode: String, CaseIterable, Identifiable {
+    case add, edit
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .add: "Add"
+        case .edit: "Edit"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .add: "plus.rectangle.on.rectangle"
+        case .edit: "arrow.up.left.and.arrow.down.right"
+        }
+    }
+}
+
 /// Shared tool + canvas handle so the floating strip can drive the PencilKit canvas.
 /// The workspace opens in scroll mode — navigation first, ink on demand —
 /// which is how GoodNotes reads: fingers move pages, the pen marks them.
@@ -63,6 +86,9 @@ final class CanvasToolController: ObservableObject {
     /// Bookmark tool: the paper's overlays take over touches so the teacher
     /// can drag out review rectangles; ink input is suspended.
     @Published var isBookmarkToolActive = false
+    /// Whether the highlight tool is drawing (`add`) or repositioning the
+    /// highlights already on the page (`edit`).
+    @Published var bookmarkSubmode: BookmarkSubmode = .add
     /// Every page's canvas, weakly held so student switches clean up.
     /// Interaction and tool state must apply to ALL of them — enabling only
     /// the last-registered canvas left earlier pages un-inkable.
@@ -81,6 +107,13 @@ final class CanvasToolController: ObservableObject {
         canvases.add(canvas)
         canvas.tool = selectedTool.pkTool
         canvas.isUserInteractionEnabled = inkInteractionEnabled
+    }
+
+    /// Highlights only accept touches while the highlight tool is in its
+    /// `edit` submode — outside it they are part of the page, so a pen stroke
+    /// crossing a highlight draws instead of dragging the rectangle away.
+    var isBookmarkEditing: Bool {
+        isBookmarkToolActive && bookmarkSubmode == .edit
     }
 
     func apply(_ tool: MarkingTool) {
@@ -103,14 +136,20 @@ final class CanvasToolController: ObservableObject {
         }
     }
 
-    func setBookmarkMode(_ enabled: Bool) {
+    func setBookmarkMode(_ enabled: Bool, submode: BookmarkSubmode = .add) {
         isBookmarkToolActive = enabled
         if enabled {
             isPanMode = false
+            bookmarkSubmode = submode
         }
         for case let canvas as PKCanvasView in canvases.allObjects {
             canvas.isUserInteractionEnabled = inkInteractionEnabled
         }
+    }
+
+    func setBookmarkSubmode(_ submode: BookmarkSubmode) {
+        guard bookmarkSubmode != submode else { return }
+        bookmarkSubmode = submode
     }
 
     func undo() {
@@ -248,6 +287,10 @@ struct CanvasPageView: UIViewRepresentable {
         /// quiet period, unlike gestures which fire per mark.
         private var numberStrokes: [[CGPoint]] = []
         private var numberWorkItem: DispatchWorkItem?
+        /// Strokes already handed to the gesture/number readers. Keeps the
+        /// pause-triggered harvest from reading the same stroke twice.
+        private var harvestedStrokeCount = 0
+        private var harvestWorkItem: DispatchWorkItem?
 
         init(
             onDrawingChanged: @escaping (Data) -> Void,
@@ -268,16 +311,23 @@ struct CanvasPageView: UIViewRepresentable {
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            saveWorkItem?.cancel()
-            let data = canvasView.drawing.dataRepresentation()
-            let save = DispatchWorkItem { [weak self, onDrawingChanged] in
-                self?.broadcastInk(data)
-                onDrawingChanged(data)
+            let count = canvasView.drawing.strokes.count
+            if count < previousStrokeCount || count < settledStrokeCount {
+                // Erasing (or undo) resets the pending gesture and any
+                // half-written number.
+                pendingStrokes.removeAll()
+                gestureWorkItem?.cancel()
+                numberStrokes.removeAll()
+                numberWorkItem?.cancel()
+                settledStrokeCount = count
+                harvestedStrokeCount = count
             }
-            saveWorkItem = save
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: save)
-
-            watchForMarkGestures(in: canvasView)
+            previousStrokeCount = count
+            scheduleSave(of: canvasView)
+            // PencilKit reports the stroke growing but not always that it has
+            // lifted, so a pause is the second, reliable "stroke finished"
+            // signal. Without it a tick could sit unread on the page.
+            scheduleHarvest(of: canvasView)
         }
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
@@ -288,6 +338,51 @@ struct CanvasPageView: UIViewRepresentable {
 
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             isInking = false
+            harvestWorkItem?.cancel()
+            harvestLastStroke(in: canvasView)
+        }
+
+        // MARK: Persisting ink
+
+        /// PencilKit notifies on every touch sample, but the drawing only needs
+        /// to reach disk (and the page's twin canvases) once the teacher
+        /// pauses. Archiving the whole page on each sample was the hitch the
+        /// pen felt on iPad, so the encode runs off the main thread on a
+        /// value copy of the drawing taken here.
+        private func scheduleSave(of canvasView: PKCanvasView) {
+            saveWorkItem?.cancel()
+            let drawing = canvasView.drawing
+            let save = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                Self.encodeQueue.async { [weak self] in
+                    let data = drawing.dataRepresentation()
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.broadcastInk(data)
+                        self.onDrawingChanged(data)
+                    }
+                }
+            }
+            saveWorkItem = save
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: save)
+        }
+
+        private static let encodeQueue = DispatchQueue(
+            label: "com.markassist.ink-encode",
+            qos: .utility
+        )
+
+        /// Reads the newest stroke once the pen stops moving. This is the
+        /// backstop for the tool's end callback, which mouse input on the Mac
+        /// and a interrupted stroke can both skip.
+        private func scheduleHarvest(of canvasView: PKCanvasView) {
+            harvestWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self, weak canvasView] in
+                guard let self, let canvasView else { return }
+                self.harvestLastStroke(in: canvasView)
+            }
+            harvestWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
         }
 
         // MARK: Cross-canvas ink
@@ -327,12 +422,14 @@ struct CanvasPageView: UIViewRepresentable {
             saveWorkItem?.cancel()
             gestureWorkItem?.cancel()
             numberWorkItem?.cancel()
+            harvestWorkItem?.cancel()
             pendingStrokes.removeAll()
             numberStrokes.removeAll()
             let drawing = data.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
             canvas.drawing = drawing
             previousStrokeCount = drawing.strokes.count
             settledStrokeCount = drawing.strokes.count
+            harvestedStrokeCount = drawing.strokes.count
         }
 
         /// Called once the canvas has loaded its page drawing: everything in
@@ -341,70 +438,39 @@ struct CanvasPageView: UIViewRepresentable {
             guard let canvas else { return }
             previousStrokeCount = canvas.drawing.strokes.count
             settledStrokeCount = previousStrokeCount
+            harvestedStrokeCount = previousStrokeCount
         }
 
         // MARK: Tick / cross gesture watch
 
-        private func watchForMarkGestures(in canvasView: PKCanvasView) {
+        /// Reads the strokes that arrived since the last settled decision.
+        ///
+        /// Only finished strokes are sampled — never the live pen path — so
+        /// drawing stays smooth, and a tick settles the instant the pen lifts.
+        /// That is what makes three quick ticks count as three marks instead
+        /// of collapsing into one batched (and often unreadable) gesture.
+        private func harvestLastStroke(in canvasView: PKCanvasView) {
             let strokes = canvasView.drawing.strokes
-            let count = strokes.count
-            defer { previousStrokeCount = count }
+            guard strokes.count > max(settledStrokeCount, harvestedStrokeCount) else { return }
+            harvestedStrokeCount = strokes.count
+            let fresh = strokes.suffix(strokes.count - settledStrokeCount)
+            pendingStrokes = fresh
+                .map { $0.path.interpolatedPoints(by: .distance(4)).map(\.location) }
+                .filter { $0.count > 4 }
+            numberStrokes = pendingStrokes
+            guard let newest = pendingStrokes.last else { return }
 
-            if count > previousStrokeCount {
-                let newStrokes = strokes.suffix(count - previousStrokeCount)
-                for stroke in newStrokes {
-                    let points = stroke.path.interpolatedPoints(by: .distance(4)).map(\.location)
-                    guard points.count > 4 else { continue }
-                    // A single tick is a complete mark on its own. Settling it
-                    // immediately means three quick ticks count as three
-                    // marks instead of being swallowed by a batched gesture.
-                    if MarkGestureClassifier.classify(strokes: [points]) == .tick {
-                        pendingStrokes.removeAll()
-                        gestureWorkItem?.cancel()
-                        numberStrokes.removeAll()
-                        numberWorkItem?.cancel()
-                        settle(.tick, strokes: [points], in: canvasView)
-                    } else {
-                        pendingStrokes.append(points)
-                        numberStrokes.append(points)
-                    }
-                }
-                if !pendingStrokes.isEmpty {
-                    scheduleGestureEvaluation()
-                }
-                if !numberStrokes.isEmpty {
-                    scheduleNumberEvaluation()
-                }
-            } else if count < previousStrokeCount {
-                // Erasing resets the pending gesture and any half-written number.
+            if MarkGestureClassifier.classify(strokes: [newest]) == .tick {
                 pendingStrokes.removeAll()
                 gestureWorkItem?.cancel()
                 numberStrokes.removeAll()
                 numberWorkItem?.cancel()
-                settledStrokeCount = count
-            } else if count > 0 {
-                // Same stroke count: the newest stroke may have grown — a
-                // quick second touch that lands where the last one lifted
-                // continues the same stroke (PencilKit merges them). Re-sample
-                // so the gesture is judged on its final shape — unless that
-                // stroke already settled a tick.
-                guard count > settledStrokeCount, let last = strokes.last else { return }
-                let points = last.path.interpolatedPoints(by: .distance(4)).map(\.location)
-                if points.count > 4 {
-                    if !pendingStrokes.isEmpty {
-                        pendingStrokes[pendingStrokes.count - 1] = points
-                    } else {
-                        pendingStrokes.append(points)
-                    }
-                    if !numberStrokes.isEmpty {
-                        numberStrokes[numberStrokes.count - 1] = points
-                    } else {
-                        numberStrokes.append(points)
-                    }
-                    scheduleGestureEvaluation()
-                    scheduleNumberEvaluation()
-                }
+                settle(.tick, strokes: [newest], in: canvasView)
+                return
             }
+
+            scheduleGestureEvaluation()
+            scheduleNumberEvaluation()
         }
 
         private func settle(
@@ -462,14 +528,11 @@ struct CanvasPageView: UIViewRepresentable {
                 let strokes = numberStrokes
                 guard !strokes.isEmpty else { return }
                 let bounds = canvas.bounds.size
-                let center = MarkGestureClassifier.center(of: strokes)
-                let normalized = CGPoint(
-                    x: min(max(center.x / max(bounds.width, 1), 0), 1),
-                    y: min(max(center.y / max(bounds.height, 1), 0), 1)
-                )
-                // Outside every box: drop the buffer without spending a
-                // recognition pass. The ink itself stays on the page.
-                guard scoreBoxes.contains(where: { $0.contains(normalized) }) else {
+                // The box the ink was written in names its question exactly.
+                // Testing the ink's whole footprint (not just its centre)
+                // means a digit hurried onto the border still counts.
+                guard let box = self.scoreBoxes.first(where: { $0.intersects(self.inkRect(strokes)) })
+                else {
                     numberStrokes.removeAll()
                     return
                 }
@@ -484,12 +547,34 @@ struct CanvasPageView: UIViewRepresentable {
                         self.numberStrokes.removeAll()
                         self.settledStrokeCount = canvas.drawing.strokes.count
                         NSLog("MARK-WRITTEN value=%.0f", candidate.mark)
-                        self.onWrittenMark(candidate.mark, normalized, bounds)
+                        // Report the box's own centre: the mark belongs to the
+                        // question whose box the teacher wrote in, whatever
+                        // band the ink happened to spill into.
+                        self.onWrittenMark(
+                            candidate.mark,
+                            CGPoint(x: box.rect.midX, y: box.rect.midY),
+                            bounds
+                        )
                     }
                 }
             }
             numberWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: work)
+        }
+
+        /// The buffered ink's footprint as a page-normalized rect.
+        private func inkRect(_ strokes: [[CGPoint]]) -> CGRect {
+            let all = strokes.flatMap { $0 }
+            guard let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
+                  let minY = all.map(\.y).min(), let maxY = all.map(\.y).max(),
+                  let canvas else { return .zero }
+            let size = canvas.bounds.size
+            return CGRect(
+                x: minX / max(size.width, 1),
+                y: minY / max(size.height, 1),
+                width: (maxX - minX) / max(size.width, 1),
+                height: (maxY - minY) / max(size.height, 1)
+            )
         }
     }
 }

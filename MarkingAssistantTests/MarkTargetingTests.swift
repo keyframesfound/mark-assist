@@ -24,14 +24,14 @@ final class MarkTargetingTests: XCTestCase {
         let results = [result("1(a)", y: 0.2), result("1(b)", y: 0.5)]
 
         // Far left of the mark, but level with 1(a)'s row.
-        let first = MarkTargeting.target(atY: 0.10, results: results, includeConfirmed: false)
+        let first = MarkTargeting.target(atY: 0.10, results: results)
         XCTAssertEqual(first?.questionRef, "1(a)")
 
         // Well below the mark, still inside the row before the midpoint.
-        let stillFirst = MarkTargeting.target(atY: 0.34, results: results, includeConfirmed: false)
+        let stillFirst = MarkTargeting.target(atY: 0.34, results: results)
         XCTAssertEqual(stillFirst?.questionRef, "1(a)")
 
-        let second = MarkTargeting.target(atY: 0.60, results: results, includeConfirmed: false)
+        let second = MarkTargeting.target(atY: 0.60, results: results)
         XCTAssertEqual(second?.questionRef, "1(b)")
     }
 
@@ -39,39 +39,38 @@ final class MarkTargetingTests: XCTestCase {
         let results = [result("1(a)", y: 0.2), result("1(b)", y: 0.5)]
 
         XCTAssertEqual(
-            MarkTargeting.target(atY: 0.001, results: results, includeConfirmed: false)?.questionRef,
+            MarkTargeting.target(atY: 0.001, results: results)?.questionRef,
             "1(a)"
         )
         XCTAssertEqual(
-            MarkTargeting.target(atY: 0.999, results: results, includeConfirmed: false)?.questionRef,
+            MarkTargeting.target(atY: 0.999, results: results)?.questionRef,
             "1(b)"
         )
     }
 
-    func testClosedButtonDecisionIgnoresTicksButNotWrittenNumbers() {
-        let closed = result("1(a)", y: 0.2, state: .confirmed, hand: false)
-        let results = [closed]
-
-        XCTAssertNil(
-            MarkTargeting.target(atY: 0.2, results: results, includeConfirmed: false),
-            "A button-accepted mark is not reopened by a tick"
-        )
-        XCTAssertEqual(
-            MarkTargeting.target(atY: 0.2, results: results, includeConfirmed: true)?.questionRef,
-            "1(a)",
-            "A written number can still correct it"
-        )
+    /// The teacher marks over the AI. An approved or rejected suggestion is
+    /// still a target — that is the whole point of marking a paper the model
+    /// already had a go at.
+    func testSettledAiDecisionStillTakesTicks() {
+        for state in [QuestionResultState.confirmed, .rejected] {
+            let settled = result("1(a)", y: 0.2, state: state, hand: false)
+            XCTAssertEqual(
+                MarkTargeting.target(atY: 0.2, results: [settled])?.questionRef,
+                "1(a)",
+                "A \(state) AI mark must stay open to the teacher's ink"
+            )
+        }
     }
 
     func testHandMarkedQuestionStaysOpenToTicks() {
         let hand = result("1(a)", y: 0.2, state: .confirmed, hand: true)
         XCTAssertEqual(
-            MarkTargeting.target(atY: 0.2, results: [hand], includeConfirmed: false)?.questionRef,
+            MarkTargeting.target(atY: 0.2, results: [hand])?.questionRef,
             "1(a)"
         )
     }
 
     func testNoMarksMeansNoTarget() {
-        XCTAssertNil(MarkTargeting.target(atY: 0.5, results: [], includeConfirmed: true))
+        XCTAssertNil(MarkTargeting.target(atY: 0.5, results: []))
     }
 }

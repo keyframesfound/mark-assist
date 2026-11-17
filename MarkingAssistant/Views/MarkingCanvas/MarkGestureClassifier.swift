@@ -46,7 +46,9 @@ enum MarkGestureClassifier {
         // Starts sweeping downward, finishes sweeping up-and-right.
         guard first.dy > 0, last.dy < 0, last.dx > 0 else { return false }
 
-        // One sharp corner along the path (a sloppy tick can show two).
+        // A sloppy tick can show two or three corners — a hurried Pencil
+        // stroke wobbles, and rejecting it because it wobbled is how ticks
+        // appeared to be ignored.
         var corners = 0
         for index in 1..<(points.count - 1) {
             let previous = points[index - 1]
@@ -61,7 +63,7 @@ enum MarkGestureClassifier {
             let angle = acos(max(-1, min(1, cosine))) * 180 / .pi
             if angle > 50 { corners += 1 }
         }
-        return (1...2).contains(corners)
+        return (1...3).contains(corners)
     }
 
     // MARK: - Two-stroke gestures

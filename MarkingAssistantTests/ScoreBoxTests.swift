@@ -71,6 +71,25 @@ final class ScoreBoxTests: XCTestCase {
         )))
     }
 
+    /// The hand-written score is judged on the ink's whole footprint, because
+    /// a hurried digit is rarely centred in the box.
+    func testDigitsWrittenAtTheEdgeOfTheBoxStillCount() {
+        let box = ScoreBox.placement(for: "1(a)", anchorY: 0.4)
+
+        // A "2" whose centre sits just outside the left border.
+        let overhanging = CGRect(
+            x: box.rect.minX - ScoreBox.width * 0.3,
+            y: box.rect.midY - 0.02,
+            width: ScoreBox.width * 0.45,
+            height: 0.04
+        )
+        XCTAssertTrue(box.intersects(overhanging))
+
+        // Ink a whole row away belongs to no box here.
+        let elsewhere = CGRect(x: 0.4, y: 0.6, width: 0.05, height: 0.03)
+        XCTAssertFalse(box.intersects(elsewhere))
+    }
+
     func testNeighbouringQuestionsGetSeparateBoxes() {
         // The demo paper's questions are 0.08 of the page apart; each box must
         // stay inside its own row, or one digit could settle two questions.

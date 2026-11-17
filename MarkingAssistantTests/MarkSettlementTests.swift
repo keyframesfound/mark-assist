@@ -82,6 +82,16 @@ final class MarkSettlementTests: XCTestCase {
         XCTAssertEqual(result.finalMark, 3, "A 3-mark question cannot become 4")
     }
 
+    /// Approving the AI's number is a decision about the suggestion, not a
+    /// lock on the question: the teacher's pen still has the last word.
+    func testTickAfterApprovingTheAiStillCounts() {
+        let result = makeResult(state: .confirmed, ai: 2, max: 3, final: 2, hand: false)
+
+        XCTAssertEqual(MarkSettlement.applyTick(to: result), .incremented)
+        XCTAssertEqual(result.finalMark, 3)
+        XCTAssertTrue(result.markedByHand)
+    }
+
     // MARK: Crosses
 
     func testCrossIsAnExplicitZeroByHand() {

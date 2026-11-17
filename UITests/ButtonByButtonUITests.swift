@@ -383,6 +383,16 @@ final class ButtonByButtonUITests: XCTestCase {
         // selection instead, so re-select and tap again.
         let overlay = app.descendants(matching: .any).matching(identifier: "bookmarkOverlay").firstMatch
         if overlay.waitForExistence(timeout: 4) {
+            // Deleting is the highlight tool's Edit job.
+            let highlightTool = app.buttons["bookmarkTool"]
+            if highlightTool.waitForExistence(timeout: 4) {
+                if !highlightTool.label.contains("selected") {
+                    highlightTool.tap()
+                    let editChoice = app.buttons["bookmarkMode-edit"]
+                    if editChoice.waitForExistence(timeout: 3) { editChoice.tap() }
+                }
+                sleep(1)
+            }
             var deleted = false
             for _ in 0..<3 {
                 if !app.buttons["Delete Bookmark"].exists {

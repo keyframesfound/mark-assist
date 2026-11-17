@@ -22,9 +22,13 @@ protocol PageCommands: AnyObject {
 /// competing drag gestures left zoomed pages unable to scroll.
 struct PageZoomScroller: UIViewControllerRepresentable {
     let pages: [ReviewPage]
-    let controller: CanvasToolController
+    /// Observed so the scroll view's pan recogniser stands down the moment
+    /// the highlight tool (or its Add/Edit submode) takes the page's touches.
+    @ObservedObject var controller: CanvasToolController
     var bookmarkEpoch: Int = 0
     let onStateChange: (Submission) -> Void
+    /// Fresh ink only — saved and re-exported on the paper's own slow clock.
+    var onInkChanged: (Submission) -> Void = { _ in }
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
@@ -51,6 +55,7 @@ struct PageZoomScroller: UIViewControllerRepresentable {
                 bookmarkMode: controller.isBookmarkToolActive,
                 bookmarkEpoch: bookmarkEpoch,
                 onStateChange: onStateChange,
+                onInkChanged: onInkChanged,
                 onCreateBookmark: onCreateBookmark,
                 onDeleteBookmark: onDeleteBookmark,
                 onMoveBookmark: onMoveBookmark,
@@ -80,6 +85,7 @@ struct PageStackView: View {
     let bookmarkMode: Bool
     var bookmarkEpoch: Int = 0
     let onStateChange: (Submission) -> Void
+    var onInkChanged: (Submission) -> Void = { _ in }
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
@@ -97,6 +103,7 @@ struct PageStackView: View {
                     flashMarkID: review.flashMarkID,
                     flashToken: review.flashToken,
                     onStateChange: onStateChange,
+                    onInkChanged: onInkChanged,
                     onCreateBookmark: onCreateBookmark,
                     onDeleteBookmark: onDeleteBookmark,
                     onMoveBookmark: onMoveBookmark,
@@ -214,7 +221,7 @@ final class PageScrollContainerVC: UIViewController {
         let controllerID = ObjectIdentifier(content.controller).hashValue
         // Bookmark mode inserts/removes the capture layer over the pages —
         // a structural swap the hosted tree cannot observe on its own.
-        return "\(pageIDs)|\(resultIDs)|\(bookmarkIDs)|\(labels)|\(flashes)|\(controllerID)|\(content.bookmarkMode)|\(content.bookmarkEpoch)"
+        return "\(pageIDs)|\(resultIDs)|\(bookmarkIDs)|\(labels)|\(flashes)|\(controllerID)|\(content.bookmarkMode)|\(content.controller.bookmarkSubmode.rawValue)|\(content.bookmarkEpoch)"
     }
 
     override func viewDidLayoutSubviews() {
@@ -308,12 +315,20 @@ final class PageScrollContainerVC: UIViewController {
     private func applyInputMode() {
         let controller = coordinator?.parent.controller
         let bookmarkActive = controller?.isBookmarkToolActive ?? false
-        // Bookmark mode hands every drag to the page's capture layer, so the
-        // scroll view's pan must stand down. Ink mode (anyInput environments)
-        // hands the finger to the canvas; pencil-only hardware keeps fingers
-        // scrolling even with a pen selected.
-        let panOwnsTouch = !bookmarkActive
-            && ((controller?.isPanMode ?? true) || !CanvasInputEnvironment.anyInputAllowed)
+        let editing = controller?.isBookmarkEditing ?? false
+        // Bookmark's Add mode hands every drag to the page's capture layer, so
+        // the scroll view's pan must stand down. Edit mode rearranges the
+        // highlights and leaves empty paper scrolling. Ink mode (anyInput
+        // environments) hands the finger to the canvas; pencil-only hardware
+        // keeps fingers scrolling even with a pen selected.
+        let panOwnsTouch: Bool
+        if editing {
+            panOwnsTouch = true
+        } else if bookmarkActive {
+            panOwnsTouch = false
+        } else {
+            panOwnsTouch = (controller?.isPanMode ?? true) || !CanvasInputEnvironment.anyInputAllowed
+        }
         scrollView.panGestureRecognizer.isEnabled = panOwnsTouch
         NSLog("BM-INPUT pan=%d bookmark=%d", panOwnsTouch ? 1 : 0, bookmarkActive ? 1 : 0)
     }

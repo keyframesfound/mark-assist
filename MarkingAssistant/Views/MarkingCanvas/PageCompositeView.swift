@@ -37,6 +37,10 @@ struct PageCompositeView: View {
     /// Fires after a decision or fresh ink — carries the submission that owns
     /// the page (question mode shows several students at once).
     let onStateChange: (Submission) -> Void
+    /// Fresh ink only. Kept apart from `onStateChange` because every stroke
+    /// no longer has to re-check the whole submission's status; the paper just
+    /// gets saved and re-exported on its own, slower clock.
+    var onInkChanged: (Submission) -> Void = { _ in }
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
@@ -81,7 +85,7 @@ struct PageCompositeView: View {
                             page.pkDrawingData = data
                             // Fresh ink belongs to the exported paper, so let
                             // the workspace persist it and refresh the Drive copy.
-                            notifyStateChange()
+                            notifyInkChange()
                         },
                         onMarkGesture: { verdict, normalized, _ in
                             applyMarkGesture(verdict, at: normalized)
@@ -135,6 +139,10 @@ struct PageCompositeView: View {
                         onEditNote: { onEditNoteBookmark(bookmark) },
                         onCommit: { onMoveBookmark(bookmark) }
                     )
+                    // Highlights are part of the page until the teacher opens
+                    // the highlight tool in Edit — otherwise a pen stroke that
+                    // crosses one would drag it away instead of marking.
+                    .allowsHitTesting(bookmarkEditing)
                 }
 
                 if let flashMarkID,
@@ -146,7 +154,7 @@ struct PageCompositeView: View {
                         )
                 }
 
-                if bookmarkMode {
+                if bookmarkMode, controller.bookmarkSubmode == .add {
                     bookmarkCaptureLayer(width: width, height: height)
                 }
             }
@@ -166,6 +174,16 @@ struct PageCompositeView: View {
     private func notifyStateChange() {
         guard let submission = page.submission else { return }
         onStateChange(submission)
+    }
+
+    private func notifyInkChange() {
+        guard let submission = page.submission else { return }
+        onInkChanged(submission)
+    }
+
+    /// Highlights accept touches only while the highlight tool is in Edit.
+    private var bookmarkEditing: Bool {
+        bookmarkMode && controller.isBookmarkEditing
     }
 
     // MARK: Score boxes
@@ -209,7 +227,7 @@ struct PageCompositeView: View {
         at normalized: CGPoint
     ) {
         guard verdict != .none,
-              let target = gestureTarget(at: normalized, includeConfirmed: false) else { return }
+              let target = gestureTarget(at: normalized) else { return }
 
         switch verdict {
         case .tick:
@@ -232,9 +250,12 @@ struct PageCompositeView: View {
         _ value: Double,
         at normalized: CGPoint
     ) {
-        guard let target = gestureTarget(at: normalized, includeConfirmed: true) else { return }
-        guard let box = scoreBoxes.first(where: { $0.questionRef == target.questionRef }),
-              box.contains(normalized) else { return }
+        // The box names the question — never the ink's height on the page. A
+        // digit that sits low in a crowded margin still belongs to the box it
+        // was written in, even when the middle of the page says otherwise.
+        guard let box = scoreBoxes.first(where: { $0.contains(normalized) }),
+              let target = pageResults.first(where: { $0.questionRef == box.questionRef })
+        else { return }
         guard MarkSettlement.applyWritten(value, to: target) != .ignored else { return }
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)
@@ -244,18 +265,11 @@ struct PageCompositeView: View {
     /// Which question owns ink at this point. Marks split the page into
     /// contiguous vertical bands at the midpoints between neighbours, so a
     /// tick or score anywhere inside a question's own row attaches to it —
-    /// far more forgiving than the small radius this used to use. Closed
-    /// button decisions are not reopened by a tick; a written number still
-    /// reaches them.
-    private func gestureTarget(
-        at normalized: CGPoint,
-        includeConfirmed: Bool
-    ) -> QuestionResult? {
-        MarkTargeting.target(
-            atY: normalized.y,
-            results: pageResults,
-            includeConfirmed: includeConfirmed
-        )
+    /// far more forgiving than the small radius this used to use. Nothing is
+    /// closed to ink: an AI mark the teacher already approved or rejected can
+    /// still be ticked, crossed or corrected by hand.
+    private func gestureTarget(at normalized: CGPoint) -> QuestionResult? {
+        MarkTargeting.target(atY: normalized.y, results: pageResults)
     }
 }
 

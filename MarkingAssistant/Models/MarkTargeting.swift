@@ -7,14 +7,15 @@ import Foundation
 /// attaches to it. The old rule — a small radius around the mark — meant a
 /// teacher who ticked slightly to the side of the mark was ignored.
 ///
-/// Written scores no longer use this: they are read only from the question's
+/// Every question is a target, whatever the AI suggested and whatever the
+/// teacher decided before. Ink is the final word: a paper the AI marked is
+/// still a paper the teacher marks over, so a tick must never be swallowed
+/// because the question already says "confirmed" or "rejected".
+///
+/// Written scores do not use this: they are read only from the question's
 /// red score box, which names its question exactly.
 enum MarkTargeting {
-    static func target(
-        atY y: Double,
-        results: [QuestionResult],
-        includeConfirmed: Bool
-    ) -> QuestionResult? {
+    static func target(atY y: Double, results: [QuestionResult]) -> QuestionResult? {
         let ordered = results.sorted { $0.anchorY < $1.anchorY }
         guard !ordered.isEmpty else { return nil }
 
@@ -23,13 +24,9 @@ enum MarkTargeting {
             let bottom = index == ordered.count - 1
                 ? 1
                 : (result.anchorY + ordered[index + 1].anchorY) / 2
-            guard y >= top, y <= bottom else { continue }
-            // A button decision is closed to ticks and crosses, but a written
-            // score from the box may still correct it.
-            if includeConfirmed || result.state != .confirmed || result.markedByHand {
+            if y >= top, y <= bottom {
                 return result
             }
-            return nil
         }
         return nil
     }
