@@ -1,6 +1,11 @@
 // Run with: swift tools/make_icon.swift
-// Generates the 1024x1024 app icon: warm paper, ruled lines, deep-red margin,
-// deep-red pen checkmark (2026-11 warm-paper/navy guidelines).
+//
+// Generates the Mark Assist app icon — the approved "Note" pair: a speech
+// bubble with a tick knocked out of it. Cream ground + ink mark for the
+// default icon, ink ground + cream mark for iOS's dark appearance.
+//
+// Masters are 1024 × 1024 and full-bleed: iOS applies its own mask, so the
+// artwork must not round its own corners.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -8,56 +13,90 @@ import UniformTypeIdentifiers
 
 let size = 1024
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
-let ctx = CGContext(
-    data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-)!
 
-let s = CGFloat(size)
+// Palette from the approved icon sheet.
+let cream: UInt32 = 0xF4F1EA
+let ink: UInt32 = 0x12141A
 
 func cgColor(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-    let r: CGFloat = CGFloat((hex >> 16) & 0xFF) / 255
-    let g: CGFloat = CGFloat((hex >> 8) & 0xFF) / 255
-    let b: CGFloat = CGFloat(hex & 0xFF) / 255
+    let r = CGFloat((hex >> 16) & 0xFF) / 255
+    let g = CGFloat((hex >> 8) & 0xFF) / 255
+    let b = CGFloat(hex & 0xFF) / 255
     return CGColor(colorSpace: space, components: [r, g, b, alpha])!
 }
 
-// Paper background, warm off-white (MAColor.surface #FAF9F7).
-ctx.setFillColor(cgColor(0xFA_F9_F7))
-ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
-
-// Ruled lines (MAColor.surfaceHigh #E9E8E6).
-ctx.setFillColor(cgColor(0xE9_E8_E6))
-var lineY: CGFloat = 320
-while lineY < s - 120 {
-    ctx.fill(CGRect(x: 96, y: lineY, width: s - 96 - 96, height: 5))
-    lineY += 118
+/// The bubble silhouette, in the icon sheet's 0–1024 coordinates (y down).
+func bubblePath() -> CGPath {
+    let path = CGMutablePath()
+    let corner: CGFloat = 76
+    path.move(to: CGPoint(x: 252, y: 300))
+    // Top-left
+    path.addArc(tangent1End: CGPoint(x: 252, y: 224),
+                tangent2End: CGPoint(x: 328, y: 224), radius: corner)
+    path.addLine(to: CGPoint(x: 696, y: 224))
+    // Top-right
+    path.addArc(tangent1End: CGPoint(x: 772, y: 224),
+                tangent2End: CGPoint(x: 772, y: 300), radius: corner)
+    path.addLine(to: CGPoint(x: 772, y: 548))
+    // Bottom-right
+    path.addArc(tangent1End: CGPoint(x: 772, y: 624),
+                tangent2End: CGPoint(x: 696, y: 624), radius: corner)
+    // Bottom edge, then the tail hanging into the lower left.
+    path.addLine(to: CGPoint(x: 508, y: 624))
+    path.addLine(to: CGPoint(x: 352, y: 764))
+    path.addLine(to: CGPoint(x: 352, y: 624))
+    path.addLine(to: CGPoint(x: 328, y: 624))
+    // Bottom-left
+    path.addArc(tangent1End: CGPoint(x: 252, y: 624),
+                tangent2End: CGPoint(x: 252, y: 548), radius: corner)
+    path.closeSubpath()
+    return path
 }
 
-// Deep-red margin line (MAInk.pen #7D201D).
-ctx.setFillColor(cgColor(0x7D_20_1D))
-ctx.fill(CGRect(x: 210, y: 96, width: 14, height: s - 192))
+func renderIcon(ground: UInt32, mark: UInt32, to url: URL) {
+    let ctx = CGContext(
+        data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    )!
 
-// Deep-red pen checkmark with a subtle ink shadow.
-let shadow = CGColor(red: 0.20, green: 0.06, blue: 0.06, alpha: 0.25)
-ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 30, color: shadow)
-let check = CGMutablePath()
-check.move(to: CGPoint(x: 340, y: 560))
-check.addLine(to: CGPoint(x: 470, y: 420))
-check.addLine(to: CGPoint(x: 730, y: 720))
-ctx.addPath(check)
-ctx.setStrokeColor(cgColor(0x7D201D))
-ctx.setLineWidth(96)
-ctx.setLineCap(.round)
-ctx.setLineJoin(.round)
-ctx.strokePath()
-ctx.setShadow(offset: .zero, blur: 0, color: nil)
+    // Work in the sheet's own coordinates (origin top-left, y down).
+    ctx.translateBy(x: 0, y: CGFloat(size))
+    ctx.scaleBy(x: 1, y: -1)
 
-let output = ctx.makeImage()!
-let url = URL(fileURLWithPath: CommandLine.arguments.count > 1
-    ? CommandLine.arguments[1]
-    : "AppIcon-1024.png")
-let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
-CGImageDestinationAddImage(dest, output, nil)
-CGImageDestinationFinalize(dest)
-print("Wrote \(url.path)")
+    let bounds = CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size))
+    ctx.setFillColor(cgColor(ground))
+    ctx.fill(bounds)
+
+    // The mark: bubble filled, tick cut straight back out of it. Painting the
+    // tick in the ground colour is the same as a knockout while the tick stays
+    // inside the bubble, and keeps the anti-aliased edges clean.
+    ctx.setFillColor(cgColor(mark))
+    ctx.addPath(bubblePath())
+    ctx.fillPath()
+
+    let tick = CGMutablePath()
+    tick.move(to: CGPoint(x: 384, y: 438))
+    tick.addLine(to: CGPoint(x: 468, y: 522))
+    tick.addLine(to: CGPoint(x: 656, y: 320))
+    ctx.addPath(tick)
+    ctx.setStrokeColor(cgColor(ground))
+    ctx.setLineWidth(66)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    ctx.strokePath()
+
+    let image = ctx.makeImage()!
+    let dest = CGImageDestinationCreateWithURL(
+        url as CFURL, UTType.png.identifier as CFString, 1, nil
+    )!
+    CGImageDestinationAddImage(dest, image, nil)
+    CGImageDestinationFinalize(dest)
+    print("Wrote \(url.path)")
+}
+
+let defaults = "MarkingAssistant/Support/Assets.xcassets/AppIcon.appiconset"
+let lightPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "\(defaults)/AppIcon-1024.png"
+let darkPath = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "\(defaults)/AppIcon-1024-Dark.png"
+
+renderIcon(ground: cream, mark: ink, to: URL(fileURLWithPath: lightPath))
+renderIcon(ground: ink, mark: cream, to: URL(fileURLWithPath: darkPath))
