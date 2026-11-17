@@ -94,6 +94,8 @@ struct PageStackView: View {
                     bookmarkMode: bookmarkMode,
                     pageResults: review.results,
                     pageBookmarks: review.bookmarks,
+                    flashMarkID: review.flashMarkID,
+                    flashToken: review.flashToken,
                     onStateChange: onStateChange,
                     onCreateBookmark: onCreateBookmark,
                     onDeleteBookmark: onDeleteBookmark,
@@ -208,10 +210,11 @@ final class PageScrollContainerVC: UIViewController {
         let resultIDs = content.pages.flatMap { $0.results.map(\.id.uuidString) }.joined(separator: ",")
         let bookmarkIDs = content.pages.flatMap { $0.bookmarks.map(\.id.uuidString) }.joined(separator: ",")
         let labels = content.pages.map { $0.studentLabel ?? "" }.joined(separator: ",")
+        let flashes = content.pages.map { "\($0.flashMarkID?.uuidString ?? "")/\($0.flashToken)" }.joined(separator: ",")
         let controllerID = ObjectIdentifier(content.controller).hashValue
         // Bookmark mode inserts/removes the capture layer over the pages —
         // a structural swap the hosted tree cannot observe on its own.
-        return "\(pageIDs)|\(resultIDs)|\(bookmarkIDs)|\(labels)|\(controllerID)|\(content.bookmarkMode)|\(content.bookmarkEpoch)"
+        return "\(pageIDs)|\(resultIDs)|\(bookmarkIDs)|\(labels)|\(flashes)|\(controllerID)|\(content.bookmarkMode)|\(content.bookmarkEpoch)"
     }
 
     override func viewDidLayoutSubviews() {

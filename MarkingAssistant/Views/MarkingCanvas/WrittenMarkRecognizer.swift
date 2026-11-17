@@ -71,13 +71,14 @@ enum WrittenMarkRecognizer {
     }
 
     /// Accepts exactly the forms a teacher writes beside an answer: "2",
-    /// "2/3", "2 / 3". Anything else — prose, letters, stray punctuation —
-    /// is not a mark and returns nil.
+    /// "2/3", "0.5", "2 / 3". Anything else — prose, letters, stray
+    /// punctuation — is not a mark and returns nil.
     static func parse(_ text: String) -> Candidate? {
         let cleaned = String(
             text.replacingOccurrences(of: " ", with: "").map { ocrConfusions[$0] ?? $0 }
         )
-            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .replacingOccurrences(of: ",", with: ".")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".\"'`"))
         guard (1...7).contains(cleaned.count) else { return nil }
 
         if cleaned.contains("/") {
@@ -88,7 +89,12 @@ enum WrittenMarkRecognizer {
                   mark >= 0, outOf > 0 else { return nil }
             return Candidate(mark: mark, outOf: outOf)
         }
-        guard cleaned.allSatisfy(\.isNumber),
+
+        // Digits with at most one decimal point: half marks are ordinary in
+        // this class, so "2.5" must survive recognition just like "2".
+        let allowed = CharacterSet(charactersIn: "0123456789.")
+        guard cleaned.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              cleaned.filter({ $0 == "." }).count <= 1,
               let mark = Double(cleaned), mark >= 0 else { return nil }
         return Candidate(mark: mark, outOf: nil)
     }

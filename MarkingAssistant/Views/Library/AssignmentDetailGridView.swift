@@ -67,6 +67,7 @@ struct AssignmentDetailGridView: View {
                         controlStrip
                         masterDocsRow
                         rubricStrip
+                        markingEntrySection
                         if !bookmarkRows.isEmpty {
                             bookmarkSection
                         }
@@ -77,6 +78,16 @@ struct AssignmentDetailGridView: View {
             }
         }
         .background(MAColor.surface)
+        .task {
+            // Papers marked before completion was checked against the rubric
+            // can carry the wrong status. Re-derive them whenever the class
+            // page opens so the banner and filters tell the truth.
+            let added = SubmissionProgress.backfillMissingResults(in: assignment)
+            let changed = SubmissionProgress.reconcile(assignment)
+            if added > 0 || changed {
+                try? modelContext.save()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .bookmarkStoreChanged)) { _ in
             bookmarkRevision += 1
         }
@@ -578,6 +589,144 @@ struct AssignmentDetailGridView: View {
         return "Avg \(Format.score(average, max: assignment.maxTotal))"
     }
 
+    // MARK: Marking entry points
+
+    private var orderedSpecs: [QuestionSpec] {
+        assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    private func decidedCount(for spec: QuestionSpec) -> Int {
+        assignment.submissions.reduce(0) { total, submission in
+            let result = submission.results.first { $0.questionRef == spec.questionRef }
+            return total + (result?.hasDecidedMark == true ? 1 : 0)
+        }
+    }
+
+    /// Two ways into marking, side by side on the homework page: the whole
+    /// paper for one student, or one question's answer from every student.
+    /// The feed's cards jump straight to their section.
+    @ViewBuilder
+    private var markingEntrySection: some View {
+        if let first = submissions.first {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text("Mark")
+                        .font(.maHeadlineSM)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text("the whole paper, or one question across the class")
+                        .font(.maBodySM)
+                        .foregroundStyle(MAColor.onSurfaceVariant)
+                    Spacer(minLength: 0)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        NavigationLink {
+                            MarkingWorkspaceView(
+                                assignment: assignment,
+                                startSubmission: first,
+                                entry: .wholePaper
+                            )
+                        } label: {
+                            fullPaperEntryCard
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityIdentifier("entry-fullPaper")
+
+                        ForEach(orderedSpecs) { spec in
+                            NavigationLink {
+                                MarkingWorkspaceView(
+                                    assignment: assignment,
+                                    startSubmission: first,
+                                    entry: .questionFeed(questionRef: spec.questionRef)
+                                )
+                            } label: {
+                                questionEntryCard(spec)
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityIdentifier("entry-question-\(spec.questionRef)")
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    private var fullPaperEntryCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MAColor.onPrimary)
+                    .frame(width: 30, height: 30)
+                    .background(MAColor.primary, in: RoundedRectangle(cornerRadius: MARadius.sm, style: .continuous))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(MAColor.outline)
+            }
+            Text("Full Paper")
+                .font(.maLabelMD)
+                .foregroundStyle(MAColor.onSurface)
+            Text("\(submissions.count) students · one paper at a time")
+                .font(.maCaption)
+                .foregroundStyle(MAColor.onSurfaceVariant)
+                .lineLimit(1)
+        }
+        .frame(width: 186, alignment: .leading)
+        .padding(12)
+        .background(MAColor.surfaceLowest, in: RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
+                .strokeBorder(MAColor.outlineVariant.opacity(0.4), lineWidth: 0.5)
+        }
+    }
+
+    private func questionEntryCard(_ spec: QuestionSpec) -> some View {
+        let decided = decidedCount(for: spec)
+        let total = max(assignment.submissions.count, 1)
+        let fraction = Double(decided) / Double(total)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(spec.questionRef)
+                    .font(.maScore(12).monospacedDigit())
+                    .foregroundStyle(MAColor.onPrimary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(MAColor.primary, in: Capsule())
+                Spacer(minLength: 0)
+                Text("\(Format.mark(spec.maxMark)) marks")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+            }
+            Text(spec.questionText)
+                .font(.maLabelSM)
+                .foregroundStyle(MAColor.onSurface)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(MAColor.surfaceContainer)
+                    Capsule()
+                        .fill(MAColor.primary)
+                        .frame(width: max(4, geo.size.width * fraction))
+                }
+            }
+            .frame(height: 4)
+            Text("\(decided) of \(assignment.submissions.count) decided")
+                .font(.maCaption)
+                .foregroundStyle(MAColor.onSurfaceVariant)
+        }
+        .frame(width: 186, height: 112, alignment: .topLeading)
+        .padding(12)
+        .background(MAColor.surfaceLowest, in: RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
+                .strokeBorder(MAColor.outlineVariant.opacity(0.4), lineWidth: 0.5)
+        }
+    }
+
     // MARK: Review bookmarks
 
     private var bookmarkSection: some View {
@@ -617,7 +766,8 @@ struct AssignmentDetailGridView: View {
             MarkingWorkspaceView(
                 assignment: assignment,
                 startSubmission: row.submission,
-                focusPage: row.bookmark.pageIndex
+                focusPage: row.bookmark.pageIndex,
+                entry: .wholePaper
             )
         } label: {
             HStack(spacing: 12) {
@@ -669,6 +819,7 @@ struct AssignmentDetailGridView: View {
         case needsReview
         case marking
         case queued
+        case reviewed
 
         var id: Self { self }
 
@@ -678,6 +829,7 @@ struct AssignmentDetailGridView: View {
             case .needsReview: "Needs Review"
             case .marking: "Marking"
             case .queued: "Queued"
+            case .reviewed: "Reviewed"
             }
         }
 
@@ -687,6 +839,7 @@ struct AssignmentDetailGridView: View {
             case .needsReview: submission.status == .needsReview
             case .marking: submission.status == .marking
             case .queued: submission.status == .queued
+            case .reviewed: submission.status == .reviewed || submission.status == .exported
             }
         }
     }
@@ -738,7 +891,11 @@ struct AssignmentDetailGridView: View {
             ) {
                 ForEach(filteredSubmissions) { submission in
                     NavigationLink {
-                        MarkingWorkspaceView(assignment: assignment, startSubmission: submission)
+                        MarkingWorkspaceView(
+                            assignment: assignment,
+                            startSubmission: submission,
+                            entry: .wholePaper
+                        )
                     } label: {
                         SubmissionCard(submission: submission)
                     }
@@ -941,14 +1098,20 @@ struct SubmissionCard: View {
                     StatusChip(status: submission.status)
                     Spacer()
                     if submission.status == .reviewed || submission.status == .exported {
-                        // Score pill from the queue cards: bold Manrope score
-                        // on a soft secondary fill.
-                        Text(Format.score(submission.totalFinalMark, max: maxTotal))
+                        // Score only: the paper's total is already on the
+                        // assignment header, and "31.5 / 35" wraps on a card
+                        // this narrow. The bare number reads at a glance.
+                        Text(Format.mark(submission.totalFinalMark))
                             .font(.maScore(13))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(MAColor.onSecondaryFixed)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
                             .background(MAColor.secondaryFixedDim.opacity(0.4), in: Capsule())
+                            .accessibilityLabel("\(Format.mark(submission.totalFinalMark)) marks")
+                            .accessibilityIdentifier("submissionScore-\(submission.studentName)")
                     }
                 }
             }

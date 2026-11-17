@@ -153,10 +153,14 @@ final class LocalOCRService {
     }
 
     func loadResults(directory: URL, pageCount: Int) -> [OCRPageResult] {
-        (0..<pageCount).compactMap { index in
-            let url = directory.appendingPathComponent("ocr_page_\(index).json")
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            return try? JSONDecoder().decode(OCRPageResult.self, from: data)
-        }
+        (0..<pageCount).compactMap { loadPage(directory: directory, pageIndex: $0) }
+    }
+
+    /// One page's stored OCR, read directly — cropping needs a single page's
+    /// lines far more often than a whole paper's.
+    func loadPage(directory: URL, pageIndex: Int) -> OCRPageResult? {
+        let url = directory.appendingPathComponent("ocr_page_\(pageIndex).json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(OCRPageResult.self, from: data)
     }
 }

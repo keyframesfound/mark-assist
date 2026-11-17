@@ -1,0 +1,521 @@
+import SwiftUI
+
+/// A jump request for the feed: which section, and which mark to flash once
+/// the scroll lands. The token makes repeats of the same jump distinct.
+struct FeedJump: Equatable {
+    let ref: String
+    var studentID: UUID?
+    var markID: UUID?
+    let token: Int
+}
+
+/// Question-by-question mode, v3: one continuous scroll down the paper, a
+/// section per question, and every student's answer to it stacked in a single
+/// column.
+///
+/// The old screen walked one student's page per question, so marking 1(b) for
+/// a class of thirty meant thirty pages of flipping. Here the teacher sees the
+/// same question thirty times in a row — the comparison the marking actually
+/// needs — with each answer cropped to the band that question occupies.
+struct QuestionFeedView: View {
+    let assignment: Assignment
+    let students: [Submission]
+    let specs: [QuestionSpec]
+    let controller: CanvasToolController
+    @Binding var currentRef: String?
+    @Binding var jump: FeedJump?
+    let onStateChange: (Submission) -> Void
+    let onMarkMoved: (Submission) -> Void
+    let onRequestDecision: (QuestionResult, CGRect) -> Void
+
+    /// Bands keyed `submission|ref`. Absent until OCR has framed it, which is
+    /// why every card falls back to an anchor-driven band immediately.
+    @State private var bands: [String: CropBand] = [:]
+    @State private var flashedStudentID: UUID?
+    @State private var flashedMarkID: UUID?
+    @State private var flashToken = 0
+    /// Last measured feed width, and a debounce for re-anchoring after it
+    /// changes (opening the reference drawer halves the column).
+    @State private var feedWidth: CGFloat = 0
+    @State private var widthTask: Task<Void, Never>?
+
+    private static let feedSpace = "questionFeed"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            chipRail
+            Divider().overlay(MAColor.hairline)
+            scroll
+        }
+        .background(MAColor.surface)
+        .task(id: prepareKey) { await prepareBands() }
+        .onAppear {
+            // Fingers scroll the feed until a tool is picked, exactly like
+            // the Full Paper screen. No crop has been inked yet, so undo must
+            // not point at a paper canvas from the other mode.
+            controller.canvas = nil
+            controller.setPanMode(true)
+        }
+    }
+
+    // MARK: Sections
+
+    private var scroll: some View {
+        ScrollViewReader { proxy in
+            List {
+                ForEach(specs) { spec in
+                    Section {
+                        ForEach(students) { student in
+                            card(for: student, spec: spec)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(MAColor.surface)
+                        }
+                    } header: {
+                        sectionHeader(spec)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(MAColor.surface)
+            .coordinateSpace(name: Self.feedSpace)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: FeedWidthKey.self, value: proxy.size.width)
+                }
+            }
+            .onPreferenceChange(FeedWidthKey.self) { width in
+                reanchorIfWidthChanged(width, proxy)
+            }
+            .onPreferenceChange(SectionOffsetKey.self) { offsets in
+                updateCurrentSection(from: offsets)
+            }
+            .onChange(of: jump?.token) { _, _ in
+                performJump(proxy)
+            }
+            .onAppear {
+                currentRef = currentRef ?? specs.first?.questionRef
+            }
+        }
+    }
+
+    private func sectionHeader(_ spec: QuestionSpec) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(spec.questionRef)
+                    .font(.maScore(13).monospacedDigit())
+                    .foregroundStyle(MAColor.onPrimary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(MAColor.primary, in: Capsule())
+
+                Text(spec.questionText)
+                    .font(.maLabelMD)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(2)
+
+                Spacer(minLength: 8)
+
+                Text("\(Format.mark(spec.maxMark)) marks")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+
+                Text("\(decidedCount(for: spec)) of \(students.count)")
+                    .font(.maLabelSM.monospacedDigit())
+                    .foregroundStyle(MAColor.onSecondaryContainer)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(MAColor.secondaryContainer, in: Capsule())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MAColor.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(MAColor.hairline)
+                .frame(height: 0.5)
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: SectionOffsetKey.self,
+                    value: [spec.questionRef: proxy.frame(in: .named(Self.feedSpace)).minY]
+                )
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("questionSection-\(spec.questionRef)")
+    }
+
+    /// The section header that is currently pinned under the chip rail.
+    ///
+    /// Only a header sitting at the top of the viewport counts: a header far
+    /// above reports a large negative offset and must not pull the feed back
+    /// to an earlier question while the lazy stack rebuilds.
+    private func updateCurrentSection(from offsets: [String: CGFloat]) {
+        let pinned = offsets.filter { abs($0.value) <= 10 }
+        guard !pinned.isEmpty else { return }
+        let resolved = specs
+            .last { pinned[$0.questionRef] != nil }?
+            .questionRef ?? specs.first?.questionRef
+        guard let resolved, resolved != currentRef else { return }
+        currentRef = resolved
+    }
+
+    // MARK: Chip rail
+
+    private var chipRail: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(specs) { spec in
+                        chip(spec).id(spec.id)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 9)
+            }
+            .onChange(of: currentRef) { _, ref in
+                guard let spec = specs.first(where: { $0.questionRef == ref }) else { return }
+                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                    proxy.scrollTo(spec.id, anchor: .center)
+                }
+            }
+            .onAppear {
+                guard let spec = specs.first(where: { $0.questionRef == currentRef }) else { return }
+                proxy.scrollTo(spec.id, anchor: .center)
+            }
+        }
+        .background(MAColor.surface)
+        .accessibilityIdentifier("questionChips")
+    }
+
+    private func chip(_ spec: QuestionSpec) -> some View {
+        let selected = currentRef == spec.questionRef
+        let decided = decidedCount(for: spec)
+        let complete = decided == students.count && !students.isEmpty
+        return Button {
+            requestJump(ref: spec.questionRef, studentID: nil, markID: nil)
+        } label: {
+            HStack(spacing: 5) {
+                if complete {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .black))
+                }
+                Text(spec.questionRef)
+                    .font(.maLabelMD)
+            }
+            .foregroundStyle(selected ? MAColor.onPrimary : MAColor.onSurfaceVariant)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                selected ? MAColor.primary : MAColor.surfaceContainer,
+                in: Capsule()
+            )
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel("\(spec.questionRef), \(decided) of \(students.count) decided")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("questionChip-\(spec.questionRef)")
+    }
+
+    // MARK: Cards
+
+    private func card(for student: Submission, spec: QuestionSpec) -> some View {
+        let page = page(for: student, spec: spec)
+        let band = bands[bandKey(student, spec)]
+            ?? page.map { _ in fallbackBand(for: student, spec: spec) }
+        let results = page.map { page in
+            student.results.filter {
+                $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
+            }
+        } ?? []
+        let isFlashed = flashedStudentID == student.id
+
+        return StudentAnswerCard(
+            submission: student,
+            spec: spec,
+            page: page,
+            band: band,
+            results: results,
+            flashToken: isFlashed ? flashToken : 0,
+            flashedMarkID: isFlashed ? flashedMarkID : nil,
+            controller: controller,
+            onInkChanged: { onMarkMoved(student) },
+            onMarkGesture: { verdict, point in
+                applyGesture(verdict, at: point, to: student, result: results.first)
+            },
+            onWrittenMark: { value, point in
+                applyWritten(value, at: point, to: student, result: results.first)
+            },
+            onStateChange: { onStateChange(student) },
+            onRequestDecision: onRequestDecision,
+            onDragCommit: { onMarkMoved(student) }
+        )
+    }
+
+    /// Ink in a crop settles that crop's own question — the card *is* the
+    /// target, so there is no nearest-mark search like the paper canvas.
+    private func applyGesture(
+        _ verdict: MarkGestureClassifier.Verdict,
+        at _: CGPoint,
+        to student: Submission,
+        result: QuestionResult?
+    ) {
+        guard let result else { return }
+        switch verdict {
+        case .tick:
+            switch MarkSettlement.applyTick(to: result) {
+            case .declinedSuggestion, .crossedOut:
+                MAHaptic.fire(.warning)
+            case .ignored:
+                return
+            default:
+                MAHaptic.fire(.success)
+            }
+        case .cross:
+            MarkSettlement.applyCross(to: result)
+            MAHaptic.fire(.warning)
+        case .none:
+            return
+        }
+        onStateChange(student)
+    }
+
+    private func applyWritten(
+        _ value: Double,
+        at _: CGPoint,
+        to student: Submission,
+        result: QuestionResult?
+    ) {
+        guard let result,
+              MarkSettlement.applyWritten(value, to: result) != .ignored
+        else { return }
+        MAHaptic.fire(.success)
+        onStateChange(student)
+    }
+
+    private func page(for student: Submission, spec: QuestionSpec) -> SubmissionPage? {
+        let result = student.results.first { $0.questionRef == spec.questionRef }
+        let index = result?.pageIndex ?? spec.blankPageIndex
+        return student.pages.first { $0.pageIndex == index }
+    }
+
+    private func fallbackBand(for student: Submission, spec: QuestionSpec) -> CropBand {
+        // A mark's anchor ends an answer; a rubric anchor starts a question.
+        // The unlabelled band has to run the right way from it.
+        if let result = student.results.first(where: { $0.questionRef == spec.questionRef }) {
+            return CropBand.fallback(around: result.anchorY, meaning: .answerEnd)
+        }
+        return CropBand.fallback(around: spec.anchorY, meaning: .questionLine)
+    }
+
+    private func bandKey(_ student: Submission, _ spec: QuestionSpec) -> String {
+        "\(student.id.uuidString)|\(spec.questionRef)"
+    }
+
+    private func decidedCount(for spec: QuestionSpec) -> Int {
+        students.reduce(0) { total, student in
+            let result = student.results.first { $0.questionRef == spec.questionRef }
+            return total + (result?.hasDecidedMark == true ? 1 : 0)
+        }
+    }
+
+    // MARK: Jumping + preparation
+
+    private func requestJump(ref: String, studentID: UUID?, markID: UUID?) {
+        MAHaptic.fire(.light)
+        jump = FeedJump(
+            ref: ref,
+            studentID: studentID,
+            markID: markID,
+            token: (jump?.token ?? 0) + 1
+        )
+    }
+
+    private func performJump(_ proxy: ScrollViewProxy) {
+        guard let jump else { return }
+        flashedStudentID = jump.studentID
+        flashedMarkID = jump.markID
+        flashToken += 1
+        // Scroll first: writing the section back through the binding
+        // re-renders the feed, and doing that in the same update can drop the
+        // scroll request. The target is the section's `ForEach` identity —
+        // the only ids a lazy stack can scroll to before it builds them.
+        if let spec = specs.first(where: { $0.questionRef == jump.ref }) {
+            proxy.scrollTo(spec.id, anchor: .top)
+        }
+        let requested = jump.ref
+        DispatchQueue.main.async {
+            currentRef = requested
+        }
+    }
+
+    private var prepareKey: String {
+        "\(students.count)|\(specs.map(\.questionRef).joined(separator: ","))"
+    }
+
+    /// Frames every band, starting with the section on screen.
+    ///
+    /// Anchors are repaired first (marks the AI dropped in empty space would
+    /// otherwise frame the crop around nothing), then each page's OCR lines
+    /// are read — from disk when the import saved them, recognised once when
+    /// it did not.
+    ///
+    /// The answer space is measured from the papers that carry a mark, then
+    /// every other paper is registered onto that measurement: where *their*
+    /// script prints the question's number tells us how far their page is
+    /// shifted. A student who left the question blank therefore gets the same
+    /// row of the page as their classmates — their answer space, empty —
+    /// instead of a crop framed around a guessed spot.
+    private func prepareBands() async {
+        for student in students {
+            AnchorPlacementService.repairAnchors(for: student)
+        }
+
+        // One OCR read per page, shared by every question printed on it.
+        var blocksByPage: [String: [OCRTextBlock]] = [:]
+        for student in students {
+            for page in student.pages {
+                let key = pageKey(student, page.pageIndex)
+                blocksByPage[key] = await PageOCRStore.shared.blocks(for: page)
+            }
+        }
+        func blocks(_ student: Submission, _ spec: QuestionSpec) -> [OCRTextBlock] {
+            guard let page = page(for: student, spec: spec) else { return [] }
+            return blocksByPage[pageKey(student, page.pageIndex)] ?? []
+        }
+
+        // Where the marked papers put each answer, and where they print the
+        // question's own number. Both are needed to register an unmarked
+        // paper against them.
+        var referenceAnchor: [String: Double] = [:]
+        var referenceLabel: [String: Double] = [:]
+        for spec in specs {
+            for student in students {
+                guard let result = student.results.first(where: { $0.questionRef == spec.questionRef })
+                else { continue }
+                referenceAnchor[spec.questionRef] = result.anchorY
+                referenceLabel[spec.questionRef] = labelY(for: spec, in: blocks(student, spec))
+                break
+            }
+        }
+
+        /// How far this paper's printing of the question sits from the paper
+        /// the answer positions were measured on. Zero when either number
+        /// line is missing — the reference position then stands.
+        func shift(for student: Submission, _ spec: QuestionSpec, _ paperBlocks: [OCRTextBlock]) -> Double {
+            guard let own = labelY(for: spec, in: paperBlocks),
+                  let reference = referenceLabel[spec.questionRef]
+            else { return 0 }
+            return own - reference
+        }
+
+        for spec in specsInReadingOrder() {
+            // Frame the whole section before publishing any of it: a card
+            // changing height under the teacher's finger is what makes a
+            // class-wide scroll feel unstable.
+            var section: [(key: String, band: CropBand)] = []
+            for student in students {
+                guard page(for: student, spec: spec) != nil else { continue }
+                let paperBlocks = blocks(student, spec)
+                let paperShift = shift(for: student, spec, paperBlocks)
+                let result = student.results.first { $0.questionRef == spec.questionRef }
+                let anchorY = result?.anchorY
+                    ?? (referenceAnchor[spec.questionRef] ?? spec.anchorY) + paperShift
+
+                // Neighbouring questions on the same page bound the band. A
+                // question this paper never marked falls back to where the
+                // marked papers put it, shifted onto this paper.
+                let siblings: [Double] = specs
+                    .filter { $0.id != spec.id && $0.blankPageIndex == spec.blankPageIndex }
+                    .map { sibling in
+                        student.results.first { $0.questionRef == sibling.questionRef }?.anchorY
+                            ?? (referenceAnchor[sibling.questionRef] ?? sibling.anchorY) + paperShift
+                    }
+
+                let band = CropBandCalculator.band(
+                    for: spec.questionRef,
+                    anchorY: anchorY,
+                    otherAnchorsOnPage: siblings,
+                    blocks: paperBlocks
+                )
+                section.append((bandKey(student, spec), band))
+            }
+            guard !section.isEmpty else { continue }
+            var updated = bands
+            for item in section {
+                updated[item.key] = item.band
+            }
+            if updated != bands { bands = updated }
+        }
+    }
+
+    private func pageKey(_ student: Submission, _ pageIndex: Int) -> String {
+        "\(student.id.uuidString)#\(pageIndex)"
+    }
+
+    /// The y of this paper's printed line for `spec`, if the recogniser
+    /// found one.
+    private func labelY(for spec: QuestionSpec, in blocks: [OCRTextBlock]) -> Double? {
+        let variants = CropBandCalculator.refVariants(for: spec.questionRef)
+        return blocks
+            .filter { CropBandCalculator.matches($0.text, variants: variants) }
+            .map(\.y)
+            .min()
+    }
+
+    private func sectionID(_ ref: String) -> UUID? {
+        specs.first { $0.questionRef == ref }?.id
+    }
+
+    /// The feed's column changes width when the reference drawer opens, and
+    /// every crop scales with it — the same scroll offset would land on a
+    /// different question. Re-anchor on the section that was in view once the
+    /// width settles.
+    private func reanchorIfWidthChanged(_ width: CGFloat, _ proxy: ScrollViewProxy) {
+        guard abs(width - feedWidth) > 20 else { return }
+        feedWidth = width
+        let ref = currentRef
+        widthTask?.cancel()
+        widthTask = Task {
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let ref, let id = sectionID(ref) else { return }
+                proxy.scrollTo(id, anchor: .top)
+            }
+        }
+    }
+
+    /// Sections from the one in view onwards, then the rest — so the visible
+    /// part of the class is framed before the parts nobody has scrolled to.
+    private func specsInReadingOrder() -> [QuestionSpec] {
+        guard let currentRef,
+              let index = specs.firstIndex(where: { $0.questionRef == currentRef })
+        else { return specs }
+        return Array(specs[index...]) + Array(specs[..<index])
+    }
+}
+
+/// Each visible section header reports where it sits in the feed's coordinate
+/// space; the current section is the one that last crossed the top.
+private struct SectionOffsetKey: PreferenceKey {
+    static var defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// The feed's rendered width — opening the drawer changes it, and the crop
+/// heights go with it.
+private struct FeedWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}

@@ -49,14 +49,27 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.markassist.MarkingAssistant.UITests
         TEST_TARGET_NAME: MarkingAssistant
         GENERATE_INFOPLIST_FILE: YES
+  MarkingAssistantTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MarkingAssistantTests
+    dependencies:
+      - target: MarkingAssistant
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.markassist.MarkingAssistantTests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   MarkingAssistant:
     build:
       targets:
         MarkingAssistant: all
         MarkingAssistantUITests: [test]
+        MarkingAssistantTests: [test]
     test:
       targets:
+        - MarkingAssistantTests
         - MarkingAssistantUITests
   # Runs the real-API UI test (costs tokens). Only testLiveMarkingPipeline
   # checks MA_LIVE, so the default scheme never spends tokens.

@@ -3,6 +3,25 @@ import PencilKit
 import SwiftData
 import SwiftUI
 
+/// How the workspace was opened.
+enum WorkspaceEntry {
+    /// Follow the assignment's marking order (the student grid's default).
+    case automatic
+    /// One student's whole paper — the Full Paper card.
+    case wholePaper
+    /// The class-wide question feed, optionally landing on a section.
+    case questionFeed(questionRef: String?)
+}
+
+/// A mark whose accept/reject card the question feed asked to float above the
+/// crop. Kept at the workspace so the card can escape the card's bounds.
+struct DecisionRequest: Identifiable {
+    let id = UUID()
+    let result: QuestionResult
+    let submission: Submission
+    let frame: CGRect
+}
+
 /// The marking workspace: student switcher on top, continuous vertical pages,
 /// floating tool strip (ink + bookmark tool), AI suggestion ink with
 /// accept/decline, and the reference drawer. Students swap in place — no
@@ -16,6 +35,9 @@ struct MarkingWorkspaceView: View {
     let startSubmission: Submission
     /// Optional page to scroll to on open (bookmark jump from the assignment screen).
     var focusPage: Int?
+    /// Which marking surface to open. The assignment screen's own cards pick
+    /// this explicitly; a student card leaves it to the assignment's setting.
+    var entry: WorkspaceEntry = .automatic
 
     // StateObject (not State) — the workspace must observe the controller's
     // published changes so the zoom scroller's pan recognizer flips between
@@ -27,12 +49,16 @@ struct MarkingWorkspaceView: View {
     @State private var drawerWidth: CGFloat = 380
     @State private var drawerDragBase: CGFloat?
     @State private var studentIndex = 0
-    /// Position in reading order for question-by-question mode.
-    @State private var questionIndex = 0
-    /// Whose paper is on screen in question mode. Question mode keeps its own
-    /// position so that walking a question never disturbs where the teacher
-    /// was in whole-paper review.
-    @State private var questionStudentID: UUID?
+    /// The section the question feed is showing — drives the toolbar and the
+    /// sidebar's class-wide mark list.
+    @State private var feedRef: String?
+    /// A pending scroll+flash request for the feed.
+    @State private var feedJump: FeedJump?
+    /// The mark whose decision card is floating over the feed.
+    @State private var decisionRequest: DecisionRequest?
+    /// Which mark a sidebar jump landed on, and the counter that flashes it.
+    @State private var flashedMarkID: UUID?
+    @State private var flashToken = 0
     @State private var switchDirection: Edge = .trailing
     @State private var visiblePage = 0
     @State private var zoomPercent = 100
@@ -56,93 +82,45 @@ struct MarkingWorkspaceView: View {
     }
 
     private var current: Submission {
-        if isQuestionMode {
-            // Stay on the chosen student while their page is on screen; a new
-            // question moves the choice out of scope and we open on its first.
-            let pool = questionStudents
-            if let questionStudentID,
-               let match = pool.first(where: { $0.id == questionStudentID }) {
-                return match
-            }
-            return pool.first ?? startSubmission
-        }
+        guard !feedsQuestions else { return startSubmission }
         return students.indices.contains(studentIndex) ? students[studentIndex] : startSubmission
     }
 
-    /// The students a question can actually be marked on, in name order. A
-    /// paper with no page for the question is skipped — paging through blanks
-    /// only slows the pass down; the assignment screen is where missing work
-    /// is chased.
-    private var questionStudents: [Submission] {
-        guard let spec = currentSpec else { return students }
-        return students.filter { questionPageIndex(for: $0, spec: spec) != nil }
-    }
-
-    /// Which page of `student`'s paper holds `spec` — the AI's page when it
-    /// marked the question, otherwise the blank paper's page for it.
-    private func questionPageIndex(for student: Submission, spec: QuestionSpec) -> Int? {
-        let result = student.results.first { $0.questionRef == spec.questionRef }
-        let pageIndex = result?.pageIndex ?? spec.blankPageIndex
-        return student.pages.contains { $0.pageIndex == pageIndex } ? pageIndex : nil
-    }
-
     /// 1-based position and total for the student counter.
-    private var studentPosition: Int {
-        if isQuestionMode {
-            return (questionStudents.firstIndex { $0.id == current.id } ?? 0) + 1
-        }
-        return studentIndex + 1
-    }
+    private var studentPosition: Int { studentIndex + 1 }
 
-    private var studentCount: Int {
-        isQuestionMode ? questionStudents.count : students.count
-    }
+    private var studentCount: Int { students.count }
 
     private var pages: [SubmissionPage] {
         current.pages.sorted { $0.pageIndex < $1.pageIndex }
     }
 
-    /// Whole-paper review (the default) or one question across the class.
-    private var isQuestionMode: Bool { assignment.markingMode == .perQuestion }
-
-    private var currentSpec: QuestionSpec? {
-        sortedSpecs.indices.contains(questionIndex) ? sortedSpecs[questionIndex] : nil
-    }
-
-    /// What the canvas shows. Question mode shows one student's page for the
-    /// current question — full paper width, one student at a time.
-    private var reviewPages: [ReviewPage] {
-        if isQuestionMode { return questionPage.map { [$0] } ?? [] }
-        return pages.map { page in
-            ReviewPage(
-                page: page,
-                results: current.results.filter { $0.pageIndex == page.pageIndex },
-                bookmarks: current.bookmarks.filter { $0.pageIndex == page.pageIndex }
-            )
+    /// Whole-paper review, or the class-wide question feed.
+    private var feedsQuestions: Bool {
+        switch entry {
+        case .automatic: return assignment.markingMode == .perQuestion
+        case .wholePaper: return false
+        case .questionFeed: return true
         }
     }
 
-    /// The page on screen in question mode: *this* student's page holding the
-    /// current question.
-    ///
-    /// The class is walked twice over — first every student's 1(b), then every
-    /// student's 2 — so each screen is one question from one paper, and the
-    /// teacher never has half a dozen pages competing for attention. Only the
-    /// current question's mark is drawn: the rest of the paper belongs to the
-    /// other questions.
-    private var questionPage: ReviewPage? {
-        guard let spec = currentSpec,
-              let pageIndex = questionPageIndex(for: current, spec: spec),
-              let page = current.pages.first(where: { $0.pageIndex == pageIndex })
-        else { return nil }
-        return ReviewPage(
-            page: page,
-            results: current.results.filter {
-                $0.pageIndex == pageIndex && $0.questionRef == spec.questionRef
-            },
-            bookmarks: current.bookmarks.filter { $0.pageIndex == pageIndex },
-            studentLabel: current.studentName
-        )
+    /// The section the feed is on — the toolbar and sidebar read it.
+    private var feedSpec: QuestionSpec? {
+        guard let feedRef else { return sortedSpecs.first }
+        return sortedSpecs.first { $0.questionRef == feedRef } ?? sortedSpecs.first
+    }
+
+    /// What the whole-paper canvas shows.
+    private var reviewPages: [ReviewPage] {
+        pages.map { page in
+            ReviewPage(
+                page: page,
+                results: current.results.filter { $0.pageIndex == page.pageIndex },
+                bookmarks: current.bookmarks.filter { $0.pageIndex == page.pageIndex },
+                flashMarkID: flashedMarkID,
+                flashToken: flashToken
+            )
+        }
     }
 
     /// Read in body so bookmark inserts/updates invalidate the workspace and
@@ -172,8 +150,8 @@ struct MarkingWorkspaceView: View {
     }
 
     private var suggestedCount: Int {
-        if isQuestionMode {
-            guard let ref = currentSpec?.questionRef else { return 0 }
+        if feedsQuestions {
+            guard let ref = feedSpec?.questionRef else { return 0 }
             return students.reduce(0) { total, student in
                 total + student.results.filter { $0.questionRef == ref && $0.state == .suggested }.count
             }
@@ -195,6 +173,8 @@ struct MarkingWorkspaceView: View {
                         alignment: .leading
                     )
                     .safeAreaInset(edge: .bottom) {
+                        // Both screens take ink. The feed hides the page
+                        // pager and zoom because it has neither.
                         toolStrip
                     }
                     // Hold the canvas on the leading edge: a ZStack aligned
@@ -205,33 +185,20 @@ struct MarkingWorkspaceView: View {
                     HStack(spacing: 0) {
                         resizeHandle(maxWidth: geo.size.width)
                         ReferenceSidebar(
-                            results: sortedResults,
+                            results: sidebarResults,
                             specs: sortedSpecs,
-                            bookmarks: sortedBookmarks,
+                            bookmarks: sidebarBookmarks,
                             schemeURL: schemeURL,
+                            questionContext: feedsQuestions ? feedContext : nil,
                             onJump: { result in
-                                if isQuestionMode {
-                                    if let index = sortedSpecs.firstIndex(where: { $0.questionRef == result.questionRef }) {
-                                        questionIndex = index
-                                        // Question mode also lands on the
-                                        // student who owns the mark.
-                                        if let owner = result.submission,
-                                           let ownerIndex = students.firstIndex(where: { $0.id == owner.id }) {
-                                            studentIndex = ownerIndex
-                                        }
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                            controller.pageCommands?.scrollToPage(0)
-                                        }
-                                    }
-                                } else {
-                                    controller.pageCommands?.scrollToQuestion(
-                                        pageIndex: result.pageIndex,
-                                        anchorY: result.anchorY
-                                    )
-                                }
+                                jump(to: result)
                             },
                             onJumpToBookmark: { bookmark in
-                                controller.pageCommands?.scrollToBookmark(bookmark)
+                                if feedsQuestions {
+                                    jumpToStudent(bookmark.submission, markID: nil)
+                                } else {
+                                    controller.pageCommands?.scrollToBookmark(bookmark)
+                                }
                             },
                             onClose: { drawerPresented = false }
                         )
@@ -244,6 +211,17 @@ struct MarkingWorkspaceView: View {
                             : .move(edge: .trailing).combined(with: .opacity)
                     )
                 }
+
+                if let decisionRequest {
+                    MarkDecisionOverlay(
+                        result: decisionRequest.result,
+                        anchor: decisionRequest.frame,
+                        onClose: { self.decisionRequest = nil },
+                        onStateChange: { refreshSubmissionStatus(for: decisionRequest.submission) }
+                    )
+                    .transition(.opacity)
+                    .zIndex(1)
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
@@ -252,15 +230,17 @@ struct MarkingWorkspaceView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                if isQuestionMode {
-                    questionModeSwitcher
+                if feedsQuestions {
+                    feedSwitcher
                 } else {
                     studentSwitcher
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 8) {
-                    scorePill
+                    if !feedsQuestions {
+                        scorePill
+                    }
                     if suggestedCount > 0 {
                         confirmAllMenu
                     }
@@ -291,8 +271,13 @@ struct MarkingWorkspaceView: View {
         }
         .onAppear {
             studentIndex = students.firstIndex { $0.id == startSubmission.id } ?? 0
-            questionStudentID = startSubmission.id
-            reanchorCurrent()
+            reconcileStatuses()
+            if case let .questionFeed(ref) = entry {
+                feedRef = ref ?? sortedSpecs.first?.questionRef
+            } else {
+                feedRef = feedRef ?? sortedSpecs.first?.questionRef
+            }
+            if !feedsQuestions { reanchorCurrent() }
             if shell.sidebarVisible {
                 // Collapse instantly — the paper must lay out once, at its
                 // final width, instead of rescaling halfway through the push.
@@ -319,8 +304,8 @@ struct MarkingWorkspaceView: View {
 
     /// One stepper: ‹ label / title · position ›.
     ///
-    /// `compact` drops the wordy label and keeps just the chevron — question
-    /// mode shows two steppers side by side, so both have to stay narrow.
+    /// `compact` drops the wordy label and keeps just the chevron — the
+    /// question feed's bar has to stay narrow next to the score pill.
     private func stepperCapsule<Center: View>(
         previousLabel: String,
         nextLabel: String,
@@ -409,76 +394,47 @@ struct MarkingWorkspaceView: View {
         }
     }
 
-    /// Question-by-question mode walks two levels: the class down one
-    /// question, then the next question from the top of the class. Both
-    /// steppers sit in the bar, students first in visual weight because a
-    /// teacher moves through them far more often.
-    private var questionModeSwitcher: some View {
-        HStack(spacing: 8) {
-            stepperCapsule(
-                previousLabel: "Previous Question",
-                nextLabel: "Next Question",
-                previousID: "questionPrev",
-                nextID: "questionNext",
-                previousEnabled: questionIndex > 0,
-                nextEnabled: questionIndex < sortedSpecs.count - 1,
-                compact: true,
-                onPrevious: { moveQuestion(-1) },
-                onNext: { moveQuestion(1) }
-            ) {
-                VStack(spacing: 1) {
-                    Text(currentSpec?.questionRef ?? "—")
-                        .font(.maLabelMD)
-                        .foregroundStyle(MAColor.onSurface)
-                        .lineLimit(1)
-                    Text("Q \(questionIndex + 1) of \(max(sortedSpecs.count, 1))")
-                        .font(.maCaption.monospacedDigit())
-                        .foregroundStyle(MAColor.onSurfaceVariant)
-                }
-            }
-
-            stepperCapsule(
-                previousLabel: "Previous Student",
-                nextLabel: "Next Student",
-                previousID: "studentPrev",
-                nextID: "studentNext",
-                previousEnabled: studentPosition > 1,
-                nextEnabled: studentPosition < studentCount,
-                compact: true,
-                onPrevious: { moveStudent(-1) },
-                onNext: { moveStudent(1) }
-            ) {
-                VStack(spacing: 1) {
-                    Text(current.studentName)
-                        .font(.maLabelMD)
-                        .foregroundStyle(MAColor.onSurface)
-                        .lineLimit(1)
-                    Text("\(studentPosition) of \(studentCount)")
-                        .font(.maCaption.monospacedDigit())
-                        .foregroundStyle(MAColor.onSurfaceVariant)
-                }
+    /// The feed's bar: which section is on screen, and Previous/Next to walk
+    /// the paper one question at a time without scrolling back to the chips.
+    private var feedSwitcher: some View {
+        let index = feedSpec.flatMap { spec in
+            sortedSpecs.firstIndex { $0.id == spec.id }
+        } ?? 0
+        return stepperCapsule(
+            previousLabel: "Previous Question",
+            nextLabel: "Next Question",
+            previousID: "questionPrev",
+            nextID: "questionNext",
+            previousEnabled: index > 0,
+            nextEnabled: index < sortedSpecs.count - 1,
+            compact: true,
+            onPrevious: { moveFeed(-1) },
+            onNext: { moveFeed(1) }
+        ) {
+            VStack(spacing: 1) {
+                Text(feedSpec?.questionRef ?? "—")
+                    .font(.maLabelMD)
+                    .foregroundStyle(MAColor.onSurface)
+                    .lineLimit(1)
+                Text("Q \(index + 1) of \(max(sortedSpecs.count, 1))")
+                    .font(.maCaption.monospacedDigit())
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+                    .accessibilityIdentifier("questionCounter")
             }
         }
     }
 
     private var scorePill: some View {
         HStack(spacing: 5) {
-            Image(systemName: isQuestionMode ? "list.number" : "checkmark.circle.fill")
+            Image(systemName: "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(confirmedTotal > 0 ? MAInk.pen : MAColor.outline)
-            if isQuestionMode, let spec = currentSpec {
-                Text("\(spec.questionRef) · \(Format.mark(spec.maxMark)) marks")
-                    .font(.maLabelMD)
-                    .monospacedDigit()
-                    .foregroundStyle(MAColor.onSurfaceVariant)
-            } else {
-                Text(Format.score(confirmedTotal, max: assignment.maxTotal))
-                    .font(.maScore(15))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(MASpring.resolved(.snap, reduceMotion: false), value: confirmedTotal)
-                    .foregroundStyle(confirmedTotal > 0 ? MAColor.primary : MAColor.onSurfaceVariant)
-            }
+            Text(Format.score(confirmedTotal, max: assignment.maxTotal))
+                .font(.maScore(15))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(MASpring.resolved(.snap, reduceMotion: false), value: confirmedTotal)
+                .foregroundStyle(confirmedTotal > 0 ? MAColor.primary : MAColor.onSurfaceVariant)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -586,13 +542,46 @@ struct MarkingWorkspaceView: View {
 
     private var content: some View {
         Group {
-            if reviewPages.isEmpty {
+            if feedsQuestions {
+                if sortedSpecs.isEmpty {
+                    EmptyStateView(
+                        symbol: "list.number",
+                        title: "No Rubric Yet",
+                        message: "Extract or review the rubric first — question-by-question marking needs the question list."
+                    )
+                } else {
+                    QuestionFeedView(
+                        assignment: assignment,
+                        students: students,
+                        specs: sortedSpecs,
+                        controller: controller,
+                        currentRef: $feedRef,
+                        jump: $feedJump,
+                        onStateChange: { submission in
+                            refreshSubmissionStatus(for: submission)
+                        },
+                        onMarkMoved: { submission in
+                            // A dragged mark is a decision made by hand: persist
+                            // it and let the exported paper follow.
+                            try? modelContext.save()
+                            MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
+                        },
+                        onRequestDecision: { result, frame in
+                            guard let submission = result.submission else { return }
+                            MAHaptic.fire(.light)
+                            decisionRequest = DecisionRequest(
+                                result: result,
+                                submission: submission,
+                                frame: frame
+                            )
+                        }
+                    )
+                }
+            } else if reviewPages.isEmpty {
                 EmptyStateView(
                     symbol: "photo.on.rectangle.angled",
-                    title: isQuestionMode ? "No Page for This Question" : "No Pages Rendered",
-                    message: isQuestionMode
-                        ? "This student's paper has no page holding \(currentSpec?.questionRef ?? "the question")."
-                        : "This student's PDF has not been rasterised yet."
+                    title: "No Pages Rendered",
+                    message: "This student's PDF has not been rasterised yet."
                 )
             } else {
                 PageZoomScroller(
@@ -644,7 +633,7 @@ struct MarkingWorkspaceView: View {
                     onZoomChange: { zoomPercent = $0 }
                 )
                 .ignoresSafeArea(edges: .bottom)
-                .id("\(current.id.uuidString)-\(isQuestionMode ? questionIndex : -1)")
+                .id(current.id.uuidString)
                 .transition(
                     reduceMotion ? .opacity :
                         .asymmetric(
@@ -663,28 +652,77 @@ struct MarkingWorkspaceView: View {
             visiblePage: visiblePage,
             zoomPercent: zoomPercent,
             onGotoPage: { controller.pageCommands?.scrollToPage($0) },
-            // Question mode shows one student's page, so highlights belong to
-            // that paper exactly as they do in whole-paper review.
-            bookmarksEnabled: true
+            bookmarksEnabled: !feedsQuestions,
+            showsNavigation: !feedsQuestions
         )
         .padding(.bottom, 8)
     }
 
-    private func moveStudent(_ direction: Int) {
-        if isQuestionMode {
-            // Walk the papers that have this question, not the whole roster.
-            let pool = questionStudents
-            guard let index = pool.firstIndex(where: { $0.id == current.id }) else { return }
-            let next = index + direction
-            guard pool.indices.contains(next) else { return }
-            MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
-            switchDirection = direction < 0 ? .leading : .trailing
-            MAHaptic.fire(.light)
-            withAnimation(MASpring.resolved(.default, reduceMotion: reduceMotion)) {
-                questionStudentID = pool[next].id
+    // MARK: Sidebar data
+
+    /// In the feed the sidebar is a queue for the section on screen: every
+    /// student's mark for this question, decision-first, so the teacher can
+    /// work down it instead of hunting cards.
+    private var sidebarResults: [QuestionResult] {
+        guard feedsQuestions, let ref = feedSpec?.questionRef else { return sortedResults }
+        return students
+            .flatMap(\.results)
+            .filter { $0.questionRef == ref }
+            .sorted { lhs, rhs in
+                let left = sidebarRank(lhs)
+                let right = sidebarRank(rhs)
+                if left != right { return left < right }
+                let leftName = lhs.submission?.studentName ?? ""
+                let rightName = rhs.submission?.studentName ?? ""
+                return leftName.compare(rightName, options: .caseInsensitive, locale: nil) == .orderedAscending
             }
-            return
+    }
+
+    /// 0 = needs a decision, 1 = declined and still unmarked, 2 = confirmed,
+    /// 3 = rejected. The order the teacher's attention should follow.
+    private func sidebarRank(_ result: QuestionResult) -> Int {
+        switch result.state {
+        case .suggested: return 0
+        case .rejected: return result.markedByHand ? 3 : 1
+        case .confirmed: return 2
         }
+    }
+
+    private var feedContext: String? {
+        guard feedsQuestions, let spec = feedSpec else { return nil }
+        let decided = students.reduce(0) { total, student in
+            let result = student.results.first { $0.questionRef == spec.questionRef }
+            return total + (result?.hasDecidedMark == true ? 1 : 0)
+        }
+        return "\(spec.questionRef) · \(decided) of \(students.count) decided"
+    }
+
+    /// In the feed the Highlights tab lists the marks' own pages, so a
+    /// highlight jump still has somewhere to land inside the section.
+    private var sidebarBookmarks: [BookmarkRect] {
+        guard feedsQuestions, let spec = feedSpec else { return sortedBookmarks }
+        let pages = Set(students.compactMap { student -> Int? in
+            let result = student.results.first { $0.questionRef == spec.questionRef }
+            guard student.pages.contains(where: { $0.pageIndex == (result?.pageIndex ?? spec.blankPageIndex) })
+            else { return nil }
+            return result?.pageIndex ?? spec.blankPageIndex
+        })
+        return students
+            .flatMap(\.bookmarks)
+            .filter { pages.contains($0.pageIndex) }
+            .sorted { lhs, rhs in
+                let left = lhs.submission?.studentName ?? ""
+                let right = rhs.submission?.studentName ?? ""
+                if left != right {
+                    return left.compare(right, options: .caseInsensitive, locale: nil) == .orderedAscending
+                }
+                return lhs.pageIndex < rhs.pageIndex
+            }
+    }
+
+    // MARK: Navigation
+
+    private func moveStudent(_ direction: Int) {
         let next = studentIndex + direction
         guard students.indices.contains(next) else { return }
         // Leaving this paper — push any debounced Drive upload now.
@@ -696,27 +734,48 @@ struct MarkingWorkspaceView: View {
         }
     }
 
-    /// One question at a time across the class. Forward through the paper
-    /// restarts at the first student — every 1(b) is finished before 2 begins
-    /// — while stepping back keeps the teacher on the student they were
-    /// looking at, so a correction doesn't mean finding them again.
-    private func moveQuestion(_ direction: Int) {
-        let next = questionIndex + direction
+    /// Previous/Next in the feed: request a section jump and let the feed do
+    /// the scrolling, so the chip rail and the sticky header stay in step.
+    private func moveFeed(_ direction: Int) {
+        guard let spec = feedSpec,
+              let index = sortedSpecs.firstIndex(where: { $0.id == spec.id })
+        else { return }
+        let next = index + direction
         guard sortedSpecs.indices.contains(next) else { return }
-        if direction > 0 {
-            // Next question starts from the top of the class again.
-            studentIndex = 0
-            questionStudentID = nil
-        }
         MAHaptic.fire(.light)
-        switchDirection = direction < 0 ? .leading : .trailing
-        withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
-            questionIndex = next
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            controller.pageCommands?.scrollToPage(0)
-        }
+        feedJump = FeedJump(
+            ref: sortedSpecs[next].questionRef,
+            studentID: nil,
+            markID: nil,
+            token: (feedJump?.token ?? 0) + 1
+        )
     }
+
+    /// A sidebar mark tap. The feed scrolls to the student's card and flashes
+    /// it; the paper canvas scrolls to the mark itself and flashes the ring.
+    private func jump(to result: QuestionResult) {
+        if feedsQuestions {
+            jumpToStudent(result.submission, markID: result.id)
+            return
+        }
+        controller.pageCommands?.scrollToQuestion(
+            pageIndex: result.pageIndex,
+            anchorY: result.anchorY
+        )
+        flashedMarkID = result.id
+        flashToken += 1
+    }
+
+    private func jumpToStudent(_ student: Submission?, markID: UUID?) {
+        guard let student, let ref = feedSpec?.questionRef else { return }
+        feedJump = FeedJump(
+            ref: ref,
+            studentID: student.id,
+            markID: markID,
+            token: (feedJump?.token ?? 0) + 1
+        )
+    }
+
 
     /// Re-anchors this student's stored results against the OCR ground truth
     /// — repairs marks the AI dropped on the wrong page or in empty space.
@@ -731,8 +790,8 @@ struct MarkingWorkspaceView: View {
     /// current question across the whole class.
     private func confirmAllHighConfidence() {
         let targets: [QuestionResult]
-        if isQuestionMode {
-            guard let ref = currentSpec?.questionRef else { return }
+        if feedsQuestions {
+            guard let ref = feedSpec?.questionRef else { return }
             targets = students
                 .flatMap(\.results)
                 .filter { $0.questionRef == ref && $0.state == .suggested && $0.confidence == .high }
@@ -755,26 +814,34 @@ struct MarkingWorkspaceView: View {
         }
     }
 
-    /// When every question is decided, the submission is reviewed and its
-    /// total updates immediately (plan §5.3). Any decision or fresh ink also
-    /// queues a debounced re-upload of the flattened paper to Drive.
+    /// When every question in the rubric is decided, the submission is
+    /// reviewed and its total updates immediately (plan §5.3). Any decision or
+    /// fresh ink also queues a debounced re-upload of the flattened paper to
+    /// Drive.
     private func refreshSubmissionStatus(for submission: Submission) {
-        let results = submission.results
-        if !results.isEmpty {
-            let undecided = results.filter {
-                $0.state == .suggested || ($0.state == .rejected && !$0.markedByHand)
-            }
-            if undecided.isEmpty {
-                submission.totalFinalMark = results.filter(\.hasDecidedMark).map(\.finalMark).reduce(0, +)
-                if submission.status != .exported {
-                    submission.status = .reviewed
-                }
-            }
-        }
+        SubmissionProgress.reconcile(submission)
         // Mark decisions must not ride on autosave — a teardown right after
         // settling a paper would otherwise lose them.
         try? modelContext.save()
         MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
+    }
+
+    /// Papers marked before completion was checked against the rubric can be
+    /// sitting on the wrong status. Re-derive every paper when the workspace
+    /// opens, so the class list tells the truth without a re-mark.
+    private func reconcileStatuses() {
+        var changed = false
+        for submission in students {
+            if SubmissionProgress.backfillMissingResults(in: submission) > 0 {
+                changed = true
+            }
+            if SubmissionProgress.reconcile(submission) {
+                changed = true
+            }
+        }
+        if changed {
+            try? modelContext.save()
+        }
     }
 
 }

@@ -392,15 +392,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ProviderError.badResponse }
-        guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 400 {
-                throw ProviderError.imageRejected
-            }
-            let detail = String(data: data, encoding: .utf8)?.prefix(300) ?? ""
-            throw ProviderError.http(status: http.statusCode, detail: String(detail))
-        }
+        let data = try await send(request)
 
         struct Completion: Decodable {
             struct Choice: Decodable {
@@ -414,6 +406,44 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             throw ProviderError.emptyResponse
         }
         return content
+    }
+
+    /// POSTs the request, waiting out the errors that are worth waiting out.
+    ///
+    /// Without this, a burst of papers that trips a rate limit marks every one
+    /// of them failed permanently. Image-heavy requests also time out on a
+    /// slow link, which is equally temporary.
+    private func send(_ request: URLRequest) async throws -> Data {
+        var attempt = 1
+        while true {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse else { throw ProviderError.badResponse }
+                if (200..<300).contains(http.statusCode) { return data }
+                if http.statusCode == 400 { throw ProviderError.imageRejected }
+                let detail = String(data: data, encoding: .utf8)?.prefix(300) ?? ""
+                throw ProviderError.http(status: http.statusCode, detail: String(detail))
+            } catch {
+                guard shouldRetry(error, attempt: attempt) else { throw error }
+                let pause = ProviderRetryPolicy.delay(
+                    forAttempt: attempt,
+                    jitter: Double.random(in: 0...0.35)
+                )
+                try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+                attempt += 1
+            }
+        }
+    }
+
+    private func shouldRetry(_ error: Error, attempt: Int) -> Bool {
+        guard attempt < ProviderRetryPolicy.maxAttempts else { return false }
+        guard let provider = error as? ProviderError else {
+            return ProviderRetryPolicy.isRetryable(urlError: error)
+        }
+        if case let .http(status, _) = provider {
+            return ProviderRetryPolicy.isRetryable(status: status)
+        }
+        return false
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from content: String) throws -> T {

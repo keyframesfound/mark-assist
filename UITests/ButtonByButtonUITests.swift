@@ -199,6 +199,13 @@ final class ButtonByButtonUITests: XCTestCase {
         openNewtonDetail(app)
         shot(app, "36-detail-before-filters")
 
+        // A marked paper's card shows its mark, not the out-of total: the
+        // pill is too narrow for "28 / 35" and the total is on the header.
+        let chanScore = app.staticTexts["submissionScore-Chan Tai Man"]
+        XCTAssertTrue(chanScore.waitForExistence(timeout: 6), "Marked papers should show a score")
+        XCTAssertFalse(chanScore.label.contains("/"),
+                       "The card should show the mark only, got \(chanScore.label)")
+
         let allPill = app.buttons["filter-All"]
         XCTAssertTrue(allPill.waitForExistence(timeout: 6), "Filter pills should render")
         XCTAssertTrue(app.staticTexts["submission-Chan Tai Man"].exists, "All shows reviewed students too")
@@ -235,6 +242,11 @@ final class ButtonByButtonUITests: XCTestCase {
         allPill.tap()
         XCTAssertTrue(app.staticTexts["submission-Chan Tai Man"].waitForExistence(timeout: 6),
                       "All filter should restore the full grid")
+
+        // Scrolled to the cards themselves, so the score pills are in frame.
+        app.swipeUp()
+        sleep(1)
+        shot(app, "40-student-scores")
     }
 
     // MARK: - Exports

@@ -77,7 +77,9 @@ enum DemoData {
                 submission.totalAIMark = submission.totalFinalMark
             }
             if statuses[index] == .failed {
-                submission.errorMessage = "OCR timed out on page 2."
+                // This paper never arrived, so the reason has to be about
+                // fetching it — not about recognising pages it doesn't have.
+                submission.errorMessage = "Couldn't download this paper from Drive."
             }
         }
 

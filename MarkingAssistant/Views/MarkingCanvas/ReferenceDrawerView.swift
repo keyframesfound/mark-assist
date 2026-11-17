@@ -19,6 +19,9 @@ struct ReferenceSidebar: View {
     let specs: [QuestionSpec]
     let bookmarks: [BookmarkRect]
     let schemeURL: URL?
+    /// Set by the question feed: the sidebar then lists one question across
+    /// the class, titled by student instead of by question ref.
+    var questionContext: String? = nil
     /// Jump to a question — the page it lives on, scrolled so the mark sits
     /// at the top of the viewport.
     let onJump: (QuestionResult) -> Void
@@ -135,8 +138,21 @@ struct ReferenceSidebar: View {
                 .padding(24)
             } else {
                 List {
-                    ForEach(results) { result in
+                    if let questionContext {
+                        HStack(spacing: 6) {
+                            Text(questionContext)
+                                .font(.maLabelSM)
+                                .foregroundStyle(MAColor.onSurfaceVariant)
+                            Spacer(minLength: 0)
+                        }
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("sidebarQuestionContext")
+                    }
+                    ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
                         VStack(alignment: .leading, spacing: 8) {
+                            if showGroupHeader(at: index) {
+                                groupHeader(for: result)
+                            }
                             Button {
                                 MAHaptic.fire(.light)
                                 if expanded.contains(result.id) {
@@ -164,9 +180,10 @@ struct ReferenceSidebar: View {
                                     }
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
-                                            Text(result.questionRef)
+                                            Text(rowTitle(for: result))
                                                 .font(.maLabelMD)
                                                 .foregroundStyle(MAColor.onSurface)
+                                                .lineLimit(1)
                                             Text(markText(for: result))
                                                 .font(.maScore(13).monospacedDigit())
                                                 .foregroundStyle(tint(for: result))
@@ -193,6 +210,7 @@ struct ReferenceSidebar: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier(rowIdentifier(for: result))
 
                             if expanded.contains(result.id) {
                                 reasoningPanel(for: result)
@@ -206,6 +224,50 @@ struct ReferenceSidebar: View {
                 .listStyle(.plain)
             }
         }
+    }
+
+    private func rowTitle(for result: QuestionResult) -> String {
+        guard questionContext != nil else { return result.questionRef }
+        return result.submission?.studentName ?? result.questionRef
+    }
+
+    private func rowIdentifier(for result: QuestionResult) -> String {
+        guard questionContext != nil else { return "sidebarMark-\(result.questionRef)" }
+        return "sidebarMark-\(result.questionRef)-\(result.submission?.studentName ?? "")"
+    }
+
+    /// Decision-first grouping: the rows a teacher still has to touch come
+    /// before the ones already settled.
+    private func rank(of result: QuestionResult) -> Int {
+        switch result.state {
+        case .suggested: return 0
+        case .rejected: return result.markedByHand ? 3 : 1
+        case .confirmed: return 2
+        }
+    }
+
+    private func showGroupHeader(at index: Int) -> Bool {
+        guard questionContext != nil else { return false }
+        guard index > 0 else { return true }
+        return rank(of: results[index]) != rank(of: results[index - 1])
+    }
+
+    private func groupTitle(for result: QuestionResult) -> String {
+        switch result.state {
+        case .suggested: return "Needs decision"
+        case .confirmed: return "Confirmed"
+        case .rejected: return result.markedByHand ? "Rejected" : "Declined, awaiting a mark"
+        }
+    }
+
+    private func groupHeader(for result: QuestionResult) -> some View {
+        Text(groupTitle(for: result))
+            .font(.system(size: 10, weight: .semibold))
+            .tracking(0.6)
+            .textCase(.uppercase)
+            .foregroundStyle(MAColor.onSurfaceVariant)
+            .padding(.top, 4)
+            .accessibilityIdentifier("sidebarGroup-\(groupTitle(for: result))")
     }
 
     private func tint(for result: QuestionResult) -> Color {

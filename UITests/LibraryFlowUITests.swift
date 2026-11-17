@@ -957,15 +957,27 @@ final class LibraryFlowUITests: XCTestCase {
         // `Marked/` folder (mock here) — the write path runs the same code.
         let studentCard = app.staticTexts["submission-Chan Tai Man"]
         XCTAssertTrue(studentCard.waitForExistence(timeout: 8), "Marked student should be listed")
-        studentCard.tap()
 
-        // Question mode: the bar walks the question and the class, and the
-        // canvas shows one student's page for the current question.
+        // Question mode is entered from the homework page's question cards;
+        // the feed walks the whole class down one question at a time.
+        for _ in 0..<4 {
+            if app.buttons["entry-question-1(a)"].isHittable { break }
+            app.swipeDown()
+        }
+        let questionEntry = app.buttons["entry-question-1(a)"]
+        XCTAssertTrue(questionEntry.waitForExistence(timeout: 8),
+                      "Question cards should be reachable on the homework page")
+        questionEntry.tap()
+
         let nextQuestion = app.buttons["questionNext"]
         XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10),
                       "Question mode should expose question navigation")
-        XCTAssertTrue(app.buttons["studentNext"].exists,
-                      "Students are still walked inside each question")
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(identifier: "questionSection-1(a)").firstMatch
+                .waitForExistence(timeout: 10),
+            "The feed should open on the first question"
+        )
         nextQuestion.tap()
         sleep(2)
         shot(app, "46-question-mode")
@@ -1124,66 +1136,201 @@ final class LibraryFlowUITests: XCTestCase {
         settleLaunch(app)
 
         openNewtonDetail(app)
-        app.swipeUp()
-        let chanCard = app.staticTexts["submission-Chan Tai Man"]
-        XCTAssertTrue(chanCard.waitForExistence(timeout: 10))
-        if !chanCard.isHittable { app.swipeUp() }
-        chanCard.tap()
 
-        let nextQuestion = app.buttons["questionNext"]
-        XCTAssertTrue(nextQuestion.waitForExistence(timeout: 10), "Question mode should walk questions")
-        XCTAssertEqual(app.buttons["questionNext"].label, "Next Question")
-        XCTAssertTrue(app.buttons["studentNext"].exists,
-                      "The class is walked within each question")
+        // The homework page offers both ways in, side by side: the whole
+        // paper, and one question across the class.
+        let questionEntry = app.buttons["entry-question-1(a)"]
+        XCTAssertTrue(questionEntry.waitForExistence(timeout: 10),
+                      "Question cards should sit on the homework page")
+        XCTAssertTrue(app.buttons["entry-fullPaper"].exists,
+                      "Full Paper stays available alongside the questions")
+        shot(app, "15-mark-entry-points")
+        questionEntry.tap()
 
-        // Only the current question's mark is drawn: 1(a) here, and nothing
-        // from 1(b) even though both live on page 1.
+        // One scroll, a section per question, and every student's answer to
+        // the current question stacked in it.
+        let section = app.descendants(matching: .any)
+            .matching(identifier: "questionSection-1(a)").firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 12),
+                      "The feed should open on the tapped question")
+        XCTAssertTrue(app.staticTexts["Question 1(a)"].waitForExistence(timeout: 6),
+                      "The question prompt travels with its section")
+        XCTAssertTrue(app.staticTexts["1 of 8"].exists,
+                      "The section header counts decided answers across the class")
         XCTAssertTrue(
-            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(a)").firstMatch
-                .waitForExistence(timeout: 6),
-            "The current question's marks should show"
+            app.descendants(matching: .any)
+                .matching(identifier: "answerCard-1(a)-Chan Tai Man").firstMatch
+                .waitForExistence(timeout: 10),
+            "Every student gets a card, starting with the first question"
         )
-        XCTAssertFalse(
-            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(b)").firstMatch.exists,
-            "Other questions' marks should stay off a question-by-question screen"
-        )
-        shot(app, "15-question-mode")
+        shot(app, "15a-feed-first-question")
 
-        // One whole page: this student's 1(a). Next Student keeps the question
-        // and swaps the paper underneath it.
-        XCTAssertTrue(app.staticTexts["1 of 7"].waitForExistence(timeout: 6),
-                      "The question pass starts at the first paper")
+        // The chip rail moves between sections without leaving the feed.
+        let secondChip = app.buttons["questionChip-1(b)"]
+        XCTAssertTrue(secondChip.waitForExistence(timeout: 6))
+        secondChip.tap()
+        expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: secondChip)
+        waitForExpectations(timeout: 10)
+        XCTAssertTrue(app.staticTexts["Question 1(b)"].waitForExistence(timeout: 6),
+                      "The prompt strip should follow the section")
+        let counter = app.staticTexts["questionCounter"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 6))
+        XCTAssertEqual(counter.label, "Q 2 of 8", "The toolbar should follow the section")
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(identifier: "answerCard-1(b)-Chan Tai Man").firstMatch
+                .waitForExistence(timeout: 10),
+            "Each student's cropped answer gets a card titled with their name"
+        )
         XCTAssertTrue(app.staticTexts["Chan Tai Man"].firstMatch.exists,
-                      "The student on screen should be named")
-        app.buttons["studentNext"].tap()
+                      "The student's name is the card's title")
+        // Let this section's crops frame themselves before capturing it: the
+        // bands land a moment after the cards do, and the point of the shot is
+        // the settled crop, not the placeholder.
         sleep(2)
-        XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label == 'Cheung Wing Yan'")).firstMatch
-                .waitForExistence(timeout: 6),
-            "Next Student should swap the paper without leaving the question"
-        )
-        XCTAssertTrue(app.staticTexts["2 of 7"].exists, "The student counter should advance")
-        shot(app, "15b-question-next-student")
+        shot(app, "15-feed-section")
 
-        // Next question restarts at the top of the class.
+        // The feed carries the same ink tools as the whole-paper screen —
+        // without the page pager and zoom, which it does not have.
+        XCTAssertTrue(app.buttons["tool-redPen"].waitForExistence(timeout: 8),
+                      "The feed should offer the red pen")
+        XCTAssertTrue(app.buttons["tool-highlighter"].exists, "…the highlighter")
+        XCTAssertTrue(app.buttons["tool-eraser"].exists, "…and the eraser")
+        XCTAssertFalse(app.buttons["pageChip"].exists,
+                       "The question feed has no page stack to page through")
+        XCTAssertFalse(app.buttons["bookmarkTool"].exists,
+                       "Highlights are per student, so the mixed feed hides the bookmark tool")
+        app.buttons["tool-highlighter"].tap()
+        expectation(
+            for: NSPredicate(format: "label CONTAINS[c] 'selected'"),
+            evaluatedWith: app.buttons["tool-highlighter"]
+        )
+        waitForExpectations(timeout: 6)
+        shot(app, "15f-feed-ink-tools")
+        // Back to scrolling: a selected tool would otherwise draw over the
+        // swipes the rest of this test relies on.
+        app.buttons["panModeToggle"].tap()
+
+        // Every student appears, including one whose paper never arrived.
+        for _ in 0..<6 where !app.staticTexts["No page uploaded"].exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(app.staticTexts["No page uploaded"].exists,
+                      "A student with no page still gets a card, not a gap")
+        XCTAssertEqual(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'OCR'")).count,
+            0,
+            "A paper that never arrived must not be reported as an OCR failure"
+        )
+        XCTAssertTrue(
+            app.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS[c] 'upload the PDF' OR label CONTAINS[c] 'download this paper'")
+            ).count > 0,
+            "…it should say how to get the paper instead"
+        )
+        shot(app, "15-no-page-card")
+
+        // Next Question walks the paper without leaving the feed.
+        let nextQuestion = app.buttons["questionNext"]
+        XCTAssertTrue(nextQuestion.exists)
         nextQuestion.tap()
+        expectation(
+            for: NSPredicate(format: "label == 'Q 3 of 8'"),
+            evaluatedWith: counter
+        )
+        waitForExpectations(timeout: 10)
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(identifier: "questionSection-1(c)").firstMatch
+                .waitForExistence(timeout: 8)
+        )
+        shot(app, "15b-feed-next-question")
+
+        // The second quick button rejects the AI's suggestion — it is not a
+        // duplicate accept.
+        let leeBadge = app.descendants(matching: .any)
+            .matching(identifier: "aiSuggestion-1(c)-Lee Ka Ho").firstMatch
+        for _ in 0..<8 where !leeBadge.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(leeBadge.waitForExistence(timeout: 10))
+        let quickReject = app.buttons["quickReject-1(c)-Lee Ka Ho"]
+        XCTAssertTrue(quickReject.waitForExistence(timeout: 6),
+                      "Reject should sit beside Accept on the mark itself")
+        XCTAssertTrue(app.buttons["quickAccept-1(c)-Lee Ka Ho"].exists,
+                      "The accept button stays available")
+        quickReject.tap()
+        XCTAssertTrue(quickReject.waitForNonExistence(timeout: 6),
+                      "Rejecting settles the suggestion and hides the quick buttons")
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(identifier: "aiSuggestion-1(c)-Lee Ka Ho").firstMatch.exists,
+            "The mark stays on the crop, now waiting for the teacher's ink"
+        )
+
+        // A mark opens its decision card above the crop, not inside it.
+        let badge = app.descendants(matching: .any)
+            .matching(identifier: "aiSuggestion-1(c)-Wong Siu Ling").firstMatch
+        for _ in 0..<10 where !badge.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(badge.waitForExistence(timeout: 10))
+        XCTAssertTrue(badge.isHittable, "The mark has to be on screen before it can be tapped")
+        badge.tap()
+        let accept = app.buttons["acceptDecision-1(c)"]
+        XCTAssertTrue(accept.waitForExistence(timeout: 8),
+                      "Tapping a mark should float the accept/reject card")
+        shot(app, "15c-feed-decision-card")
+        accept.tap()
+        XCTAssertTrue(accept.waitForNonExistence(timeout: 6),
+                      "Accepting closes the card")
+
+        // The sidebar is a queue for the section on screen.
+        app.buttons["referenceToggle"].tap()
+        let context = app.descendants(matching: .any)
+            .matching(identifier: "sidebarQuestionContext").firstMatch
+        XCTAssertTrue(context.waitForExistence(timeout: 6),
+                      "The sidebar names the question it is showing")
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(identifier: "answerCard-1(c)-Chan Tai Man").firstMatch
+                .waitForExistence(timeout: 6),
+            "Opening the drawer must not lose the section the teacher was on"
+        )
+        let sectionHeader = app.descendants(matching: .any)
+            .matching(identifier: "questionSection-1(c)").firstMatch
+        XCTAssertLessThan(sectionHeader.frame.minY, app.frame.maxY * 0.35,
+                          "The pinned header should still be the question in view")
+        let row = app.buttons["sidebarMark-1(c)-Wong Siu Ling"]
+        XCTAssertTrue(row.waitForExistence(timeout: 6),
+                      "Every mark for this question is listed, by student")
+        shot(app, "15d-feed-sidebar")
+        row.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(identifier: "answerCard-1(c)-Wong Siu Ling").firstMatch
+                .waitForExistence(timeout: 6),
+            "A sidebar tap lands on that student's cropped answer"
+        )
+
+        // Back to the top of the paper: once every crop has been framed, the
+        // first question's band must still hold the answer and its mark whole
+        // (this is the crop that used to end on the answer's own glyphs).
+        app.buttons["referenceToggle"].tap()
+        app.buttons["questionPrev"].tap()
+        app.buttons["questionPrev"].tap()
+        expectation(
+            for: NSPredicate(format: "label == 'Q 1 of 8'"),
+            evaluatedWith: counter
+        )
+        waitForExpectations(timeout: 10)
         sleep(2)
-        XCTAssertTrue(app.staticTexts["Q 2 of 8"].exists, "Question counter should advance")
         XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label == 'Chan Tai Man'")).firstMatch
-                .waitForExistence(timeout: 6),
-            "A new question should start from the first student"
+            app.descendants(matching: .any)
+                .matching(identifier: "answerCard-1(a)-Chan Tai Man").firstMatch
+                .waitForExistence(timeout: 6)
         )
-        XCTAssertTrue(
-            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(b)").firstMatch
-                .waitForExistence(timeout: 6),
-            "The next question's marks should be the ones on screen"
-        )
-        XCTAssertFalse(
-            app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(a)").firstMatch.exists,
-            "The previous question's marks should be gone"
-        )
-        shot(app, "15c-next-question")
+        shot(app, "15e-feed-first-question-settled")
     }
 
     /// Real API run against the configured school provider (deepseek-flash).

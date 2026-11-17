@@ -12,6 +12,10 @@ struct ReviewPage: Identifiable {
     let bookmarks: [BookmarkRect]
     /// Shown as a pill on the page in question-by-question mode.
     var studentLabel: String?
+    /// The mark a sidebar jump just landed on, plus a counter that re-fires
+    /// the flash when the same mark is chosen twice.
+    var flashMarkID: UUID?
+    var flashToken: Int = 0
     var id: UUID { page.id }
 }
 
@@ -27,6 +31,9 @@ struct PageCompositeView: View {
     /// The marks and highlights that belong to THIS page's student.
     let pageResults: [QuestionResult]
     let pageBookmarks: [BookmarkRect]
+    /// A mark to flash after a sidebar jump.
+    var flashMarkID: UUID?
+    var flashToken: Int = 0
     /// Fires after a decision or fresh ink — carries the submission that owns
     /// the page (question mode shows several students at once).
     let onStateChange: (Submission) -> Void
@@ -88,6 +95,15 @@ struct PageCompositeView: View {
                     )
                 }
 
+                if let flashMarkID,
+                   let target = pageResults.first(where: { $0.id == flashMarkID }) {
+                    MarkFlashRing(token: flashToken, diameter: 96)
+                        .position(
+                            x: CGFloat(target.anchorX) * width,
+                            y: CGFloat(target.anchorY) * height
+                        )
+                }
+
                 if bookmarkMode {
                     bookmarkCaptureLayer(width: width, height: height)
                 }
@@ -129,11 +145,8 @@ struct PageCompositeView: View {
         onDeleteBookmark(bookmark)
     }
 
-    /// The teacher drew a tick or cross on the paper. Ink settles questions
-    /// its own way: a tick earns ONE mark (draw three ticks on a 3-marker to
-    /// run it up), a cross zeroes the question. Hand-marked questions stay
-    /// open to more ink so the count keeps moving; button-settled ones
-    /// (Accept/Reject) leave drawn marks as plain annotations.
+    /// The teacher drew a tick or cross on the paper. `MarkSettlement` owns
+    /// what each glyph means, so the feed and the paper can't disagree.
     private func applyMarkGesture(
         _ verdict: MarkGestureClassifier.Verdict,
         at normalized: CGPoint,
@@ -144,14 +157,16 @@ struct PageCompositeView: View {
 
         switch verdict {
         case .tick:
-            target.markedByHand = true
-            target.state = .confirmed
-            target.finalMark = min(target.finalMark + 1, target.maxMark)
-            MAHaptic.fire(.success)
+            switch MarkSettlement.applyTick(to: target) {
+            case .declinedSuggestion, .crossedOut:
+                MAHaptic.fire(.warning)
+            case .ignored:
+                return
+            default:
+                MAHaptic.fire(.success)
+            }
         case .cross:
-            target.markedByHand = true
-            target.state = .rejected
-            target.finalMark = 0
+            MarkSettlement.applyCross(to: target)
             MAHaptic.fire(.warning)
         case .none:
             return
@@ -160,27 +175,36 @@ struct PageCompositeView: View {
     }
 
     /// The teacher wrote a number beside a question — Vision read it; the
-    /// nearest undecided (or hand-marked) question takes that value outright.
+    /// nearest question takes that value outright. Unlike a tick, a written
+    /// number may rewrite a mark the teacher already accepted: correcting
+    /// "2" to "3" is the same gesture as writing it the first time.
     private func applyWrittenMark(
         _ value: Double,
         at normalized: CGPoint,
         pageSize: CGSize
     ) {
-        guard let target = nearestGestureTarget(at: normalized, pageSize: pageSize),
-              value <= target.maxMark else { return }
-        target.markedByHand = true
-        target.state = .confirmed
-        target.finalMark = value
+        guard let target = nearestGestureTarget(
+            at: normalized,
+            pageSize: pageSize,
+            includeConfirmed: true
+        ) else { return }
+        guard MarkSettlement.applyWritten(value, to: target) != .ignored else { return }
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)
         notifyStateChange()
     }
 
     /// Questions ink can still settle: awaiting a decision, or already marked
-    /// by hand (so more ticks keep counting). Button decisions close them.
-    private func nearestGestureTarget(at normalized: CGPoint, pageSize: CGSize) -> QuestionResult? {
+    /// by hand (so more ticks keep counting). Button decisions close them to
+    /// ticks and crosses; a written number opens them again.
+    private func nearestGestureTarget(
+        at normalized: CGPoint,
+        pageSize: CGSize,
+        includeConfirmed: Bool = false
+    ) -> QuestionResult? {
         let candidates = pageResults.filter {
             $0.state == .suggested || $0.state == .rejected || $0.markedByHand
+                || (includeConfirmed && $0.state == .confirmed)
         }
         let nearest = candidates.min { a, b in
             distance(from: normalized, to: a, pageSize: pageSize)

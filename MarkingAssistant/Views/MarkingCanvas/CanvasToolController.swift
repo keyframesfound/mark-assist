@@ -120,6 +120,15 @@ final class CanvasToolController: ObservableObject {
     }
 }
 
+/// `PKCanvasView` never reports a change made on a *different* canvas holding
+/// the same page's drawing (the feed shows one page in several question
+/// crops), so each canvas broadcasts its settled drawing and listens for the
+/// others. The page id is the object; the sender's token keeps a canvas from
+/// re-applying its own echo.
+extension Notification.Name {
+    static let pageInkChanged = Notification.Name("pageInkChanged")
+}
+
 /// PencilKit canvas layered over one page image. Persists strokes (debounced),
 /// exposes the canvas to the tool controller, and watches completed strokes
 /// for tick / cross mark gestures plus hand-written mark numbers.
@@ -131,6 +140,10 @@ struct CanvasPageView: UIViewRepresentable {
     /// A hand-written mark ("2", "2/3") read off the fresh ink once the
     /// teacher pauses — Vision reads the value, the nearest question takes it.
     var onWrittenMark: (Double, CGPoint, CGSize) -> Void = { _, _, _ in }
+    /// The feed shows one page inside several question crops; fingers must
+    /// keep scrolling them, so only a Pencil draws there. The whole-paper
+    /// screen keeps the permissive behaviour.
+    var fingerDrawing: Bool = true
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -151,14 +164,11 @@ struct CanvasPageView: UIViewRepresentable {
         // On real iPad hardware only Apple Pencil draws so fingers scroll pages
         // (plan §5.3). The simulator and the Mac "Designed for iPad" runtime
         // have no pencil — mouse input draws unless the teacher toggles pan.
+        let anyInput = ProcessInfo.processInfo.arguments.contains("-allowAnyInput")
         #if targetEnvironment(simulator)
-        canvas.drawingPolicy = .anyInput
+        canvas.drawingPolicy = (fingerDrawing || anyInput) ? .anyInput : .pencilOnly
         #else
-        if ProcessInfo.processInfo.arguments.contains("-allowAnyInput") {
-            canvas.drawingPolicy = .anyInput
-        } else {
-            canvas.drawingPolicy = .pencilOnly
-        }
+        canvas.drawingPolicy = anyInput ? .anyInput : .pencilOnly
         #endif
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
@@ -170,8 +180,10 @@ struct CanvasPageView: UIViewRepresentable {
         }
 
         context.coordinator.canvas = canvas
+        context.coordinator.controller = controller
         context.coordinator.pageID = page.id
         context.coordinator.previousStrokeCount = canvas.drawing.strokes.count
+        context.coordinator.startObservingInk(pageID: page.id)
         return canvas
     }
 
@@ -190,7 +202,13 @@ struct CanvasPageView: UIViewRepresentable {
         let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void
         let onWrittenMark: (Double, CGPoint, CGSize) -> Void
         weak var canvas: PKCanvasView?
+        weak var controller: CanvasToolController?
         var pageID: UUID?
+        /// Identifies the sender when broadcasting ink, so a canvas can ignore
+        /// the echo of its own drawing.
+        private let inkToken = UUID()
+        private var inkObserver: NSObjectProtocol?
+        private var isInking = false
         private var saveWorkItem: DispatchWorkItem?
         var previousStrokeCount = 0
         private var pendingStrokes: [[CGPoint]] = []
@@ -211,16 +229,66 @@ struct CanvasPageView: UIViewRepresentable {
             self.onWrittenMark = onWrittenMark
         }
 
+        deinit {
+            if let inkObserver {
+                NotificationCenter.default.removeObserver(inkObserver)
+            }
+        }
+
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             saveWorkItem?.cancel()
             let data = canvasView.drawing.dataRepresentation()
-            let save = DispatchWorkItem { [onDrawingChanged] in
+            let save = DispatchWorkItem { [weak self, onDrawingChanged] in
+                self?.broadcastInk(data)
                 onDrawingChanged(data)
             }
             saveWorkItem = save
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: save)
 
             watchForMarkGestures(in: canvasView)
+        }
+
+        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            isInking = true
+            // Undo/redo follows the canvas the teacher is actually writing on.
+            controller?.canvas = canvasView
+        }
+
+        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+            isInking = false
+        }
+
+        // MARK: Cross-canvas ink
+
+        /// The feed can show the same page in several question crops. A stroke
+        /// drawn in one belongs to the page, so every other live crop of that
+        /// page has to redraw too.
+        func startObservingInk(pageID: UUID) {
+            guard inkObserver == nil else { return }
+            inkObserver = NotificationCenter.default.addObserver(
+                forName: .pageInkChanged,
+                object: pageID,
+                queue: .main
+            ) { [weak self] note in
+                guard let self,
+                      let canvas = self.canvas,
+                      !self.isInking,
+                      let source = note.userInfo?["source"] as? UUID,
+                      source != self.inkToken,
+                      let data = note.userInfo?["data"] as? Data,
+                      data != canvas.drawing.dataRepresentation()
+                else { return }
+                self.replaceDrawing(with: data, in: canvas)
+            }
+        }
+
+        private func broadcastInk(_ data: Data) {
+            guard let pageID else { return }
+            NotificationCenter.default.post(
+                name: .pageInkChanged,
+                object: pageID,
+                userInfo: ["data": data, "source": inkToken]
+            )
         }
 
         func replaceDrawing(with data: Data?, in canvas: PKCanvasView) {

@@ -126,12 +126,14 @@ actor MarkingQueueActor {
                     submission.status = .marking
                 }
                 group.addTask {
-                    let output: MarkingOutput?
-                    do {
-                        let payloads = MarkingPayload.pagePayloads(relativeDir: pdfRelativePath, pageCount: nil)
-                        if payloads.isEmpty {
-                            output = nil
-                        } else {
+                    // No page images means there is nothing to recognise or
+                    // send — that is a missing paper, not a provider failure.
+                    let payloads = MarkingPayload.pagePayloads(relativeDir: pdfRelativePath, pageCount: nil)
+                    let hasPages = !payloads.isEmpty
+                    var output: MarkingOutput?
+                    var failure: Error?
+                    if hasPages {
+                        do {
                             output = try await provider.markSubmission(
                                 studentPages: payloads,
                                 layoutMode: layoutMode,
@@ -140,9 +142,12 @@ actor MarkingQueueActor {
                                 feedbackLanguage: feedbackLanguage,
                                 studentName: studentName
                             )
+                        } catch {
+                            // Keep the reason: "busy", "out of credit" and
+                            // "bad key" need different responses from the
+                            // teacher, and only one of them is a setting.
+                            failure = error
                         }
-                    } catch {
-                        output = nil
                     }
 
                     // OCR ground truth for anchor placement — off-main while
@@ -157,7 +162,9 @@ actor MarkingQueueActor {
                         guard let target = assignment.submissions.first(where: { $0.id == submissionID }) else { return }
                         guard let output else {
                             target.status = .failed
-                            target.errorMessage = "The AI provider could not mark this paper. Check Settings."
+                            target.errorMessage = hasPages
+                                ? MarkingFailure.describe(failure)
+                                : "No pages were found in this paper. Refresh from Drive, or upload the PDF again."
                             return
                         }
                         let placements = AnchorPlacementService.place(
@@ -187,12 +194,18 @@ actor MarkingQueueActor {
                         target.overallComment = output.overallComment
                         target.totalAIMark = output.questions.map(\.awardedMark).reduce(0, +)
                         target.status = .needsReview
+                        // A question the model skipped needs a row of its own:
+                        // otherwise it cannot be reviewed and cannot stop the
+                        // paper looking finished.
+                        SubmissionProgress.backfillMissingResults(in: target)
                     }
                 }
             }
 
-            await addNext(&group)
-            if !finished {
+            // Fill the pipe, then keep it full: one new paper each time one
+            // finishes. The width comes from `MarkingConcurrency` rather than
+            // a hard-coded pair.
+            for _ in 0..<MarkingConcurrency.limit where !finished {
                 await addNext(&group)
             }
 

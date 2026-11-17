@@ -13,6 +13,9 @@ struct MarkingToolBar: View {
     /// Highlights are per-student; the tool is hidden when one screen mixes
     /// students (question-by-question mode).
     var bookmarksEnabled: Bool = true
+    /// The feed has no page stack or zoom of its own, so its strip shows the
+    /// ink tools alone.
+    var showsNavigation: Bool = true
 
     @State private var canUndo = false
     @State private var canRedo = false
@@ -46,6 +49,7 @@ struct MarkingToolBar: View {
             }
             .buttonStyle(.pressable)
             .accessibilityLabel(controller.isPanMode ? "Scroll mode, selected" : "Scroll mode")
+            .accessibilityIdentifier("panModeToggle")
 
             ForEach(MarkingTool.allCases) { tool in
                 toolButton(tool)
@@ -55,22 +59,24 @@ struct MarkingToolBar: View {
                 bookmarkButton
             }
 
-            Divider()
-                .frame(height: 22)
-                .padding(.horizontal, 2)
+            if showsNavigation {
+                Divider()
+                    .frame(height: 22)
+                    .padding(.horizontal, 2)
 
-            if pageCount > 1 {
-                pagerChip
+                if pageCount > 1 {
+                    pagerChip
+                    Divider()
+                        .frame(height: 22)
+                        .padding(.horizontal, 2)
+                }
+
+                zoomChip
+
                 Divider()
                     .frame(height: 22)
                     .padding(.horizontal, 2)
             }
-
-            zoomChip
-
-            Divider()
-                .frame(height: 22)
-                .padding(.horizontal, 2)
 
             undoButton(symbol: "arrow.uturn.backward", label: "Undo", allowed: canUndo && inkActive) {
                 controller.undo()
@@ -177,6 +183,7 @@ struct MarkingToolBar: View {
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(controller.selectedTool == tool && inkActive ? "\(tool.title), selected" : tool.title)
+        .accessibilityIdentifier("tool-\(tool.rawValue)")
     }
 
     // MARK: Bookmark tool
