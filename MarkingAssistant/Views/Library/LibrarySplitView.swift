@@ -309,36 +309,63 @@ struct LibrarySplitView: View {
 
     /// Deletes the confirmed item: on-disk papers go first, then SwiftData
     /// cascades the records (a class takes its assignments with it).
+    ///
+    /// The delete waits one moment. An open assignment screen reads the
+    /// model in its own `body`; deleting it out from under that view is a
+    /// SwiftData assertion, not a graceful pop. The screen is told to leave
+    /// first, then the records go.
     private func confirmDelete(_ request: LibraryDeleteRequest) {
+        var foldersToDelete: [ClassFolder] = []
+        var assignmentsToDelete: [Assignment] = []
+
         switch request {
         case .folder(let folder):
-            for assignment in folder.assignments {
-                FileStorageManager.shared.removeAssignment(assignment.id)
-            }
-            modelContext.delete(folder)
-            if pushedFolder?.id == folder.id {
-                libraryPath = NavigationPath()
-                pushedFolder = nil
-            }
+            foldersToDelete = [folder]
+            assignmentsToDelete = folder.assignments
         case .assignment(let assignment):
-            FileStorageManager.shared.removeAssignment(assignment.id)
-            modelContext.delete(assignment)
+            assignmentsToDelete = [assignment]
         case .selection(let folders, let assignments):
-            let folderIDs = Set(folders.map(\.id))
-            for folder in folders {
-                for assignment in folder.assignments {
-                    FileStorageManager.shared.removeAssignment(assignment.id)
-                }
-                modelContext.delete(folder)
-            }
+            foldersToDelete = folders
+            let folderAssignmentIDs = Set(folders.flatMap { $0.assignments.map(\.id) })
             // An assignment inside a deleted class is already gone with it.
-            for assignment in assignments where !folderIDs.contains(assignment.classFolder?.id ?? UUID()) {
-                FileStorageManager.shared.removeAssignment(assignment.id)
-                modelContext.delete(assignment)
+            assignmentsToDelete = assignments.filter {
+                !folderAssignmentIDs.contains($0.id)
             }
         }
-        try? modelContext.save()
-        MAHaptic.fire(.warning)
+
+        for assignment in assignmentsToDelete {
+            NotificationCenter.default.post(
+                name: .assignmentWillBeDeleted,
+                object: assignment.id
+            )
+        }
+
+        // A class folder screen reads its assignments too, so it also leaves
+        // before the records go.
+        if let open = pushedFolder,
+           foldersToDelete.contains(where: { $0.id == open.id }) {
+            libraryPath = NavigationPath()
+            pushedFolder = nil
+        }
+
+        let doomedFolders = foldersToDelete
+        let doomedAssignments = assignmentsToDelete
+        let context = modelContext
+
+        Task { @MainActor in
+            // One run-loop turn is enough for the screens to start leaving;
+            // the short wait clears the pop animation as well.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            for assignment in doomedAssignments {
+                FileStorageManager.shared.removeAssignment(assignment.id)
+                context.delete(assignment)
+            }
+            for folder in doomedFolders {
+                context.delete(folder)
+            }
+            try? context.save()
+            MAHaptic.fire(.warning)
+        }
     }
 
     // MARK: Profile switcher

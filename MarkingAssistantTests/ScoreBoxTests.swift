@@ -7,16 +7,56 @@ import XCTest
 /// down where that box sits and what "written in it" means, so the paper and
 /// the question feed cannot disagree about which question a digit settles.
 final class ScoreBoxTests: XCTestCase {
-    func testTheBoxSitsInTheLeftMargin() {
+    func testTheBoxSitsInTheRightMarginByDefault() {
         let box = ScoreBox.placement(for: "2(a)", anchorY: 0.5)
 
-        XCTAssertEqual(box.rect.minX, ScoreBox.leadingInset, accuracy: 0.0001)
+        XCTAssertEqual(box.rect.maxX, 1 - ScoreBox.leadingInset, accuracy: 0.0001)
         XCTAssertEqual(box.rect.width, ScoreBox.width, accuracy: 0.0001)
         XCTAssertEqual(box.rect.height, ScoreBox.height, accuracy: 0.0001)
         XCTAssertEqual(box.questionRef, "2(a)")
-        // The printed question starts around x = 0.14 on a worksheet: the box
-        // must finish in the white margin before it.
+    }
+
+    func testTheBoxMovesLeftWhenThePageLeavesNoRoomOnTheRight() {
+        let box = ScoreBox.placement(for: "2(a)", anchorY: 0.5, margin: .left)
+
+        XCTAssertEqual(box.rect.minX, ScoreBox.leadingInset, accuracy: 0.0001)
         XCTAssertLessThan(box.rect.maxX, 0.13)
+    }
+
+    // MARK: Margin choice
+
+    private func line(_ x: Double, _ width: Double, y: Double = 0.4) -> OCRTextBlock {
+        OCRTextBlock(text: "1. A long printed line", x: x, y: y, width: width, height: 0.03)
+    }
+
+    func testTheRightMarginWinsWhenThePrintedLinesLeaveRoom() {
+        // A typical worksheet: text starts at 0.14 and ends around 0.78.
+        let blocks = [line(0.14, 0.64)]
+        XCTAssertEqual(ScoreBox.preferredMargin(blocks: blocks), .right)
+    }
+
+    func testTheLeftMarginIsTheFallbackWhenTheRightIsCrowded() {
+        // The line runs to the page edge; only the left margin is clear.
+        let blocks = [line(0.20, 0.78)]
+        XCTAssertEqual(ScoreBox.preferredMargin(blocks: blocks), .left)
+    }
+
+    func testTheRoomierMarginWinsWhenNeitherSideFits() {
+        // Right leaves 0.04, left 0.08: neither fits a box, so take the wider.
+        let blocks = [line(0.08, 0.88)]
+        XCTAssertEqual(ScoreBox.preferredMargin(blocks: blocks), .left)
+    }
+
+    func testOnlyTheCroppedLinesCountWhenChoosingASide() {
+        let blocks = [
+            line(0.14, 0.64, y: 0.4),
+            // A long line from another question that the crop never shows.
+            line(0.20, 0.78, y: 0.8),
+        ]
+        XCTAssertEqual(
+            ScoreBox.preferredMargin(blocks: blocks, band: CropBand(top: 0.3, bottom: 0.5)),
+            .right
+        )
     }
 
     func testTheBoxIsLevelWithTheMark() {

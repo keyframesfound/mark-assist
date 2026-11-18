@@ -42,6 +42,9 @@ struct QuestionFeedView: View {
     /// Bands keyed `submission|ref`. Absent until OCR has framed it, which is
     /// why every card falls back to an anchor-driven band immediately.
     @State private var bands: [String: CropBand] = [:]
+    /// OCR lines per page, keyed like the bands. Cards use them to put the
+    /// score box and mark in whichever margin is actually clear.
+    @State private var pageBlocks: [String: [OCRTextBlock]] = [:]
     @State private var flashedStudentID: UUID?
     @State private var flashedMarkID: UUID?
     @State private var flashToken = 0
@@ -330,12 +333,17 @@ struct QuestionFeedView: View {
         _ = bookmarkEpoch
         let isFlashed = flashedStudentID == student.id
 
+        let cardBlocks: [OCRTextBlock] = page.map {
+            pageBlocks[pageKey(student, $0.pageIndex)] ?? []
+        } ?? []
+
         return StudentAnswerCard(
             submission: student,
             spec: spec,
             page: page,
             band: band,
             results: results,
+            pageBlocks: cardBlocks,
             bookmarks: bookmarks,
             flashToken: isFlashed ? flashToken : 0,
             flashedMarkID: isFlashed ? flashedMarkID : nil,
@@ -658,6 +666,9 @@ struct QuestionFeedView: View {
         func blocks(_ student: Submission, _ spec: QuestionSpec) -> [OCRTextBlock] {
             guard let page = page(for: student, spec: spec) else { return [] }
             return blocksByPage[pageKey(student, page.pageIndex)] ?? []
+        }
+        if pageBlocks != blocksByPage {
+            pageBlocks = blocksByPage
         }
 
         // Where the marked papers put each answer, and where they print the

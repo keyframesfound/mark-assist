@@ -2,6 +2,43 @@ import CryptoKit
 import Foundation
 import SwiftData
 
+/// What the import pipeline is doing right now, for one assignment.
+///
+/// The wizard starts the download and dismisses; the assignment screen is
+/// where the teacher watches it. This is the one place both can see: a stage
+/// and, while files are moving, a count that becomes a determinate bar.
+@MainActor
+final class AssignmentPipelineMonitor: ObservableObject {
+    static let shared = AssignmentPipelineMonitor()
+
+    struct Status: Equatable {
+        var stage: String
+        var done: Int = 0
+        var total: Int = 0
+        var isDeterminate: Bool { total > 0 }
+        var fraction: Double {
+            guard total > 0 else { return 0 }
+            return min(max(Double(done) / Double(total), 0), 1)
+        }
+    }
+
+    @Published private(set) var statuses: [UUID: Status] = [:]
+
+    private init() {}
+
+    func status(for assignmentID: UUID) -> Status? {
+        statuses[assignmentID]
+    }
+
+    func set(stage: String, done: Int = 0, total: Int = 0, for assignmentID: UUID) {
+        statuses[assignmentID] = Status(stage: stage, done: done, total: total)
+    }
+
+    func clear(_ assignmentID: UUID) {
+        statuses[assignmentID] = nil
+    }
+}
+
 /// The Drive-first import pipeline (teacher's flow): link a work folder, pick
 /// the marking scheme + blank version from Drive, then everything imports and
 /// marking starts by itself — rubric extraction runs automatically with no
@@ -24,7 +61,12 @@ enum AssignmentImportPipeline {
         in context: ModelContext,
         progress: (@MainActor (String) -> Void)? = nil
     ) async {
-        let report: (String) -> Void = { message in progress?(message) }
+        let report: (String) -> Void = { message in
+            progress?(message)
+            AssignmentPipelineMonitor.shared.set(stage: message, for: assignment.id)
+        }
+        let assignmentID = assignment.id
+        defer { AssignmentPipelineMonitor.shared.clear(assignmentID) }
         assignment.lastPipelineError = nil
 
         report("Downloading the marking scheme…")
@@ -50,10 +92,21 @@ enum AssignmentImportPipeline {
         }
 
         do {
-            report("Importing student work…")
+            report("Downloading from Google Drive…")
             assignment.driveSubmissionsFolderId = spec.workFolderID
             assignment.driveSubmissionsFolderName = spec.workFolderName
-            _ = try await GoogleDriveService.shared.syncSubmissions(for: assignment, in: context)
+            _ = try await GoogleDriveService.shared.syncSubmissions(
+                for: assignment,
+                in: context,
+                progress: { done, total in
+                    AssignmentPipelineMonitor.shared.set(
+                        stage: "Downloading from Google Drive…",
+                        done: done,
+                        total: total,
+                        for: assignmentID
+                    )
+                }
+            )
         } catch {
             finish(error, on: assignment)
             return
@@ -75,6 +128,10 @@ enum AssignmentImportPipeline {
               let schemeRelative = assignment.schemeRelativePath else { return }
 
         assignment.schemeStatus = .extracting
+        AssignmentPipelineMonitor.shared.set(
+            stage: "Reading the marking scheme…",
+            for: assignment.id
+        )
         progress?("Reading the marking scheme…")
         do {
             let provider = MarkingProviderFactory.make()
@@ -85,11 +142,14 @@ enum AssignmentImportPipeline {
             replaceSpecs(with: extraction, on: assignment, in: context)
             assignment.schemeStatus = .ready
             MAHaptic.fire(.success)
+            // The queue monitor owns the screen from here.
+            AssignmentPipelineMonitor.shared.clear(assignment.id)
 
             progress?("Marking student work…")
             await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
         } catch {
             assignment.schemeStatus = .draft
+            AssignmentPipelineMonitor.shared.clear(assignment.id)
             finish(error, on: assignment)
         }
     }
@@ -99,8 +159,15 @@ enum AssignmentImportPipeline {
     /// resume whatever pipeline work is still outstanding.
     static func refresh(
         assignment: Assignment,
-        in context: ModelContext
+        in context: ModelContext,
+        progress: (@MainActor (Int, Int) -> Void)? = nil
     ) async throws -> GoogleDriveService.SyncSummary {
+        let assignmentID = assignment.id
+        defer { AssignmentPipelineMonitor.shared.clear(assignmentID) }
+        AssignmentPipelineMonitor.shared.set(
+            stage: "Checking Google Drive…",
+            for: assignmentID
+        )
         assignment.lastPipelineError = nil
 
         // Master documents may have been edited on Drive since import.
@@ -122,7 +189,19 @@ enum AssignmentImportPipeline {
             }
         }
 
-        let summary = try await GoogleDriveService.shared.syncSubmissions(for: assignment, in: context)
+        let summary = try await GoogleDriveService.shared.syncSubmissions(
+            for: assignment,
+            in: context,
+            progress: { done, total in
+                AssignmentPipelineMonitor.shared.set(
+                    stage: "Downloading from Google Drive…",
+                    done: done,
+                    total: total,
+                    for: assignmentID
+                )
+                progress?(done, total)
+            }
+        )
 
         // Resume the pipeline if it never completed, or start marking any
         // freshly synced papers.
@@ -133,6 +212,7 @@ enum AssignmentImportPipeline {
         } else if assignment.schemeStatus == .ready {
             await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
         }
+        AssignmentPipelineMonitor.shared.clear(assignmentID)
         return summary
     }
 

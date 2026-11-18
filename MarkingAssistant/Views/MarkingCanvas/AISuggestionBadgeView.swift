@@ -33,8 +33,13 @@ struct AISuggestionBadgeView: View {
     /// so the screen can float the card above the crop.
     var externalDecision: Bool = false
     /// In a crop there is no room beside the answer: the mark is stacked and
-    /// parked in the page's right margin, where the printed text never runs.
+    /// parked in the page margin, where the printed text never runs.
     var compact: Bool = false
+    /// Which margin the page's marks use for this crop.
+    var margin: ScoreBox.Margin = .right
+    /// The question's score box, in page fractions. In a compact mark the
+    /// badge stacks clear of it instead of sharing its row.
+    var scoreBoxRect: CGRect? = nil
     var onRequestDecision: ((CGRect) -> Void)? = nil
     /// Drag-to-reposition, reported as a translation in points. Only wired up
     /// inside crops; the whole-paper canvas leaves marks where OCR put them.
@@ -48,6 +53,8 @@ struct AISuggestionBadgeView: View {
     /// Measured badge width — the mark hangs off the answer's right edge by
     /// its leading edge, so the tick never lands on the student's writing.
     @State private var contentWidth: CGFloat = 0
+    /// Measured height, used to stack the mark clear of the score box.
+    @State private var contentHeight: CGFloat = 0
     @State private var isDragging = false
 
     private var isSuggested: Bool { result.state == .suggested }
@@ -98,9 +105,11 @@ struct AISuggestionBadgeView: View {
             GeometryReader { proxy in
                 Color.clear
                     .preference(key: BadgeWidthKey.self, value: proxy.size.width)
+                    .preference(key: BadgeHeightKey.self, value: proxy.size.height)
             }
         }
         .onPreferenceChange(BadgeWidthKey.self) { contentWidth = $0 }
+        .onPreferenceChange(BadgeHeightKey.self) { contentHeight = $0 }
         .contentShape(Rectangle())
         .simultaneousGesture(dragGesture)
         .scaleEffect(pulseScale)
@@ -172,7 +181,9 @@ struct AISuggestionBadgeView: View {
         // the page's right margin — the blank strip every worksheet keeps
         // between its last printed word and the page edge.
         if compact, !isExpanded {
-            return max(pageWidth - half - 8, half + 4)
+            return margin == .right
+                ? max(pageWidth - half - 8, half + 4)
+                : min(half + 8, pageWidth - half - 4)
         }
         let desired = isExpanded ? anchor : anchor + half
         guard pageWidth > half * 2 else { return pageWidth / 2 }
@@ -185,6 +196,26 @@ struct AISuggestionBadgeView: View {
         // ink fully in frame however close the answer sits to the edge.
         if visibleHeight > 0 {
             let half = min(34, visibleHeight / 2)
+            // The score box owns the answer's row; the mark stacks just above
+            // it (or just below when there is no room) in the same margin.
+            if compact, !isExpanded, let scoreBoxRect {
+                let boxTop = (CGFloat(scoreBoxRect.minY) - CGFloat(cropTop)) * pageHeight
+                let boxBottom = (CGFloat(scoreBoxRect.maxY) - CGFloat(cropTop)) * pageHeight
+                let badgeHalf = max(contentHeight / 2, half)
+                // Below the box when the card has room, otherwise above it.
+                // The gap is real, not a nudge: the two never share pixels.
+                let below = boxBottom + 8 + badgeHalf
+                if below + badgeHalf <= visibleHeight - 4 {
+                    return below
+                }
+                let above = boxTop - 8 - badgeHalf
+                if above - badgeHalf >= 4 {
+                    return above
+                }
+                // A card too short for either slot: keep the mark at the top of
+                // the crop rather than dropping it inside the score box.
+                return min(max(above, badgeHalf), max(visibleHeight - badgeHalf, badgeHalf))
+            }
             return min(max(raw, half), visibleHeight - half)
         }
         // The card expands upward and downward; inside a crop it only needs
@@ -308,7 +339,7 @@ struct MarkInkView: View {
 
     private var suggestedInk: some View {
         let score = Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
-            .font(compact ? .maScore(13) : .maScore(20))
+            .font(compact ? .maScore(18) : .maScore(27))
             .monospacedDigit()
             // The AI's proposal wears the score's own colour, faint — the
             // ghost weight is what says "not decided yet".
@@ -396,7 +427,7 @@ struct MarkInkView: View {
             Text(awaitingMark
                  ? "– / \(Format.mark(result.maxMark))"
                  : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
-                .font(compact ? .maScore(14) : .maScore(20))
+                .font(compact ? .maScore(18) : .maScore(27))
                 .monospacedDigit()
                 // No tick, no cross: the colour of the score says how it went —
                 // green at full marks, red with marks, grey at zero.
@@ -740,6 +771,13 @@ extension CGFloat {
 
 /// Carries the laid-out badge width up so the mark can be pinned by its
 /// leading edge to the end of the answer line.
+private struct BadgeHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct BadgeWidthKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {

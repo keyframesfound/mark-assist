@@ -12,6 +12,8 @@ struct StudentAnswerCard: View {
     let page: SubmissionPage?
     let band: CropBand?
     let results: [QuestionResult]
+    /// OCR lines for the page — they decide which margin is clear.
+    let pageBlocks: [OCRTextBlock]
     /// Highlights on the page that cross this card's crop.
     let bookmarks: [BookmarkRect]
     let flashToken: Int
@@ -40,6 +42,7 @@ struct StudentAnswerCard: View {
                     page: page,
                     band: band,
                     results: results,
+                    pageBlocks: pageBlocks,
                     bookmarks: bookmarks,
                     flashMarkID: flashedMarkID,
                     flashToken: flashToken,
@@ -116,7 +119,7 @@ struct StudentAnswerCard: View {
                             .background(MAInk.ai, in: Capsule())
                     }
                     Text(markText(for: result))
-                        .font(.maScore(13).monospacedDigit())
+                        .font(.maScore(16).monospacedDigit())
                 }
                 .foregroundStyle(tint(for: result))
                 .padding(.horizontal, 8)

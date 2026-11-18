@@ -31,6 +31,8 @@ struct PageCompositeView: View {
     /// The marks and highlights that belong to THIS page's student.
     let pageResults: [QuestionResult]
     let pageBookmarks: [BookmarkRect]
+    /// OCR lines for this page; they pick the margin with room.
+    @State private var pageBlocks: [OCRTextBlock] = []
     /// A mark to flash after a sidebar jump.
     var flashMarkID: UUID?
     var flashToken: Int = 0
@@ -210,14 +212,20 @@ struct PageCompositeView: View {
 
     // MARK: Score boxes
 
-    /// One red box per mark, in the page's left margin — the blank column a
-    /// worksheet keeps beside the question numbers. They are allocated
+    /// Right margin when the page's printed lines leave room there, left
+    /// otherwise.
+    private var margin: ScoreBox.Margin {
+        ScoreBox.preferredMargin(blocks: pageBlocks)
+    }
+
+    /// One red box per mark, in the page's chosen margin. They are allocated
     /// together so neighbouring boxes never overlap, and sit as close to
     /// their own answer as that allows. These mirror what the feed draws: ink
     /// written in one settles that question, ink anywhere else does not.
     private var scoreBoxes: [ScoreBox] {
         ScoreBox.placements(
-            for: pageResults.map { ($0.questionRef, $0.anchorY) }
+            for: pageResults.map { ($0.questionRef, $0.anchorY) },
+            margin: margin
         )
     }
 

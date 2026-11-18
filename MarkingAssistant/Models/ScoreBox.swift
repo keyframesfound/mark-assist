@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// The red box in a question's right margin.
+/// The red box in a question's margin.
 ///
 /// A hand-written score used to count anywhere near a question, which meant
 /// the teacher had to remember where "near" ended and the recogniser had to
@@ -21,13 +21,46 @@ struct ScoreBox: Equatable {
     /// between neighbouring questions on a typical worksheet.
     static let width: CGFloat = 0.105
     static let height: CGFloat = 0.058
-    /// Distance kept from the page's left edge. The score box lives in the
-    /// left margin, above the question number: worksheets nearly always leave
-    /// that column blank, while the right margin is where answers run to and
-    /// where the printed text crowds the page edge.
+    /// Distance kept from the page edge the box hugs.
     static let leadingInset: CGFloat = 0.014
 
-    /// Where a question's box sits: hard against the left margin, level with
+    /// Which margin a page's marks and score boxes should use.
+    enum Margin: Equatable {
+        case left
+        case right
+    }
+
+    /// Right first: a worksheet's right margin is where the rest of the page
+    /// is blank, and it is where teachers expect a score to sit. The left
+    /// margin is the fallback for pages whose printed lines run all the way to
+    /// the right edge.
+    ///
+    /// `blocks` are the page's OCR lines; pass the band's lines in a crop so
+    /// only the part of the page on screen counts.
+    static func preferredMargin(blocks: [OCRTextBlock], band: CropBand? = nil) -> Margin {
+        let lines: [OCRTextBlock]
+        if let band {
+            lines = blocks.filter { block in
+                let middle = block.y + block.height / 2
+                return middle >= band.top && middle <= band.bottom
+            }
+        } else {
+            lines = blocks
+        }
+        guard !lines.isEmpty else { return .right }
+
+        let need = width + leadingInset + 0.012
+        let textRight = lines.map { $0.x + $0.width }.max() ?? 1
+        let textLeft = lines.map(\.x).min() ?? 0
+        let rightSpace = 1 - textRight
+        let leftSpace = textLeft
+
+        if rightSpace >= need { return .right }
+        if leftSpace >= need { return .left }
+        return rightSpace >= leftSpace ? .right : .left
+    }
+
+    /// Where a question's box sits: hard against the chosen margin, level with
     /// the mark's anchor (the end of the answer).
     ///
     /// Inside the question feed the crop is only one band of the page, so the
@@ -36,9 +69,10 @@ struct ScoreBox: Equatable {
     static func placement(
         for questionRef: String,
         anchorY: Double,
-        band: CropBand? = nil
+        band: CropBand? = nil,
+        margin: Margin = .right
     ) -> ScoreBox {
-        let x = leadingInset
+        let x = margin == .right ? 1 - leadingInset - width : leadingInset
         var y = min(max(CGFloat(anchorY) - height / 2, 0.006), 0.994 - height)
         if let band {
             let top = CGFloat(band.top) + 0.004
@@ -57,7 +91,8 @@ struct ScoreBox: Equatable {
     /// near its own answer as its neighbours allow.
     static func placements(
         for questions: [(questionRef: String, anchorY: Double)],
-        band: CropBand? = nil
+        band: CropBand? = nil,
+        margin: Margin = .right
     ) -> [ScoreBox] {
         guard !questions.isEmpty else { return [] }
         let gap: CGFloat = 0.008
@@ -65,7 +100,7 @@ struct ScoreBox: Equatable {
         let bottomLimit = band.map { CGFloat($0.bottom) - 0.004 } ?? 0.994
 
         var boxes = questions.map {
-            placement(for: $0.questionRef, anchorY: $0.anchorY, band: band)
+            placement(for: $0.questionRef, anchorY: $0.anchorY, band: band, margin: margin)
         }
         let order = questions.indices.sorted { questions[$0].anchorY < questions[$1].anchorY }
 

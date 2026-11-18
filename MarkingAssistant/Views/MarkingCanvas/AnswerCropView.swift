@@ -14,6 +14,8 @@ struct AnswerCropView: View {
     let page: SubmissionPage
     let band: CropBand
     let results: [QuestionResult]
+    /// This page's OCR lines — they decide which margin is clear.
+    let pageBlocks: [OCRTextBlock]
     /// Highlights on this page that cross the crop. They move and delete like
     /// the ones on the Full Paper screen, but only the part inside the band is
     /// shown.
@@ -51,6 +53,12 @@ struct AnswerCropView: View {
         controller.isBookmarkToolActive
     }
 
+    /// Right margin when the page's lines leave room for a box there, left
+    /// otherwise. The mark follows the same side so the two never collide.
+    private var margin: ScoreBox.Margin {
+        ScoreBox.preferredMargin(blocks: pageBlocks, band: band)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let viewportWidth = geo.size.width
@@ -75,9 +83,15 @@ struct AnswerCropView: View {
     private func content(width: CGFloat, pageHeight: CGFloat, cropHeight: CGFloat) -> some View {
         // The question's score box, clamped into this band so it is always
         // visible. Ink written inside it settles the mark; ink anywhere else
-        // in the crop is annotation.
+        // in the crop is annotation. The margin is chosen per page: right
+        // where the page leaves room there, left when it does not.
         let scoreBox = results.first.map {
-            ScoreBox.placement(for: $0.questionRef, anchorY: $0.anchorY, band: band)
+            ScoreBox.placement(
+                for: $0.questionRef,
+                anchorY: $0.anchorY,
+                band: band,
+                margin: margin
+            )
         }
         return ZStack(alignment: .topLeading) {
             CropImageView(page: page, band: band, width: width)
@@ -168,6 +182,8 @@ struct AnswerCropView: View {
                     visibleHeight: cropHeight,
                     externalDecision: true,
                     compact: true,
+                    margin: margin,
+                    scoreBoxRect: scoreBox?.rect,
                     onRequestDecision: { frame in onRequestDecision(result, frame) },
                     onDragMark: { translation in
                         move(result, by: translation, pageWidth: width, pageHeight: pageHeight)

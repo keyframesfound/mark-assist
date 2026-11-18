@@ -210,13 +210,31 @@ final class GoogleDriveService {
 
     /// Syncs the linked Drive folder into the assignment. Runs rasterisation
     /// + OCR per new/changed paper and queues them for marking.
+    ///
+    /// `progress` counts the student papers this pass has finished, so the
+    /// screen can show a real download bar instead of a spinner.
     @MainActor
-    func syncSubmissions(for assignment: Assignment, in context: ModelContext) async throws -> SyncSummary {
+    func syncSubmissions(
+        for assignment: Assignment,
+        in context: ModelContext,
+        progress: (@MainActor (Int, Int) -> Void)? = nil
+    ) async throws -> SyncSummary {
         guard let folderID = assignment.driveSubmissionsFolderId else {
             throw DriveError.notLinked
         }
         var summary = SyncSummary()
         let files = try await listChildren(of: folderID, mimeType: "application/pdf")
+
+        // Master documents never count towards the papers being downloaded.
+        let studentFiles = files.filter { file in
+            let lowered = file.name.lowercased()
+            return file.id != assignment.blankPaperDriveFileId
+                && file.id != assignment.schemeDriveFileId
+                && !lowered.contains("blank")
+                && !lowered.contains("marking_scheme")
+        }
+        var finished = 0
+        progress?(0, studentFiles.count)
 
         for file in files {
             // Master-doc exclusion (plan §5.1).
@@ -226,6 +244,10 @@ final class GoogleDriveService {
                 || lowered.contains("blank")
                 || lowered.contains("marking_scheme") {
                 continue
+            }
+            defer {
+                finished += 1
+                progress?(finished, studentFiles.count)
             }
 
             let studentName = (file.name as NSString).deletingPathExtension

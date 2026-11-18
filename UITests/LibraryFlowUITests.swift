@@ -798,13 +798,11 @@ final class LibraryFlowUITests: XCTestCase {
         wsCard.tap()
         sleep(1)
 
-        let extractButton = app.buttons["extractRubric"]
-        XCTAssertTrue(extractButton.waitForExistence(timeout: 30), "Extract button should appear once docs import")
-        sleep(1)
-        extractButton.tap()
-
+        // Opening a draft assignment now reads the rubric and starts the
+        // queue by itself — there is no extract button to tap.
         let needsReviewChip = app.staticTexts["Needs Review"]
-        XCTAssertTrue(needsReviewChip.waitForExistence(timeout: 40), "Submission should be marked by the mock provider")
+        XCTAssertTrue(needsReviewChip.waitForExistence(timeout: 60),
+                      "Opening the draft should extract the rubric and mark by itself")
         shot(app, "32-mock-marked")
 
         // Canvas shows the fresh AI badges.
@@ -1438,10 +1436,10 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(wsCard.waitForExistence(timeout: 8))
         wsCard.tap()
 
-        let extractButton = app.buttons["Extract Rubric & Mark"]
-        XCTAssertTrue(extractButton.waitForExistence(timeout: 30), "Extract button should appear once docs import")
-        sleep(1)
-        extractButton.tap()
+        // Opening the draft assignment starts the pipeline automatically.
+        let preparing = app.descendants(matching: .any)
+            .matching(identifier: "preparingControl").firstMatch
+        _ = preparing.waitForExistence(timeout: 30)
 
         // With no confirmation gate, the next visible milestone is marking:
         // the finished submission flips to Needs Review.

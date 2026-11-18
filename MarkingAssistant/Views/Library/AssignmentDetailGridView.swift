@@ -1,6 +1,13 @@
 import SwiftData
 import SwiftUI
 
+extension Notification.Name {
+    /// Posted just before an assignment is deleted, with the assignment's id.
+    /// Screens showing that assignment leave first: reading a deleted
+    /// SwiftData model traps.
+    static let assignmentWillBeDeleted = Notification.Name("AssignmentWillBeDeleted")
+}
+
 /// Assignment detail: marking control + Drive refresh, master documents,
 /// review bookmarks, and the student submission grid. The paper-pipeline
 /// stages (import → rubric → marking) surface through the queue monitor.
@@ -8,7 +15,10 @@ struct AssignmentDetailGridView: View {
     @EnvironmentObject private var shell: LibraryShellModel
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var queueMonitor = MarkingQueueMonitor.shared
+    /// What the import pipeline is doing for this assignment right now.
+    @ObservedObject private var pipelineMonitor = AssignmentPipelineMonitor.shared
 
     let assignment: Assignment
 
@@ -20,8 +30,14 @@ struct AssignmentDetailGridView: View {
     @State private var showingRubricSheet = false
     @State private var showingDrivePicker = false
     @State private var isSyncing = false
+    @State private var syncProgress: (done: Int, total: Int)?
     @State private var syncError: String?
     @State private var syncSummary: String?
+    /// True while the assignment is being deleted. The body must stop touching
+    /// the SwiftData model before it goes: reading a deleted object traps.
+    @State private var leaving = false
+    /// The one automatic attempt per visit to move a half-built assignment on.
+    @State private var autoAdvanceStarted = false
     @State private var shareItems: [Any]?
     @State private var isExporting = false
     /// Bumped on bookmark store changes — relationship-array mutations from
@@ -60,8 +76,37 @@ struct AssignmentDetailGridView: View {
 
     var body: some View {
         Group {
+            if leaving {
+                // The assignment was deleted. Leave first; the rest of this
+                // view reads the model and must not run again.
+                Color.clear
+                    .onAppear { dismiss() }
+            } else {
+                content
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .assignmentWillBeDeleted)) { note in
+            if (note.object as? UUID) == assignment.id {
+                leaving = true
+            }
+        }
+    }
+
+    private var content: some View {
+        Group {
             if assignment.submissions.isEmpty {
-                emptyState
+                // A fresh assignment has no papers yet — but the pipeline may
+                // be downloading them. Keep the engine strip on screen so the
+                // teacher sees the bar instead of an empty shelf.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if isPreparing {
+                            controlStrip
+                        }
+                        emptyState
+                    }
+                    .padding(20)
+                }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -88,6 +133,7 @@ struct AssignmentDetailGridView: View {
             if added > 0 || changed {
                 try? modelContext.save()
             }
+            await autoAdvanceIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .bookmarkStoreChanged)) { _ in
             bookmarkRevision += 1
@@ -196,8 +242,13 @@ struct AssignmentDetailGridView: View {
                     .foregroundStyle(MAColor.onPrimaryContainer)
             }
 
-            if let (done, total) = progressValue {
+            if let (done, total) = progressValue, total > 0 {
                 progressBar(done: done, total: total)
+            } else if isPreparing {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(MAColor.secondaryFixed)
+                    .accessibilityLabel("Preparing the assignment")
             } else if let syncSummary {
                 Text(syncSummary)
                     .font(.maCaption)
@@ -215,7 +266,25 @@ struct AssignmentDetailGridView: View {
         .shadow(color: MAShadow.tint.opacity(0.18), radius: 10, x: 0, y: 4)
     }
 
+    private var pipelineStatus: AssignmentPipelineMonitor.Status? {
+        pipelineMonitor.status(for: assignment.id)
+    }
+
+    /// Downloading or reading the rubric: the engine is busy but nothing is
+    /// waiting on the teacher.
+    private var isPreparing: Bool {
+        pipelineStatus != nil || isSyncing
+    }
+
+    private var preparingLabel: String {
+        pipelineStatus?.stage ?? "Downloading from Google Drive…"
+    }
+
     private var bannerTitle: String {
+        if let status = pipelineStatus {
+            return status.stage.replacingOccurrences(of: "…", with: "")
+        }
+        if isSyncing { return "Downloading from Google Drive" }
         if let (done, total) = progressValue {
             return "\(done) of \(total) Submissions Graded"
         }
@@ -230,11 +299,21 @@ struct AssignmentDetailGridView: View {
     }
 
     private var isMarkingPhase: Bool {
+        if isPreparing { return true }
         if case .marking = queuePhase { return true }
         return false
     }
 
     private var bannerSubtitle: String {
+        if let status = pipelineStatus {
+            if status.isDeterminate {
+                return "\(status.done) of \(status.total) papers downloaded — the rubric starts by itself when they are all here."
+            }
+            return "Working through the papers. The rubric starts by itself; nothing to tap."
+        }
+        if isSyncing {
+            return "Checking the folder for new and changed papers…"
+        }
         if isMarkingPhase { return "Analyzing papers and placing rubric marks in real time." }
         if case .paused = queuePhase { return "Paused — resume whenever you're ready." }
         switch assignment.schemeStatus {
@@ -242,12 +321,13 @@ struct AssignmentDetailGridView: View {
         case .ready, .needsConfirmation:
             return "\(assignment.questionSpecs.count) questions · \(reviewedCount) of \(assignment.submissions.count) reviewed"
         case .draft:
-            return "Rubric not extracted yet — tap Refresh or review the scheme below."
+            return "Setting the rubric up automatically."
         }
     }
 
     private var phaseChip: some View {
         let (label, dot): (String, Color) = {
+            if isPreparing { return ("Working", MAColor.secondaryFixed) }
             switch queuePhase {
             case .marking: return ("Active", MAColor.secondaryFixed)
             case .paused: return ("Paused", MAColor.tertiaryFixedDim)
@@ -305,20 +385,32 @@ struct AssignmentDetailGridView: View {
             .frame(height: 10)
             .animation(MASpring.resolved(.settle, reduceMotion: reduceMotion), value: fraction)
             HStack {
-                Text("\(percent)% completed")
+                Text(isPreparing
+                     ? "\(done) of \(total) papers"
+                     : "\(percent)% completed")
                 Spacer()
-                Text("\(max(total - done, 0)) remaining")
+                Text(isPreparing
+                     ? "\(max(total - done, 0)) left to download"
+                     : "\(max(total - done, 0)) remaining")
             }
             .font(.maCaption.monospacedDigit())
             .foregroundStyle(MAColor.onPrimaryContainer)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Marking progress")
-        .accessibilityValue("\(percent) percent, \(done) of \(total) submissions graded")
+        .accessibilityLabel(isPreparing ? "Download progress" : "Marking progress")
+        .accessibilityValue(isPreparing
+            ? "\(done) of \(total) papers downloaded"
+            : "\(percent) percent, \(done) of \(total) submissions graded")
         .accessibilityIdentifier("markingProgressBar")
     }
 
     private var progressValue: (Int, Int)? {
+        if let status = pipelineStatus, status.isDeterminate {
+            return (status.done, status.total)
+        }
+        if let syncProgress, syncProgress.total > 0 {
+            return syncProgress
+        }
         switch queuePhase {
         case .marking(let done, let total), .paused(let done, let total):
             return (done, total)
@@ -331,46 +423,55 @@ struct AssignmentDetailGridView: View {
     /// tactile button), glassy for Resume/Start on the navy container.
     @ViewBuilder
     private var markingControl: some View {
-        switch queuePhase {
-        case .marking:
-            bannerButton(
-                "Pause Marking", symbol: "pause.fill",
-                bg: MAColor.surface, fg: MAColor.primary,
-                id: "markingControl"
-            ) {
-                Task { await MarkingQueueActor.shared.pause() }
+        if isPreparing {
+            // Deliberately not a button: the rubric extraction starts by
+            // itself the moment the papers are in. Nothing here for the
+            // teacher to press, and nothing to press twice.
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(MAColor.onPrimaryContainer)
+                Text(preparingLabel)
+                    .font(.maLabelMD)
+                    .lineLimit(1)
             }
-        case .paused(let done, let total):
-            bannerButton(
-                "Resume (\(total - done) left)", symbol: "play.fill",
-                bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
-                id: "markingControl"
-            ) {
-                startMarking()
-            }
-        case .idle:
-            if assignment.schemeStatus == .draft,
-               assignment.blankPaperRelativePath != nil,
-               assignment.schemeRelativePath != nil {
+            .foregroundStyle(MAColor.onPrimaryContainer)
+            .frame(maxWidth: 320, alignment: .center)
+            .padding(.vertical, 11)
+            .background(
+                MAColor.surfaceLowest.opacity(0.12),
+                in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(preparingLabel)
+            .accessibilityIdentifier("preparingControl")
+        } else {
+            switch queuePhase {
+            case .marking:
                 bannerButton(
-                    "Extract Rubric & Mark", symbol: "sparkles",
-                    bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
-                    id: "extractRubric"
+                    "Pause Marking", symbol: "pause.fill",
+                    bg: MAColor.surface, fg: MAColor.primary,
+                    id: "markingControl"
                 ) {
-                    Task {
-                        await AssignmentImportPipeline.extractRubricAndStartMarking(
-                            assignment: assignment,
-                            in: modelContext
-                        )
-                    }
+                    Task { await MarkingQueueActor.shared.pause() }
                 }
-            } else if assignment.schemeStatus == .ready && queuedCount > 0 {
+            case .paused(let done, let total):
                 bannerButton(
-                    "Mark \(queuedCount) Queued", symbol: "play.fill",
+                    "Resume (\(total - done) left)", symbol: "play.fill",
                     bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
                     id: "markingControl"
                 ) {
                     startMarking()
+                }
+            case .idle:
+                if assignment.schemeStatus == .ready && queuedCount > 0 {
+                    bannerButton(
+                        "Mark \(queuedCount) Queued", symbol: "play.fill",
+                        bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
+                        id: "markingControl"
+                    ) {
+                        startMarking()
+                    }
                 }
             }
         }
@@ -504,7 +605,7 @@ struct AssignmentDetailGridView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(isSyncing || assignment.driveSubmissionsFolderId == nil)
+        .disabled(isPreparing || assignment.driveSubmissionsFolderId == nil)
         .accessibilityLabel("Refresh from Google Drive")
         .accessibilityIdentifier("refreshButton")
     }
@@ -933,12 +1034,41 @@ struct AssignmentDetailGridView: View {
         }
     }
 
+    /// Opens an assignment that was left half-built and moves it on without a
+    /// button: sync the folder if it has never synced, then read the rubric.
+    /// One attempt per visit — a provider that keeps failing must not turn
+    /// every re-render into another request.
+    private func autoAdvanceIfNeeded() async {
+        guard !autoAdvanceStarted else { return }
+        autoAdvanceStarted = true
+        guard pipelineStatus == nil, !isSyncing else { return }
+
+        if assignment.driveSubmissionsFolderId != nil, assignment.lastSyncedAt == nil {
+            await runRefresh()
+            return
+        }
+        if assignment.schemeStatus == .draft,
+           assignment.blankPaperRelativePath != nil,
+           assignment.schemeRelativePath != nil {
+            await AssignmentImportPipeline.extractRubricAndStartMarking(
+                assignment: assignment,
+                in: modelContext
+            )
+        }
+    }
+
     private func runRefresh() {
         isSyncing = true
         Task {
             defer { isSyncing = false }
             do {
-                let summary = try await AssignmentImportPipeline.refresh(assignment: assignment, in: modelContext)
+                let summary = try await AssignmentImportPipeline.refresh(
+                    assignment: assignment,
+                    in: modelContext,
+                    progress: { done, total in
+                        syncProgress = (done, total)
+                    }
+                )
                 let message = "Synced: \(summary.downloaded) new, \(summary.updated) updated, \(summary.unchanged) unchanged"
                 syncSummary = message
                 MAHaptic.fire(summary.failed == 0 ? .success : .warning)

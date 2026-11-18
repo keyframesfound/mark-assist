@@ -40,11 +40,13 @@ struct CropBand: Equatable, Hashable {
         let anchor = min(max(anchorY, 0.03), 0.97)
         switch meaning {
         case .questionLine:
-            let top = max(anchor - 0.02, 0.01)
-            return CropBand(top: top, bottom: min(top + 0.11, 0.99), sawLabel: false)
+            // Same readable minimum as a framed band, with the question line
+            // in the middle rather than at the top edge.
+            let top = max(anchor - 0.06, 0.01)
+            return CropBand(top: top, bottom: min(top + 0.19, 0.99), sawLabel: false)
         case .answerEnd:
             let bottom = min(anchor + 0.02, 0.99)
-            let top = max(bottom - 0.12, 0.01)
+            let top = max(bottom - 0.19, 0.01)
             return CropBand(top: top, bottom: max(bottom, top + 0.01), sawLabel: false)
         }
     }
