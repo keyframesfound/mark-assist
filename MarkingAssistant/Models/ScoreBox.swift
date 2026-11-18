@@ -216,20 +216,34 @@ struct ScoreBox: Equatable {
         }
         let order = questions.indices.sorted { questions[$0].anchorY < questions[$1].anchorY }
 
+        // Place each box below the one before it. Do not clamp an individual
+        // box to the band's bottom: clamping the last box there while its
+        // neighbour is already lower is exactly what made two boxes overlap.
+        // Let the column run past the bottom, then slide the whole column up
+        // together so every gap survives.
         var previousBottom = topLimit - effectiveGap
         for index in order {
-            var y = max(boxes[index].rect.minY, previousBottom + effectiveGap)
-            y = min(y, max(bottomLimit - boxHeight, topLimit))
+            let y = max(
+                boxes[index].rect.minY,
+                topLimit,
+                previousBottom + effectiveGap
+            )
             boxes[index].rect.origin = CGPoint(x: x, y: y)
             previousBottom = y + boxHeight
         }
 
-        // Nothing ran off the bottom: pull the whole column up by the overflow
-        // so the last box is fully on the page.
-        if let last = order.last, boxes[last].rect.maxY > bottomLimit {
+        if let first = order.first, let last = order.last,
+           boxes[last].rect.maxY > bottomLimit {
+            // Slide up by at most the room above the first box. The column's
+            // total height was already fitted to the band, so once the first
+            // box reaches the top every later box is inside the bottom.
             let overflow = boxes[last].rect.maxY - bottomLimit
-            for index in order {
-                boxes[index].rect.origin.y = max(boxes[index].rect.minY - overflow, topLimit)
+            let slack = max(boxes[first].rect.minY - topLimit, 0)
+            let shift = min(overflow, slack)
+            if shift > 0 {
+                for index in order {
+                    boxes[index].rect.origin.y -= shift
+                }
             }
         }
         return boxes

@@ -261,6 +261,31 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(boxes.map(\.rect.minY).min() ?? 0, 0)
     }
 
+    func testABandThatExactlyFitsDoesNotClampTwoBoxesTogether() {
+        // The Quiz 2C crop: three anchors 0.02 apart, and a band expanded to
+        // exactly three full-size boxes. The old per-box bottom clamp pulled
+        // the third box up into the second instead of sliding the column up
+        // as a whole.
+        let band = CropBand(top: 0.1157, bottom: 0.3137)
+        let size = CGSize(width: 0.0821, height: 0.058)
+        let boxes = ScoreBox.placements(
+            for: [("A1", 0.19), ("A2", 0.21), ("A3", 0.23)],
+            band: band,
+            size: size
+        ).sorted { $0.rect.minY < $1.rect.minY }
+
+        XCTAssertEqual(boxes.count, 3)
+        XCTAssertEqual(boxes[0].rect.minY, band.top + 0.004, accuracy: 0.0001)
+        XCTAssertEqual(boxes[2].rect.maxY, band.bottom - 0.004, accuracy: 0.0001)
+        for (first, second) in zip(boxes, boxes.dropFirst()) {
+            XCTAssertLessThanOrEqual(
+                first.rect.maxY,
+                second.rect.minY,
+                "\(first.questionRef) and \(second.questionRef) must not overlap"
+            )
+        }
+    }
+
     func testAShortBandShrinksTheColumnWithoutOverlapping() {
         // The feed grows a crop before this is needed, but a band that is
         // still too short must not collapse boxes onto each other.
