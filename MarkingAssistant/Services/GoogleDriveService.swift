@@ -259,7 +259,7 @@ final class GoogleDriveService {
         }
         var summary = SyncSummary()
         let files = try await listChildren(of: folderID, mimeType: "application/pdf")
-        NSLog("DRIVE sync: %d file(s) in folder", files.count)
+        ImportLog.write("drive sync: \(files.count) file(s) in folder")
 
         // Master documents never count towards the papers being downloaded.
         let studentFiles = files.filter { file in
@@ -297,11 +297,13 @@ final class GoogleDriveService {
                 }
                 // Changed → re-download and re-queue.
                 do {
+                    ImportLog.write("downloading \(file.name)…")
                     let data = try await downloadFile(id: file.id)
+                    ImportLog.write("downloaded \(file.name): \(data.count) bytes")
                     try await storeSubmissionData(data, for: existing, driveFile: file, assignment: assignment, isUpdate: true)
                     summary.updated += 1
                 } catch {
-                    NSLog("DRIVE update failed %@: %@", file.name, String(describing: error))
+                    ImportLog.write("update failed \(file.name): \(error)")
                     existing.status = .failed
                     existing.errorMessage = error.localizedDescription
                     summary.failed += 1
@@ -318,11 +320,13 @@ final class GoogleDriveService {
                 assignment.submissions.append(submission)
                 context.insert(submission)
                 do {
+                    ImportLog.write("downloading \(file.name)…")
                     let data = try await downloadFile(id: file.id)
+                    ImportLog.write("downloaded \(file.name): \(data.count) bytes")
                     try await storeSubmissionData(data, for: submission, driveFile: file, assignment: assignment, isUpdate: false)
                     summary.downloaded += 1
                 } catch {
-                    NSLog("DRIVE download failed %@: %@", file.name, String(describing: error))
+                    ImportLog.write("download failed \(file.name): \(error)")
                     submission.status = .failed
                     submission.errorMessage = error.localizedDescription
                     summary.failed += 1
@@ -409,7 +413,7 @@ final class GoogleDriveService {
             page.submission = submission
             submission.pages.append(page)
         }
-        NSLog("DRIVE stored %@: %d page(s)", submission.studentName, rendered.count)
+        ImportLog.write("stored \(submission.studentName): \(rendered.count) page(s)")
 
         // Reset AI state and re-queue (plan: reset unconfirmed results).
         submission.totalAIMark = 0

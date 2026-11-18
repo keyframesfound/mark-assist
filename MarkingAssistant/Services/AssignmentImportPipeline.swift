@@ -2,6 +2,41 @@ import CryptoKit
 import Foundation
 import SwiftData
 
+/// Import diagnostics that survive a cable: a line per stage, per download and
+/// per failure in `Documents/import.log`.
+///
+/// NSLog only reaches the unified system log, which needs a sysdiagnose to
+/// read back. The file can be copied off the device while the app is running,
+/// so a stall can be diagnosed without reproducing it under the debugger.
+enum ImportLog {
+    private static let lock = NSLock()
+    private static let formatter = ISO8601DateFormatter()
+
+    static func write(_ message: String) {
+        let line = "[\(formatter.string(from: Date()))] \(message)\n"
+        print("MA-IMPORT \(line)", terminator: "")
+        guard let documents = FileManager.default.urls(
+            for: .documentDirectory,
+            in: .userDomainMask
+        ).first else { return }
+        let url = documents.appendingPathComponent("import.log")
+
+        lock.lock()
+        defer { lock.unlock() }
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int,
+           size > 500_000 {
+            try? FileManager.default.removeItem(at: url)
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+        } else {
+            try? Data(line.utf8).write(to: url)
+        }
+    }
+}
+
 /// What the import pipeline is doing right now, for one assignment.
 ///
 /// The wizard starts the download and dismisses; the assignment screen is
@@ -85,7 +120,7 @@ enum AssignmentImportPipeline {
         progress: (@MainActor (String) -> Void)? = nil
     ) async {
         let report: (String) -> Void = { message in
-            NSLog("IMPORT stage: %@", message)
+            ImportLog.write("stage: \(message)")
             progress?(message)
             AssignmentPipelineMonitor.shared.set(stage: message, for: assignment.id)
         }
@@ -189,6 +224,7 @@ enum AssignmentImportPipeline {
                 for: assignment.id
             )
         }
+        ImportLog.write("rubric start (signed in: \(AuthService.shared.isSignedIn))")
         do {
             let provider = MarkingProviderFactory.make()
             // Reading and base64-encoding up to 30 page images is real work;
@@ -201,7 +237,7 @@ enum AssignmentImportPipeline {
                     MarkingPayload.pagePayloads(relativeDir: schemeRelative, pageCount: nil)
                 )
             }.value
-            NSLog("RUBRIC payload ready: %d blank page(s), %d scheme page(s)", blank.count, scheme.count)
+            ImportLog.write("rubric payload: \(blank.count) blank, \(scheme.count) scheme page(s)")
             // A scheme read is one request, but a slow link can leave it
             // waiting for many minutes. Past the deadline the screen has to
             // move: either on with the rubric it already has, or to a Retry.
@@ -209,7 +245,7 @@ enum AssignmentImportPipeline {
                 try await provider.normaliseScheme(blankPages: blank, schemePages: scheme)
             }
 
-            NSLog("RUBRIC read: %d question(s)", extraction.questions.count)
+            ImportLog.write("rubric read: \(extraction.questions.count) question(s)")
             replaceSpecs(with: extraction, on: assignment, in: context)
             assignment.schemeStatus = .ready
             assignment.lastPipelineError = nil
@@ -217,7 +253,7 @@ enum AssignmentImportPipeline {
             if reportsStatus { AssignmentPipelineMonitor.shared.clear(assignment.id) }
             return true
         } catch {
-            NSLog("RUBRIC failed: %@", String(describing: error))
+            ImportLog.write("rubric failed: \(error)")
             if reportsStatus { AssignmentPipelineMonitor.shared.clear(assignment.id) }
             // A rubric the teacher already accepted is still a rubric. Losing
             // the scheme read must not block marking when there is one.
@@ -276,7 +312,7 @@ enum AssignmentImportPipeline {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 guard gate.claim() else { return }
                 work.cancel()
-                NSLog("IMPORT deadline hit after %.0fs", seconds)
+                ImportLog.write("deadline hit after \(Int(seconds))s")
                 continuation.resume(throwing: PipelineDeadlineExceeded.timedOut)
             }
             Task {
@@ -383,7 +419,7 @@ enum AssignmentImportPipeline {
     }
 
     private static func finish(_ error: Error, on assignment: Assignment) {
-        NSLog("IMPORT failed: %@", String(describing: error))
+        ImportLog.write("failed: \(error)")
         assignment.lastPipelineError = error.localizedDescription
         MAHaptic.fire(.error)
     }
