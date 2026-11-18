@@ -351,34 +351,21 @@ struct MarkInkView: View {
     /// A one-mark question just says "1"; a bigger one says "1/2" so the
     /// maximum is on the paper. Once the teacher writes a number themselves
     /// the ink is the number — nothing is printed over it.
-    @ViewBuilder
     private var compactScore: some View {
-        if result.markedByNumber {
-            Color.clear.frame(height: 16)
-        } else {
-            Text(compactScoreText)
-                .font(.system(size: compactFontSize, weight: .semibold).monospacedDigit())
-                .foregroundStyle(compactScoreColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                // The score is a label, not a control: taps and strokes pass
-                // through to the box underneath.
-                .allowsHitTesting(false)
-        }
+        Text(compactScoreText)
+            .font(.system(size: compactFontSize, weight: .semibold).monospacedDigit())
+            .foregroundStyle(compactScoreColor)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            // The score is a label, not a control: taps and strokes pass
+            // through to the box underneath.
+            .allowsHitTesting(false)
     }
 
     private var compactScoreText: String {
-        if isSuggested {
-            return result.maxMark > 1
-                ? "\(Format.mark(result.aiMark))/\(Format.mark(result.maxMark))"
-                : Format.mark(result.aiMark)
-        }
-        if result.state == .rejected && !result.markedByHand {
-            return "–"
-        }
-        return result.maxMark > 1
-            ? "\(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))"
-            : Format.mark(result.finalMark)
+        if isSuggested { return Format.mark(result.aiMark) }
+        if result.state == .rejected && !result.markedByHand { return "–" }
+        return Format.mark(result.finalMark)
     }
 
     /// Buttons and number as large as the box allows — big enough to hit, small
@@ -499,12 +486,10 @@ struct MarkInkView: View {
         }
     }
 
-    /// One number, written the way the paper writes it: "1" for a one-mark
-    /// question, "1/2" when the maximum has to be said.
+    /// One number, the way the paper writes it: just the mark. The maximum
+    /// lives in the question, not in the box.
     private func scoreLabel(_ value: Double, _ maxMark: Double) -> String {
-        maxMark > 1
-            ? "\(Format.mark(value))/\(Format.mark(maxMark))"
-            : Format.mark(value)
+        Format.mark(value)
     }
 
     private var settledInk: some View {

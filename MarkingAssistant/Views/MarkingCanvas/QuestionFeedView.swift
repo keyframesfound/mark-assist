@@ -334,8 +334,8 @@ struct QuestionFeedView: View {
             // Ticks and crosses are drafting now: they settle nothing, so
             // the feed ignores the gesture entirely.
             onMarkGesture: { _, _ in },
-            onWrittenMark: { value, point in
-                applyWritten(value, at: point, to: student, results: results)
+            onWrittenMark: { ref, value in
+                applyWritten(ref: ref, value, to: student, results: results)
             },
             onTickInkChanged: { _, emptiedBoxes in
                 repairWrittenScores(
@@ -554,12 +554,12 @@ struct QuestionFeedView: View {
     }
 
     private func applyWritten(
+        ref: String,
         _ value: Double,
-        at point: CGPoint,
         to student: Submission,
         results: [QuestionResult]
     ) {
-        guard let result = nearestResult(to: point, in: results),
+        guard let result = results.first(where: { $0.questionRef == ref }),
               MarkSettlement.applyWritten(value, to: result) != .ignored
         else { return }
         MAHaptic.fire(.success)

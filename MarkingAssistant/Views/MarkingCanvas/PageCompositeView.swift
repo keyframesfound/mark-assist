@@ -96,7 +96,16 @@ struct PageCompositeView: View {
                         // never a mark.
                         onMarkGesture: { _, _, _ in },
                         onWrittenMark: { value, normalized, _ in
-                            applyWrittenMark(value, at: normalized)
+                            // The box holding the ink owns the score; only ink
+                            // written away from every box falls back to the
+                            // nearest row.
+                            let ref = scoreBoxes.first {
+                                $0.rect.contains(normalized)
+                            }?.questionRef
+                                ?? MarkTargeting.target(atY: normalized.y, results: pageResults)?
+                                    .questionRef
+                            guard let ref else { return }
+                            applyWrittenMark(value, to: ref)
                         },
                         onTickInkChanged: { _, emptiedBoxes in
                             repairWrittenScores(emptiedBoxes: emptiedBoxes)
@@ -137,13 +146,7 @@ struct PageCompositeView: View {
                             pageWidth: width,
                             pageHeight: height,
                             onScore: { value in
-                                applyWrittenMark(
-                                    value,
-                                    at: CGPoint(x: box.rect.midX, y: box.rect.midY)
-                                )
-                            },
-                            onStroke: { lines in
-                                commitScribbleInk(lines, box: box)
+                                applyWrittenMark(value, to: box.questionRef)
                             }
                         )
                     }
@@ -292,14 +295,10 @@ struct PageCompositeView: View {
     /// that question takes the value outright. Unlike a tick, a written number
     /// may rewrite a mark the teacher already accepted: correcting "2" to "3"
     /// is the same gesture as writing it the first time.
-    private func applyWrittenMark(
-        _ value: Double,
-        at normalized: CGPoint
-    ) {
-        // The score belongs to the question whose row it was written in — the
-        // same band rule ticks use. The red box makes that row obvious; a
-        // number written under the answer counts just the same.
-        guard let target = gestureTarget(at: normalized) else { return }
+    private func applyWrittenMark(_ value: Double, to ref: String) {
+        // The box that was written in names the question. Ink written away
+        // from every box is resolved to the nearest row before this point.
+        guard let target = pageResults.first(where: { $0.questionRef == ref }) else { return }
         guard MarkSettlement.applyWritten(value, to: target) != .ignored else { return }
         MAHaptic.fire(.success)
         NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)

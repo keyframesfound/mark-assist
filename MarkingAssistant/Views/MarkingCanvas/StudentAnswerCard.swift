@@ -36,7 +36,7 @@ struct StudentAnswerCard: View {
     var zoom: CGFloat = 1
     let onInkChanged: () -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
-    let onWrittenMark: (Double, CGPoint) -> Void
+    let onWrittenMark: (String, Double) -> Void
     let onTickInkChanged: ([CGPoint], Set<String>) -> Void
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void

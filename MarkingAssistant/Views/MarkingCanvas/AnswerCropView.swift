@@ -26,7 +26,8 @@ struct AnswerCropView: View {
     var zoom: CGFloat = 1
     let onInkChanged: () -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
-    let onWrittenMark: (Double, CGPoint) -> Void
+    /// `(questionRef, value)` — the box that was written in names the mark.
+    let onWrittenMark: (String, Double) -> Void
     /// Ticks still on the page after an erase (page-normalized centres), plus
     /// the score boxes that no longer hold ink.
     let onTickInkChanged: ([CGPoint], Set<String>) -> Void
@@ -136,14 +137,10 @@ struct AnswerCropView: View {
                         pageOffsetY: -CGFloat(band.top) * pageHeight,
                         pageWidth: width,
                         pageHeight: pageHeight,
+                        // The field belongs to this box, so the mark is this
+                        // box's — no guessing from where the ink ended up.
                         onScore: { value in
-                            onWrittenMark(
-                                value,
-                                CGPoint(x: box.rect.midX, y: box.rect.midY)
-                            )
-                        },
-                        onStroke: { lines in
-                            commitScribbleInk(lines, box: box)
+                            onWrittenMark(box.questionRef, value)
                         }
                     )
                 }
@@ -263,7 +260,15 @@ struct AnswerCropView: View {
                     onMarkGesture(verdict, normalized)
                 },
                 onWrittenMark: { value, normalized, _ in
-                    onWrittenMark(value, normalized)
+                    // Ink written outside Scribble: the box holding it names
+                    // the question, falling back to the nearest box.
+                    let ref = scoreBoxes.first { $0.rect.contains(normalized) }?.questionRef
+                        ?? scoreBoxes.min {
+                            hypot($0.rect.midX - normalized.x, $0.rect.midY - normalized.y)
+                                < hypot($1.rect.midX - normalized.x, $1.rect.midY - normalized.y)
+                        }?.questionRef
+                    guard let ref else { return }
+                    onWrittenMark(ref, value)
                 },
                 onTickInkChanged: onTickInkChanged,
                 scoreBoxes: scoreBoxes,
