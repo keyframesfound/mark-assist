@@ -29,6 +29,9 @@ struct AssignmentDetailGridView: View {
     @State private var importError: String?
     @State private var showingRubricSheet = false
     @State private var showingDrivePicker = false
+    @State private var showingCropSetup = false
+    /// The auto-open is once per visit, not on every re-render.
+    @State private var offeredCropSetup = false
     @State private var isSyncing = false
     @State private var syncProgress: (done: Int, total: Int)?
     @State private var syncError: String?
@@ -134,6 +137,7 @@ struct AssignmentDetailGridView: View {
                 try? modelContext.save()
             }
             await autoAdvanceIfNeeded()
+            offerCropSetupIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .bookmarkStoreChanged)) { _ in
             bookmarkRevision += 1
@@ -144,6 +148,9 @@ struct AssignmentDetailGridView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 actionCluster
             }
+        }
+        .fullScreenCover(isPresented: $showingCropSetup) {
+            CropSetupView(assignment: assignment)
         }
         .sheet(isPresented: $showingDrivePicker) {
             DriveFolderPickerSheet { folderID, folderName in
@@ -464,7 +471,18 @@ struct AssignmentDetailGridView: View {
                     startMarking()
                 }
             case .idle:
-                if assignment.schemeStatus == .ready && queuedCount > 0 {
+                if needsCropSetup {
+                    // Question-by-question marking is framed by the teacher's
+                    // own rectangles. Until every row has one, marking would
+                    // be guessing again — so this is the only button.
+                    bannerButton(
+                        "Set Up Question Crops", symbol: "crop",
+                        bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
+                        id: "markingControl"
+                    ) {
+                        showingCropSetup = true
+                    }
+                } else if assignment.schemeStatus == .ready && queuedCount > 0 {
                     bannerButton(
                         "Mark \(queuedCount) Queued", symbol: "play.fill",
                         bg: MAColor.surfaceLowest.opacity(0.2), fg: MAColor.onPrimary,
@@ -574,6 +592,11 @@ struct AssignmentDetailGridView: View {
                 }
             } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
+            }
+            Button {
+                showingCropSetup = true
+            } label: {
+                Label("Question Crops", systemImage: "crop")
             }
             Divider()
             Button(role: .destructive) {
@@ -1038,6 +1061,18 @@ struct AssignmentDetailGridView: View {
     /// button: sync the folder if it has never synced, then read the rubric.
     /// One attempt per visit — a provider that keeps failing must not turn
     /// every re-render into another request.
+    private var needsCropSetup: Bool {
+        assignment.markingMode == .perQuestion
+            && assignment.blankPaperRelativePath != nil
+            && !assignment.hasCompleteCropLayout
+    }
+
+    private func offerCropSetupIfNeeded() {
+        guard needsCropSetup, !offeredCropSetup else { return }
+        offeredCropSetup = true
+        showingCropSetup = true
+    }
+
     private func autoAdvanceIfNeeded() async {
         guard !autoAdvanceStarted else { return }
         autoAdvanceStarted = true

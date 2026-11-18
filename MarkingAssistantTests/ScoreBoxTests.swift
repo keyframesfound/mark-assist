@@ -207,4 +207,67 @@ final class ScoreBoxTests: XCTestCase {
             XCTAssertLessThanOrEqual(first.rect.maxY, second.rect.minY + 0.0001)
         }
     }
+
+    // MARK: Drawn question areas
+
+    func testCropLabelNamesTheSharedPart() {
+        XCTAssertEqual(
+            QuestionCrop(questionRefs: ["1(b)(i)", "1(b)(ii)", "1(b)(iii)"]).label,
+            "1(b)"
+        )
+        XCTAssertEqual(QuestionCrop(questionRefs: ["3"]).label, "3")
+        XCTAssertEqual(QuestionCrop(questionRefs: []).label, "Crop")
+    }
+
+    private func spec(_ ref: String, order: Int) -> QuestionSpec {
+        QuestionSpec(
+            sortOrder: order,
+            questionRef: ref,
+            blankPageIndex: 0,
+            anchorX: 0.14,
+            anchorY: 0.2,
+            questionText: ref,
+            markingCriteria: "",
+            modelAnswer: "",
+            maxMark: 1
+        )
+    }
+
+    func testALayoutIsCompleteOnlyWhenEveryRowIsCoveredExactlyOnce() {
+        let assignment = Assignment(title: "Quiz", maxTotal: 4)
+        assignment.questionSpecs = [spec("1(a)", order: 0), spec("1(b)", order: 1)]
+
+        XCTAssertFalse(assignment.hasCompleteCropLayout)
+
+        let segment = CropSegment(pageIndex: 0, x: 0.1, y: 0.1, width: 0.8, height: 0.1)
+        assignment.crops = [
+            QuestionCrop(questionRefs: ["1(a)"], segments: [segment]),
+        ]
+        XCTAssertFalse(assignment.hasCompleteCropLayout, "1(b) is still uncovered")
+        XCTAssertEqual(assignment.uncoveredQuestionRefs, ["1(b)"])
+
+        assignment.crops += [QuestionCrop(questionRefs: ["1(b)"], segments: [segment])]
+        XCTAssertTrue(assignment.hasCompleteCropLayout)
+
+        // The same row twice is not coverage.
+        assignment.crops += [QuestionCrop(questionRefs: ["1(b)"], segments: [segment])]
+        XCTAssertFalse(assignment.hasCompleteCropLayout)
+    }
+
+    func testCropsRoundTripThroughTheAssignmentsData() {
+        let assignment = Assignment(title: "Quiz", maxTotal: 4)
+        assignment.crops = [
+            QuestionCrop(
+                questionRefs: ["1(b)"],
+                segments: [
+                    CropSegment(pageIndex: 1, x: 0.1, y: 0.2, width: 0.8, height: 0.15),
+                    CropSegment(pageIndex: 2, x: 0.1, y: 0.02, width: 0.8, height: 0.2),
+                ],
+                sortOrder: 0
+            )
+        ]
+        XCTAssertEqual(assignment.crops.count, 1)
+        XCTAssertEqual(assignment.crops.first?.segments.count, 2)
+        XCTAssertEqual(assignment.crops.first?.questionRefs, ["1(b)"])
+    }
 }

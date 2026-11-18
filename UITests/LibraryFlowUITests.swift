@@ -45,6 +45,26 @@ final class LibraryFlowUITests: XCTestCase {
         }
     }
 
+    /// Scrolls a mark into reach in either direction — a taller crop can put
+    /// the next student's mark above or below where a single swipe lands.
+    private func scrollMarkIntoReach(_ app: XCUIApplication, element: XCUIElement) {
+        for _ in 0..<14 {
+            if element.exists {
+                if element.isHittable { return }
+                let frame = element.frame
+                if frame.maxY < 160 {
+                    app.swipeDown()
+                } else {
+                    app.swipeUp()
+                }
+            } else {
+                // Lazy lists only build the row once it is near the viewport.
+                app.swipeUp()
+            }
+            usleep(350_000)
+        }
+    }
+
     /// One V tick as two drags that share the corner point — PencilKit
     /// merges them into a single stroke; even unmerged the pair reads as a
     /// joined V (the two-stroke tick path).
@@ -1335,9 +1355,7 @@ final class LibraryFlowUITests: XCTestCase {
         // duplicate accept.
         let leeBadge = app.descendants(matching: .any)
             .matching(identifier: "aiSuggestion-1(c)-Lee Ka Ho").firstMatch
-        for _ in 0..<8 where !leeBadge.isHittable {
-            app.swipeUp()
-        }
+        scrollMarkIntoReach(app, element: leeBadge)
         XCTAssertTrue(leeBadge.waitForExistence(timeout: 10))
         let quickReject = app.buttons["quickReject-1(c)-Lee Ka Ho"]
         XCTAssertTrue(quickReject.waitForExistence(timeout: 6),
@@ -1356,9 +1374,7 @@ final class LibraryFlowUITests: XCTestCase {
         // A mark opens its decision card above the crop, not inside it.
         let badge = app.descendants(matching: .any)
             .matching(identifier: "aiSuggestion-1(c)-Wong Siu Ling").firstMatch
-        for _ in 0..<10 where !badge.isHittable {
-            app.swipeUp()
-        }
+        scrollMarkIntoReach(app, element: badge)
         XCTAssertTrue(badge.waitForExistence(timeout: 10))
         XCTAssertTrue(badge.isHittable, "The mark has to be on screen before it can be tapped")
         badge.tap()

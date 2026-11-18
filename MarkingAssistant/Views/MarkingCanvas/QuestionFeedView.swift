@@ -314,7 +314,16 @@ struct QuestionFeedView: View {
 
     private func card(for student: Submission, spec: QuestionSpec) -> some View {
         let page = page(for: student, spec: spec)
-        let band = bands[bandKey(student, spec)]
+        // A teacher-drawn area beats any guess: it is the framing they chose
+        // for this question, on this page.
+        let drawnBand = page.flatMap { page in
+            assignment.crop(for: spec.questionRef)?
+                .segments
+                .first { $0.pageIndex == page.pageIndex }
+                .map(\.band)
+        }
+        let band = drawnBand
+            ?? bands[bandKey(student, spec)]
             ?? page.map { _ in fallbackBand(for: student, spec: spec) }
         let results = page.map { page in
             student.results.filter {

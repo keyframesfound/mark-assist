@@ -47,6 +47,60 @@ enum MarkingMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// One page-slice of a teacher-drawn crop, in page fractions (0…1).
+struct CropSegment: Codable, Hashable, Identifiable {
+    var id: UUID = UUID()
+    var pageIndex: Int
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    /// The vertical band the marking canvas understands. The horizontal part
+    /// travels with the crop separately because ink still lives on the whole
+    /// page.
+    var band: CropBand {
+        CropBand(top: min(y, y + height), bottom: max(y, y + height))
+    }
+
+    var rect: CGRect {
+        CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// A teacher-drawn question area on the blank paper.
+///
+/// One crop can own several rubric rows (1(b)(i), (ii), (iii)) and can be
+/// split over a page break: each page slice is a segment, and a card stitches
+/// them back together in order.
+struct QuestionCrop: Codable, Hashable, Identifiable {
+    var id: UUID = UUID()
+    /// Rubric rows this area answers. Chosen from a list, never typed.
+    var questionRefs: [String] = []
+    /// One slice per page, consecutive pages.
+    var segments: [CropSegment] = []
+    var sortOrder: Int = 0
+
+    /// What the rail calls it: a single ref, or the shared prefix of several.
+    var label: String {
+        let refs = questionRefs.sorted()
+        guard let first = refs.first else { return "Crop" }
+        guard refs.count > 1 else { return first }
+        // "1(b)(i)", "1(b)(ii)" → "1(b)"
+        if let open = first.lastIndex(of: "("), open != first.startIndex {
+            let prefix = String(first[..<open])
+            if refs.allSatisfy({ $0.hasPrefix(prefix + "(") }) {
+                return prefix
+            }
+        }
+        return first
+    }
+
+    var orderedSegments: [CropSegment] {
+        segments.sorted { $0.pageIndex < $1.pageIndex }
+    }
+}
+
 @Model
 final class Assignment {
     var id: UUID
@@ -90,6 +144,10 @@ final class Assignment {
     /// assignment screen until the next successful run clears it.
     var lastPipelineError: String?
 
+    /// Teacher-drawn question areas, JSON-encoded. Nil means "not set up",
+    /// which is what question-by-question mode blocks on.
+    var cropLayoutData: Data?
+
     var layoutMode: LayoutMode {
         get { LayoutMode(rawValue: layoutModeRaw) ?? .onWorksheet }
         set { layoutModeRaw = newValue.rawValue }
@@ -103,6 +161,57 @@ final class Assignment {
     var markingMode: MarkingMode {
         get { MarkingMode(rawValue: markingModeRaw) ?? .perStudent }
         set { markingModeRaw = newValue.rawValue }
+    }
+
+    // MARK: Question crops
+
+    var crops: [QuestionCrop] {
+        get {
+            guard let data = cropLayoutData,
+                  let decoded = try? JSONDecoder().decode([QuestionCrop].self, from: data)
+            else { return [] }
+            return decoded.sorted {
+                let lhs = $0.orderedSegments.first
+                let rhs = $1.orderedSegments.first
+                if (lhs?.pageIndex ?? 0) != (rhs?.pageIndex ?? 0) {
+                    return (lhs?.pageIndex ?? 0) < (rhs?.pageIndex ?? 0)
+                }
+                if (lhs?.y ?? 0) != (rhs?.y ?? 0) {
+                    return (lhs?.y ?? 0) < (rhs?.y ?? 0)
+                }
+                return $0.sortOrder < $1.sortOrder
+            }
+        }
+        set {
+            cropLayoutData = try? JSONEncoder().encode(newValue)
+        }
+    }
+
+    /// The rubric row's drawn area, if the teacher gave it one.
+    func crop(for questionRef: String) -> QuestionCrop? {
+        crops.first { $0.questionRefs.contains(questionRef) }
+    }
+
+    /// Rows no crop owns yet. Question-by-question marking waits for this to
+    /// be empty.
+    var uncoveredQuestionRefs: [String] {
+        let covered = Set(crops.flatMap(\.questionRefs))
+        return questionSpecs
+            .sorted { $0.sortOrder < $1.sortOrder }
+            .map(\.questionRef)
+            .filter { !covered.contains($0) }
+    }
+
+    /// True when every rubric row belongs to exactly one crop and every crop
+    /// has at least one page slice.
+    var hasCompleteCropLayout: Bool {
+        guard !questionSpecs.isEmpty, !crops.isEmpty else { return false }
+        guard crops.allSatisfy({ !$0.segments.isEmpty && !$0.questionRefs.isEmpty }) else {
+            return false
+        }
+        let refs = crops.flatMap(\.questionRefs)
+        let all = Set(questionSpecs.map(\.questionRef))
+        return refs.count == all.count && Set(refs) == all
     }
 
     init(

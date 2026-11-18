@@ -145,6 +145,13 @@ enum AssignmentImportPipeline {
             // The queue monitor owns the screen from here.
             AssignmentPipelineMonitor.shared.clear(assignment.id)
 
+            // Question-by-question marking needs the teacher's own crops
+            // first. The rubric is ready; the queue waits for the areas.
+            if assignment.markingMode == .perQuestion, !assignment.hasCompleteCropLayout {
+                progress?("Draw the question areas to start marking.")
+                return
+            }
+
             progress?("Marking student work…")
             await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
         } catch {

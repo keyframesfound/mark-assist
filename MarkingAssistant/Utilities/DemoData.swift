@@ -7,6 +7,10 @@ import UIKit
 enum DemoData {
     @MainActor
     static func seedIfNeeded(_ container: ModelContainer) {
+        if ProcessInfo.processInfo.arguments.contains("-seedQuiz2C") {
+            Task { @MainActor in await seedQuiz2C(in: container.mainContext) }
+            return
+        }
         guard ProcessInfo.processInfo.arguments.contains("-seedDemoData") else { return }
         let context = container.mainContext
 
@@ -107,6 +111,15 @@ enum DemoData {
 
         seedBookmarks(into: newton)
         seedSpecs(into: newton)
+        if newton.markingMode == .perQuestion {
+            if ProcessInfo.processInfo.arguments.contains("-cropSetupDemo") {
+                // Open the crop editor instead of the feed: for exercising the
+                // setup screen in the simulator.
+                newton.cropLayoutData = nil
+            } else {
+                seedCrops(into: newton)
+            }
+        }
     }
 
     /// Question specs matching the seeded sample paper, so "Review Rubric"
@@ -135,6 +148,146 @@ enum DemoData {
             spec.assignment = assignment
             assignment.questionSpecs.append(spec)
         }
+    }
+
+    /// Seeds the real Quiz 2C fixture: the blank paper, the marking scheme and
+    /// all 30 marked scripts, copied into the app's Documents by
+    /// `Scripts/seed-quiz2c.sh`. Used with `-seedQuiz2C`.
+    @MainActor
+    private static func seedQuiz2C(in context: ModelContext) async {
+        let folderFetch = FetchDescriptor<ClassFolder>()
+        if let existing = try? context.fetch(folderFetch),
+           existing.contains(where: { $0.name == "Quiz 2C" }) {
+            return
+        }
+
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Quiz2C", isDirectory: true)
+        let studentsDir = base.appendingPathComponent("students", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: base.appendingPathComponent("blank.pdf").path),
+              FileManager.default.fileExists(atPath: base.appendingPathComponent("marking-scheme.pdf").path)
+        else { return }
+
+        let folder = ClassFolder(name: "Quiz 2C", colorHex: "6A4C93", sortOrder: 0)
+        context.insert(folder)
+
+        let assignment = Assignment(title: "Science Quiz 2C", maxTotal: 30)
+        assignment.classFolder = folder
+        folder.assignments.append(assignment)
+        context.insert(assignment)
+        assignment.markingMode = .perQuestion
+        assignment.schemeStatus = .ready
+
+        if let blank = try? Data(contentsOf: base.appendingPathComponent("blank.pdf")) {
+            _ = try? await AssignmentDocumentLoader.importMasterDoc(
+                data: blank, kind: .blankPaper, assignment: assignment
+            )
+        }
+        if let scheme = try? Data(contentsOf: base.appendingPathComponent("marking-scheme.pdf")) {
+            _ = try? await AssignmentDocumentLoader.importMasterDoc(
+                data: scheme, kind: .scheme, assignment: assignment
+            )
+        }
+
+        seedQuiz2CSpecs(into: assignment)
+
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: studentsDir,
+            includingPropertiesForKeys: nil
+        )) ?? []
+        for url in files.filter({ $0.pathExtension.lowercased() == "pdf" }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let data = try? Data(contentsOf: url) else { continue }
+            let name = url.deletingPathExtension().lastPathComponent
+            let submission = Submission(
+                studentName: name,
+                originalFilename: url.lastPathComponent,
+                localPdfRelativePath: "",
+                status: .queued
+            )
+            submission.assignment = assignment
+            assignment.submissions.append(submission)
+            context.insert(submission)
+
+            let directory = FileStorageManager.shared.assignmentDirectory(assignment.id)
+                .appendingPathComponent("submissions/\(submission.id.uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let pdfURL = directory.appendingPathComponent("original.pdf")
+            try? data.write(to: pdfURL, options: .atomic)
+            submission.localPdfRelativePath = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/original.pdf"
+
+            let pageCount = PDFProcessingService.shared.pageCount(of: pdfURL)
+            for index in 0..<pageCount {
+                guard let image = PDFProcessingService.shared.rasterizePage(
+                    of: pdfURL,
+                    index: index,
+                    longEdge: PDFProcessingService.storedLongEdge
+                ) else { continue }
+                let relative = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
+                try? PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+                let page = SubmissionPage(
+                    pageIndex: index,
+                    imageRelativePath: relative,
+                    width: Double(image.size.width),
+                    height: Double(image.size.height)
+                )
+                page.submission = submission
+                submission.pages.append(page)
+            }
+        }
+
+        try? context.save()
+    }
+
+    private static func seedQuiz2CSpecs(into assignment: Assignment) {
+        let specs: [(ref: String, page: Int, y: Double, max: Double)] = [
+            ("A1", 0, 0.17, 1), ("A2", 0, 0.20, 1), ("A3", 0, 0.23, 1),
+            ("B1", 0, 0.45, 1), ("B2", 0, 0.58, 1), ("B3", 0, 0.70, 1), ("B4", 1, 0.15, 1),
+            ("C1(a)", 1, 0.33, 1), ("C1(b)", 1, 0.33, 1), ("C2(c)", 1, 0.40, 1),
+            ("C3(d)", 1, 0.47, 1), ("C3(e)", 1, 0.50, 1),
+            ("D1(a)", 2, 0.10, 1),
+            ("D1(b)(i)", 2, 0.18, 1), ("D1(b)(ii)", 2, 0.26, 2), ("D1(b)(iii)", 2, 0.36, 1),
+            ("D1(c)(i)", 2, 0.50, 2), ("D1(c)(ii)", 2, 0.66, 3),
+            ("D2(a)", 3, 0.15, 2), ("D2(b)", 3, 0.30, 2), ("D2(c)", 3, 0.45, 2), ("D2(d)", 3, 0.60, 2),
+        ]
+        for (index, item) in specs.enumerated() {
+            let spec = QuestionSpec(
+                sortOrder: index,
+                questionRef: item.ref,
+                blankPageIndex: item.page,
+                anchorX: 0.14,
+                anchorY: item.y,
+                questionText: "Question \(item.ref)",
+                markingCriteria: "Award per the scheme.",
+                modelAnswer: "",
+                maxMark: item.max
+            )
+            spec.assignment = assignment
+            assignment.questionSpecs.append(spec)
+        }
+    }
+
+    /// One drawn area per demo question, so question-by-question mode has a
+    /// complete layout without anyone drawing it first.
+    private static func seedCrops(into assignment: Assignment) {
+        let specs = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
+        var crops: [QuestionCrop] = []
+        for (index, spec) in specs.enumerated() {
+            // Same readable height as a framed band, question in the middle.
+            let top = max(spec.anchorY - 0.06, 0.01)
+            let bottom = min(top + 0.19, 0.99)
+            crops.append(QuestionCrop(
+                questionRefs: [spec.questionRef],
+                segments: [CropSegment(
+                    pageIndex: spec.blankPageIndex,
+                    x: 0.10,
+                    y: top,
+                    width: 0.80,
+                    height: max(bottom - top, 0.10)
+                )],
+                sortOrder: index
+            ))
+        }
+        assignment.crops = crops
     }
 
     /// Review-back rectangles over seeded answers, so the assignment screen's

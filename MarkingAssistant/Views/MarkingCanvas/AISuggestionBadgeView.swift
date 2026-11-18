@@ -359,10 +359,20 @@ struct MarkInkView: View {
 
         return Group {
             if compact {
-                VStack(alignment: .trailing, spacing: 4) {
-                    score
-                    quickButtons
-                }
+                // The card header already carries the score; the page mark is
+                // only the decision. Keeping it to two small buttons is what
+                // lets it sit clear of the score box in a short crop. The row
+                // itself stays tappable (and addressable) so opening the
+                // accept/reject card still works.
+                quickButtons
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        SpatialTapGesture(coordinateSpace: .global)
+                            .onEnded { value in onTap?(value.location) }
+                    )
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Review \(result.questionRef), AI suggests \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))")
+                    .accessibilityIdentifier(identifier)
             } else {
                 HStack(spacing: 12) {
                     score
@@ -381,9 +391,9 @@ struct MarkInkView: View {
                 // AI's reasoning is visible too).
                 Button(action: onQuickAccept) {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 15, weight: .black))
+                        .font(.system(size: compact ? 12 : 15, weight: .black))
                         .foregroundStyle(MAColor.onPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: compact ? 30 : 36, height: compact ? 30 : 36)
                         .background(MAInk.pen, in: Circle())
                         .contentShape(Circle())
                 }
@@ -399,9 +409,9 @@ struct MarkInkView: View {
                     // question for the teacher's own ink.
                     Button(action: onQuickReject) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: compact ? 11 : 14, weight: .bold))
                             .foregroundStyle(MAColor.onErrorContainer)
-                            .frame(width: 36, height: 36)
+                            .frame(width: compact ? 30 : 36, height: compact ? 30 : 36)
                             .background(MAColor.errorContainer, in: Circle())
                             .contentShape(Circle())
                     }
@@ -426,8 +436,10 @@ struct MarkInkView: View {
         return VStack(alignment: .leading, spacing: 3) {
             Text(awaitingMark
                  ? "– / \(Format.mark(result.maxMark))"
-                 : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
-                .font(compact ? .maScore(18) : .maScore(27))
+                 : compact
+                   ? "\(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))"
+                   : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
+                .font(compact ? .maScore(15) : .maScore(27))
                 .monospacedDigit()
                 // No tick, no cross: the colour of the score says how it went —
                 // green at full marks, red with marks, grey at zero.
@@ -444,7 +456,7 @@ struct MarkInkView: View {
                     .opacity(confirmed ? 1 : 0.85)
             }
         }
-        .padding(compact ? 6 : 10)
+        .padding(compact ? 4 : 10)
         .contentShape(Rectangle())
         // A settled mark stays tappable: reopening it offers the opposite
         // decision (confirmed → rejected, rejected → the AI's mark back).
