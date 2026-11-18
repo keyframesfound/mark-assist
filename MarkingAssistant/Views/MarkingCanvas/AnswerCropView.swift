@@ -57,7 +57,22 @@ struct AnswerCropView: View {
     /// Right margin when the page's lines leave room for a box there, left
     /// otherwise. The mark follows the same side so the two never collide.
     private var margin: ScoreBox.Margin {
-        ScoreBox.preferredMargin(blocks: pageBlocks, band: band)
+        // Crop by crop, the right edge is the teacher's marking column.
+        ScoreBox.preferredMargin(
+            blocks: pageBlocks,
+            band: band,
+            preferRight: true,
+            anchorRange: scoreAnchorRange
+        )
+    }
+
+    /// The rows the answers and their boxes actually occupy. Headings and
+    /// "(3 marks)" sit well above them and must not push the boxes left.
+    private var scoreAnchorRange: ClosedRange<Double>? {
+        let anchors = results.map(\.anchorY)
+        guard let low = anchors.min(), let high = anchors.max() else { return nil }
+        let pad = Double(ScoreBox.height) * 1.5
+        return (low - pad)...(high + pad)
     }
 
     var body: some View {
@@ -88,10 +103,17 @@ struct AnswerCropView: View {
         // box settles that question; ink anywhere else in the crop is
         // annotation. The margin is chosen per page: right where the page
         // leaves room there, left when it does not.
+        let boxWidth = ScoreBox.widthForMargin(
+            blocks: pageBlocks,
+            band: band,
+            margin: margin,
+            anchorRange: scoreAnchorRange
+        )
         let scoreBoxes = ScoreBox.placements(
             for: results.map { (questionRef: $0.questionRef, anchorY: $0.anchorY) },
             band: band,
-            margin: margin
+            margin: margin,
+            width: boxWidth
         )
         func result(_ ref: String) -> QuestionResult? {
             results.first { $0.questionRef == ref }

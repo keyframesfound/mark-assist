@@ -53,6 +53,37 @@ struct CropBand: Equatable, Hashable {
 }
 
 extension CropBand {
+    /// Grows the band until `boxCount` full-size score boxes fit in the
+    /// margin without touching. The teacher's crop decides *what* the card is
+    /// about; this only makes the card tall enough to show every mark box,
+    /// extending downwards first and back towards the top when the crop sits
+    /// at the bottom of the page.
+    func expandedToFit(boxCount: Int) -> CropBand {
+        let needed = Double(ScoreBox.requiredBandHeight(for: boxCount))
+        guard needed > height + 0.0001 else { return self }
+
+        var top = self.top
+        var bottom = self.bottom
+        var remaining = needed - height
+
+        let down = min(1 - bottom, remaining)
+        bottom += down
+        remaining -= down
+
+        if remaining > 0.0001 {
+            let up = min(top, remaining)
+            top -= up
+            remaining -= up
+        }
+        if remaining > 0.0001 {
+            // The page itself is shorter than the stack: show all of it and
+            // let `placements` thin the boxes rather than overlap them.
+            top = 0
+            bottom = 1
+        }
+        return CropBand(top: top, bottom: bottom, sawLabel: sawLabel)
+    }
+
     /// Maps a rectangle drawn on a crop — in the card's points — into this
     /// band's slice of the page, normalized 0–1.
     ///

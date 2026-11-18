@@ -104,6 +104,11 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
     /// not look like another score.
     private var isResetting = false
     private var settleWorkItem: DispatchWorkItem?
+    /// One box writes at a time. Scribble streams into whichever field is
+    /// first responder, so a teacher moving straight from one box to the next
+    /// has to hand focus over explicitly — otherwise the second box's strokes
+    /// are read by the first field, rejected as outside its bounds, and lost.
+    private static weak var activeField: ScribbleTextField?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -137,12 +142,26 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
     }
 
     func scribbleInteraction(_ interaction: UIScribbleInteraction, willBeginAt location: CGPoint) {
+        if let active = Self.activeField, active !== self {
+            active.commitPendingScore()
+            active.resignFirstResponder()
+        }
+        Self.activeField = self
         // Scribble writes into the focused field; with no keyboard attached,
         // focusing is silent.
         becomeFirstResponder()
     }
 
     func scribbleInteractionDidFinishWriting(_ interaction: UIScribbleInteraction) {
+        settleWorkItem?.cancel()
+        settle()
+        if Self.activeField === self { Self.activeField = nil }
+        // Let go of the responder so the next box can take the Pencil without
+        // waiting for this one's session to time out.
+        resignFirstResponder()
+    }
+
+    private func commitPendingScore() {
         settleWorkItem?.cancel()
         settle()
     }

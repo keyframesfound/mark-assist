@@ -385,13 +385,17 @@ struct QuestionFeedView: View {
             return segments.compactMap { segment in
                 guard let page = student.pages.first(where: { $0.pageIndex == segment.pageIndex })
                 else { return nil }
-                let band = segment.band
                 let isFirst = segment.pageIndex == segments.first?.pageIndex
                 let results = student.results.filter { result in
                     guard section.refs.contains(result.questionRef) else { return false }
                     if result.pageIndex == page.pageIndex { return true }
                     return isFirst && orphanRefs.contains(result.questionRef)
                 }
+                // Every mark this slice decides needs its own box down the
+                // margin. A three-question crop is often shorter than three
+                // boxes, so the slice grows to fit them instead of squeezing
+                // the boxes into each other.
+                let band = segment.band.expandedToFit(boxCount: results.count)
                 let blocks = pageBlocks[pageKey(student, page.pageIndex)] ?? []
                 let bookmarks = student.bookmarks.filter {
                     $0.pageIndex == page.pageIndex

@@ -20,9 +20,23 @@ struct ScoreBox: Equatable {
     /// target for a single digit, and 0.058 of the height clears the spacing
     /// between neighbouring questions on a typical worksheet.
     static let width: CGFloat = 0.105
+    /// The narrowest a box may get when it has to share the margin with
+    /// printed text. Still comfortably writable on a card.
+    static let minWidth: CGFloat = 0.06
     static let height: CGFloat = 0.058
+    /// Vertical breathing room between two boxes in one margin.
+    static let gap: CGFloat = 0.008
     /// Distance kept from the page edge the box hugs.
     static let leadingInset: CGFloat = 0.014
+
+    /// The page fraction a crop needs to show `count` full-size boxes with
+    /// their gaps and a little breathing room at each end.
+    static func requiredBandHeight(for count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * height
+            + gap * CGFloat(max(count - 1, 0))
+            + gap
+    }
 
     /// Which margin a page's marks and score boxes should use.
     enum Margin: Equatable {
@@ -37,27 +51,77 @@ struct ScoreBox: Equatable {
     ///
     /// `blocks` are the page's OCR lines; pass the band's lines in a crop so
     /// only the part of the page on screen counts.
-    static func preferredMargin(blocks: [OCRTextBlock], band: CropBand? = nil) -> Margin {
-        let lines: [OCRTextBlock]
-        if let band {
-            lines = blocks.filter { block in
-                let middle = block.y + block.height / 2
-                return middle >= band.top && middle <= band.bottom
-            }
-        } else {
-            lines = blocks
-        }
+    static func preferredMargin(
+        blocks: [OCRTextBlock],
+        band: CropBand? = nil,
+        preferRight: Bool = false,
+        anchorRange: ClosedRange<Double>? = nil
+    ) -> Margin {
+        let lines = visibleLines(blocks, band: band, anchorRange: anchorRange)
         guard !lines.isEmpty else { return .right }
 
-        let need = width + leadingInset + 0.012
         let textRight = lines.map { $0.x + $0.width }.max() ?? 1
         let textLeft = lines.map(\.x).min() ?? 0
         let rightSpace = 1 - textRight
         let leftSpace = textLeft
 
+        // The crop feed is right-handed: the teacher marks down the right
+        // edge even when the page's printed lines run close to it. The box
+        // narrows to whatever strip is free instead of moving left.
+        if preferRight {
+            let minimal = minWidth + leadingInset
+            if rightSpace >= minimal { return .right }
+            if leftSpace >= minimal { return .left }
+            return rightSpace >= leftSpace ? .right : .left
+        }
+
+        let need = width + leadingInset + 0.012
         if rightSpace >= need { return .right }
         if leftSpace >= need { return .left }
         return rightSpace >= leftSpace ? .right : .left
+    }
+
+    /// The width the boxes can use in `margin` without covering the printed
+    /// lines visible in the band. Right margins take the free strip; a narrow
+    /// strip produces a narrower box rather than a box on the wrong side.
+    static func widthForMargin(
+        blocks: [OCRTextBlock],
+        band: CropBand? = nil,
+        margin: Margin,
+        anchorRange: ClosedRange<Double>? = nil
+    ) -> CGFloat {
+        let lines = visibleLines(blocks, band: band, anchorRange: anchorRange)
+        guard !lines.isEmpty else { return width }
+
+        let free: CGFloat
+        switch margin {
+        case .right:
+            let textRight = lines.map { $0.x + $0.width }.max() ?? 1
+            free = 1 - textRight
+        case .left:
+            free = lines.map(\.x).min() ?? 0
+        }
+        let usable = free - leadingInset - 0.004
+        return min(width, max(usable, minWidth))
+    }
+
+    /// The printed lines that can actually collide with the score boxes.
+    ///
+    /// The band alone is too broad: a crop that starts at a section heading
+    /// sees "(3 marks)" in the top-right corner, decides the right margin is
+    /// occupied, and moves every box to the left. `anchorRange` narrows the
+    /// comparison to the rows the answers and boxes live on.
+    private static func visibleLines(
+        _ blocks: [OCRTextBlock],
+        band: CropBand?,
+        anchorRange: ClosedRange<Double>? = nil
+    ) -> [OCRTextBlock] {
+        blocks.filter { block in
+            let middle = block.y + block.height / 2
+            if let band, !(middle >= band.top && middle <= band.bottom) { return false }
+            if let anchorRange, !anchorRange.contains(middle) { return false }
+            return true
+        }
     }
 
     /// Where a question's box sits: hard against the chosen margin, level with
@@ -70,7 +134,8 @@ struct ScoreBox: Equatable {
         for questionRef: String,
         anchorY: Double,
         band: CropBand? = nil,
-        margin: Margin = .right
+        margin: Margin = .right,
+        width: CGFloat = ScoreBox.width
     ) -> ScoreBox {
         let x = margin == .right ? 1 - leadingInset - width : leadingInset
         var y = min(max(CGFloat(anchorY) - height / 2, 0.006), 0.994 - height)
@@ -92,15 +157,22 @@ struct ScoreBox: Equatable {
     static func placements(
         for questions: [(questionRef: String, anchorY: Double)],
         band: CropBand? = nil,
-        margin: Margin = .right
+        margin: Margin = .right,
+        width: CGFloat = ScoreBox.width
     ) -> [ScoreBox] {
         guard !questions.isEmpty else { return [] }
-        let gap: CGFloat = 0.008
+        let gap = ScoreBox.gap
         let topLimit = band.map { CGFloat($0.top) + 0.004 } ?? 0.006
         let bottomLimit = band.map { CGFloat($0.bottom) - 0.004 } ?? 0.994
 
         var boxes = questions.map {
-            placement(for: $0.questionRef, anchorY: $0.anchorY, band: band, margin: margin)
+            placement(
+                for: $0.questionRef,
+                anchorY: $0.anchorY,
+                band: band,
+                margin: margin,
+                width: width
+            )
         }
         let order = questions.indices.sorted { questions[$0].anchorY < questions[$1].anchorY }
 
@@ -111,8 +183,12 @@ struct ScoreBox: Equatable {
         // box keeps its own row.
         let available = max(bottomLimit - topLimit, height)
         let needed = height * CGFloat(order.count) + gap * CGFloat(max(order.count - 1, 0))
+        // Never let the fallback collapse two boxes onto each other. If the
+        // band really cannot hold full-size boxes, the boxes get thinner —
+        // but they stay in their own rows. The question feed extends the band
+        // before this is needed, so this is the last-resort branch.
         let boxHeight: CGFloat = needed > available
-            ? max((available - gap * CGFloat(max(order.count - 1, 0))) / CGFloat(order.count), 0.024)
+            ? max((available - gap * CGFloat(max(order.count - 1, 0))) / CGFloat(order.count), 0.001)
             : height
         for index in boxes.indices {
             boxes[index].rect.size.height = boxHeight
@@ -159,7 +235,7 @@ struct ScoreBox: Equatable {
             return contains(CGPoint(x: inkRect.midX, y: inkRect.midY))
         }
         let reach = rect.insetBy(
-            dx: -ScoreBox.width * 0.45,
+            dx: -rect.width * 0.45,
             dy: -ScoreBox.height * 0.25
         )
         return reach.intersects(inkRect)
@@ -168,7 +244,7 @@ struct ScoreBox: Equatable {
     /// The drawn box, grown by the same tolerance `contains` uses.
     var tolerated: CGRect {
         rect.insetBy(
-            dx: -ScoreBox.width * 0.16,
+            dx: -rect.width * 0.16,
             dy: -ScoreBox.height * 0.22
         )
     }
