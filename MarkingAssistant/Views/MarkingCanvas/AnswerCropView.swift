@@ -33,6 +33,8 @@ struct AnswerCropView: View {
     let onTickInkChanged: ([CGPoint], Set<String>) -> Void
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
+    /// A score box was tapped — open this mark's reasoning in the sidebar.
+    let onShowReasoning: (QuestionResult) -> Void
     let onDragCommit: () -> Void
     /// A highlight was dragged out over the crop — the rect is page-normalized.
     let onCreateBookmark: (CGRect) -> Void
@@ -52,6 +54,21 @@ struct AnswerCropView: View {
 
     private var bookmarkMode: Bool {
         controller.isBookmarkToolActive
+    }
+
+    /// True while the score boxes are writing surfaces rather than page ink.
+    private var scoreBoxesInteractive: Bool {
+        !controller.isPanMode
+            && !controller.isBookmarkToolActive
+            && controller.selectedTool != .eraser
+    }
+
+    /// A tap target is only needed when no Scribble field covers the box.
+    /// The eraser is deliberately excluded: its strokes belong to the page,
+    /// including a score already written in a box.
+    private var showsScoreBoxTaps: Bool {
+        guard controller.selectedTool != .eraser else { return false }
+        return !scoreBoxesInteractive || !ScoreScribbleBox.isScribbleAvailable
     }
 
     /// Right margin when the page's lines leave room for a box there, left
@@ -150,24 +167,43 @@ struct AnswerCropView: View {
                 scoreBoxes: scoreBoxes
             )
 
+            // A tap target for the times the Scribble field is not mounted —
+            // pan mode, the eraser, the simulator, or a device with Scribble
+            // unavailable. It sits under the field, so handwriting still
+            // reaches the field when it exists.
+            if showsScoreBoxTaps {
+                ForEach(scoreBoxes, id: \.questionRef) { box in
+                    if let owner = result(box.questionRef) {
+                        ScoreBoxTapTarget(
+                            box: box,
+                            pageWidth: width,
+                            pageHeight: pageHeight,
+                            pageOffsetY: -CGFloat(band.top) * pageHeight,
+                            onTap: { onShowReasoning(owner) }
+                        )
+                    }
+                }
+            }
+
             // Scribble lives on each box: the score is read as text the moment
             // the pen lifts, with no recognition wait at all.
-            if !controller.isPanMode,
-               !controller.isBookmarkToolActive,
-               controller.selectedTool != .eraser {
+            if scoreBoxesInteractive {
                 ForEach(scoreBoxes, id: \.questionRef) { box in
-                    ScoreScribbleBox(
-                        box: box,
-                        maxMark: result(box.questionRef)?.maxMark ?? 0,
-                        pageOffsetY: -CGFloat(band.top) * pageHeight,
-                        pageWidth: width,
-                        pageHeight: pageHeight,
-                        // The field belongs to this box, so the mark is this
-                        // box's — no guessing from where the ink ended up.
-                        onScore: { value in
-                            onWrittenMark(box.questionRef, value)
-                        }
-                    )
+                    if let owner = result(box.questionRef) {
+                        ScoreScribbleBox(
+                            box: box,
+                            maxMark: owner.maxMark,
+                            pageOffsetY: -CGFloat(band.top) * pageHeight,
+                            pageWidth: width,
+                            pageHeight: pageHeight,
+                            // The field belongs to this box, so the mark is this
+                            // box's — no guessing from where the ink ended up.
+                            onScore: { value in
+                                onWrittenMark(box.questionRef, value)
+                            },
+                            onTap: { onShowReasoning(owner) }
+                        )
+                    }
                 }
             }
 

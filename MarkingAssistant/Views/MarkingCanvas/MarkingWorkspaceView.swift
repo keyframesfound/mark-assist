@@ -44,7 +44,7 @@ struct MarkingWorkspaceView: View {
     // scroll and ink modes when the tool changes.
     @StateObject private var controller = CanvasToolController()
     @State private var drawerPresented = false
-    /// Width of the right-hand reference sidebar; the drag handle changes it
+    /// Width of the left-hand reference sidebar; the drag handle changes it
     /// and the paper takes whatever is left.
     @State private var drawerWidth: CGFloat = 380
     @State private var drawerDragBase: CGFloat?
@@ -56,6 +56,9 @@ struct MarkingWorkspaceView: View {
     @State private var feedJump: FeedJump?
     /// The mark whose decision card is floating over the feed.
     @State private var decisionRequest: DecisionRequest?
+    /// The mark whose reasoning the sidebar should open and scroll to.
+    @State private var sidebarFocus: SidebarFocus?
+    @State private var sidebarFocusToken = 0
     /// Which mark a sidebar jump landed on, and the counter that flashes it.
     @State private var flashedMarkID: UUID?
     @State private var flashToken = 0
@@ -175,33 +178,22 @@ struct MarkingWorkspaceView: View {
 
     var body: some View {
         GeometryReader { geo in
-            // The canvas is sized explicitly and the drawer is pinned to the
-            // trailing edge over it. Both are anchored, so neither can be
-            // pushed past the screen edge by the other: widening the drawer
-            // used to shove its own ✕ off the right of the display.
+            // The drawer is pinned to the leading edge; the paper takes the
+            // rest. Both are anchored, so neither can be pushed past the
+            // screen edge by the other.
             let sidebarSpace = drawerPresented ? drawerWidth + Self.resizeHandleWidth : 0
             ZStack(alignment: .topLeading) {
                 // The paper and the reference sidebar share the width as
                 // siblings, not as a canvas with a panel laid on top of it.
-                // Overlaying the drawer left the page at its old width: the
-                // right of every answer sat under the panel, unreadable.
                 HStack(spacing: 0) {
-                    content
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .safeAreaInset(edge: .top) {
-                            // Both screens take ink. The feed hides the page
-                            // pager and zoom because it has neither.
-                            toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
-                        }
-
                     if drawerPresented {
-                        resizeHandle(maxWidth: geo.size.width)
                         ReferenceSidebar(
                             results: sidebarResults,
                             specs: sortedSpecs,
                             bookmarks: sidebarBookmarks,
                             schemeURL: schemeURL,
                             questionContext: feedsQuestions ? feedContext : nil,
+                            focus: sidebarFocus,
                             onJump: { result in
                                 jump(to: result)
                             },
@@ -218,9 +210,19 @@ struct MarkingWorkspaceView: View {
                         .transition(
                             reduceMotion
                                 ? .opacity
-                                : .move(edge: .trailing).combined(with: .opacity)
+                                : .move(edge: .leading).combined(with: .opacity)
                         )
+
+                        resizeHandle(maxWidth: geo.size.width)
                     }
+
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .safeAreaInset(edge: .top) {
+                            // Both screens take ink. The feed hides the page
+                            // pager and zoom because it has neither.
+                            toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
+                        }
                 }
 
                 if let decisionRequest {
@@ -505,7 +507,7 @@ struct MarkingWorkspaceView: View {
         Button {
             drawerPresented.toggle()
         } label: {
-            Image(systemName: "sidebar.right")
+            Image(systemName: "sidebar.left")
                 .font(.body.weight(.medium))
                 .foregroundStyle(drawerPresented ? MAColor.primary : MAColor.onSurfaceVariant)
                 .frame(width: 34, height: 34)
@@ -520,8 +522,8 @@ struct MarkingWorkspaceView: View {
 
     // MARK: Reference sidebar
 
-    /// Drag handle between the paper and the sidebar. Dragging left widens
-    /// the sidebar (and shrinks the paper), dragging right gives it back.
+    /// Drag handle between the sidebar and the paper. Dragging right widens
+    /// the sidebar (and shrinks the paper), dragging left gives it back.
     ///
     /// The drag itself is a UIKit pan (`ResizeHandleSurface`): a SwiftUI
     /// drag restarted its translation whenever the width change re-rendered
@@ -542,7 +544,7 @@ struct MarkingWorkspaceView: View {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
-                    drawerWidth = min(max(base - translationX, 280), ceiling)
+                    drawerWidth = min(max(base + translationX, 280), ceiling)
                 }
             },
             onEnded: { drawerDragBase = nil }
@@ -606,6 +608,7 @@ struct MarkingWorkspaceView: View {
                                 frame: frame
                             )
                         },
+                        onShowReasoning: presentReasoning,
                         onCreateBookmark: createBookmark,
                         onDeleteBookmark: deleteBookmark,
                         onMoveBookmark: commitBookmark,
@@ -641,6 +644,7 @@ struct MarkingWorkspaceView: View {
                     onEditNoteBookmark: { bookmark in
                         noteBookmark = bookmark
                     },
+                    onShowReasoning: presentReasoning,
                     onVisiblePage: { visiblePage = $0 },
                     onZoomChange: { zoomPercent = $0 }
                 )
@@ -840,6 +844,19 @@ struct MarkingWorkspaceView: View {
 
     /// A sidebar mark tap. The feed scrolls to the student's card and flashes
     /// it; the paper canvas scrolls to the mark itself and flashes the ring.
+    /// A score box was tapped: open the sidebar on that mark's reasoning.
+    /// In the feed the sidebar lists one question across the class, so the
+    /// feed first switches to the tapped box's question.
+    private func presentReasoning(for result: QuestionResult) {
+        MAHaptic.fire(.light)
+        if feedsQuestions {
+            feedRef = result.questionRef
+        }
+        drawerPresented = true
+        sidebarFocusToken += 1
+        sidebarFocus = SidebarFocus(resultID: result.id, token: sidebarFocusToken)
+    }
+
     private func jump(to result: QuestionResult) {
         if feedsQuestions {
             jumpToStudent(result.submission, markID: result.id)

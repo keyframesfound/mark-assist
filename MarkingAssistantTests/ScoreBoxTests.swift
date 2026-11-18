@@ -175,6 +175,35 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertFalse(box.intersects(elsewhere))
     }
 
+    func testInkInEachOfTwoNearbyBoxesFindsItsOwnBox() {
+        let size = ScoreBox.sizeForMargin(blocks: [], margin: .right, pageAspect: 1.4142)
+        let boxes = ScoreBox.placements(
+            for: [("1(a)", 0.300), ("1(b)", 0.320)],
+            size: size
+        )
+        let first = boxes.first { $0.questionRef == "1(a)" }!
+        let second = boxes.first { $0.questionRef == "1(b)" }!
+
+        XCTAssertEqual(
+            ScoreBox.nearest(
+                to: CGPoint(x: first.rect.midX, y: first.rect.midY),
+                in: boxes
+            )?.questionRef,
+            "1(a)"
+        )
+        XCTAssertEqual(
+            ScoreBox.nearest(
+                to: CGPoint(x: second.rect.midX, y: second.rect.midY),
+                in: boxes
+            )?.questionRef,
+            "1(b)"
+        )
+        XCTAssertNil(
+            ScoreBox.nearest(to: CGPoint(x: 0.3, y: 0.7), in: boxes),
+            "Ink written in the answer is annotation, not a score"
+        )
+    }
+
     func testNeighbouringQuestionsGetSeparateBoxes() {
         // The demo paper's questions are 0.08 of the page apart; each box must
         // stay inside its own row, or one digit could settle two questions.
@@ -294,11 +323,11 @@ final class ScoreBoxTests: XCTestCase {
         second.onScore = { secondScores.append($0) }
 
         let interaction = UIScribbleInteraction(delegate: first)
-        first.scribbleInteraction(interaction, willBeginAt: .zero)
+        first.scribbleInteractionWillBeginWriting(interaction)
         first.text = "1"
         first.sendActions(for: .editingChanged)
 
-        second.scribbleInteraction(interaction, willBeginAt: .zero)
+        second.scribbleInteractionWillBeginWriting(interaction)
 
         XCTAssertEqual(firstScores, [1], "The first box must settle before focus moves")
         XCTAssertEqual(first.text, "", "The first box is cleared after its score is taken")

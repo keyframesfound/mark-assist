@@ -33,6 +33,7 @@ struct PageZoomScroller: UIViewControllerRepresentable {
     let onDeleteBookmark: (BookmarkRect) -> Void
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
     var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
+    var onShowReasoning: (QuestionResult) -> Void = { _ in }
     let onVisiblePage: (Int) -> Void
     let onZoomChange: (Int) -> Void
 
@@ -59,7 +60,8 @@ struct PageZoomScroller: UIViewControllerRepresentable {
                 onCreateBookmark: onCreateBookmark,
                 onDeleteBookmark: onDeleteBookmark,
                 onMoveBookmark: onMoveBookmark,
-                onEditNoteBookmark: onEditNoteBookmark
+                onEditNoteBookmark: onEditNoteBookmark,
+                onShowReasoning: onShowReasoning
             ),
             pageSizes: pages.map { CGSize(width: $0.page.width, height: $0.page.height) },
             pageIndexes: pages.map { $0.page.pageIndex }
@@ -90,6 +92,7 @@ struct PageStackView: View {
     let onDeleteBookmark: (BookmarkRect) -> Void
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
     var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
+    var onShowReasoning: (QuestionResult) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -104,6 +107,7 @@ struct PageStackView: View {
                     flashToken: review.flashToken,
                     onStateChange: onStateChange,
                     onInkChanged: onInkChanged,
+                    onShowReasoning: onShowReasoning,
                     onCreateBookmark: onCreateBookmark,
                     onDeleteBookmark: onDeleteBookmark,
                     onMoveBookmark: onMoveBookmark,

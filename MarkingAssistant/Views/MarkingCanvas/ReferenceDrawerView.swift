@@ -1,11 +1,18 @@
 import PDFKit
 import SwiftUI
 
-/// The right-hand reference sidebar. Tab one jumps between the AI's marks —
+/// The left-hand reference sidebar. Tab one jumps between the AI's marks —
 /// question by question; tab two lists the teacher's review highlights with
 /// the note saying why each area was flagged; tab three shows the marking
 /// scheme PDF. A drag handle in the workspace resizes it: widen the sidebar
 /// and the paper shrinks.
+/// Asks the sidebar to open a particular mark's reasoning. The token makes
+/// tapping the same box twice re-open and re-scroll to the same row.
+struct SidebarFocus: Equatable {
+    let resultID: UUID
+    let token: Int
+}
+
 struct ReferenceSidebar: View {
     enum Tab: String, CaseIterable, Identifiable {
         case markings = "Markings"
@@ -22,6 +29,9 @@ struct ReferenceSidebar: View {
     /// Set by the question feed: the sidebar then lists one question across
     /// the class, titled by student instead of by question ref.
     var questionContext: String? = nil
+    /// A score box was tapped — open this mark's reasoning, wherever the
+    /// sidebar is scrolled.
+    var focus: SidebarFocus? = nil
     /// Jump to a question — the page it lives on, scrolled so the mark sits
     /// at the top of the viewport.
     let onJump: (QuestionResult) -> Void
@@ -31,6 +41,9 @@ struct ReferenceSidebar: View {
     @State private var tab: Tab = .markings
     /// Questions whose mark reasoning is expanded.
     @State private var expanded: Set<UUID> = []
+    /// The focus token already applied — a status refresh must not yank the
+    /// list back to the same row.
+    @State private var appliedFocusToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,7 +65,13 @@ struct ReferenceSidebar: View {
                 .strokeBorder(MAColor.outlineVariant.opacity(0.35), lineWidth: 0.5)
         }
         .padding(.vertical, 10)
-        .padding(.trailing, 10)
+        .padding(.leading, 10)
+        // A box tap always means "show the mark's reasoning", even when the
+        // teacher last left the sidebar on Highlights or Scheme. Switching
+        // here mounts the mark list; its own onAppear does the expanding.
+        .onChange(of: focus) { _, new in
+            if new != nil { tab = .markings }
+        }
     }
 
     // MARK: Header
@@ -137,6 +156,7 @@ struct ReferenceSidebar: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(24)
             } else {
+                ScrollViewReader { proxy in
                 List {
                     if let questionContext {
                         HStack(spacing: 6) {
@@ -217,9 +237,37 @@ struct ReferenceSidebar: View {
                             }
                         }
                         .padding(.vertical, 3)
+                        .id(result.id)
                     }
                 }
                 .listStyle(.plain)
+                .onAppear { applyFocus(focus, proxy: proxy) }
+                .onChange(of: focus) { _, new in applyFocus(new, proxy: proxy) }
+                .onChange(of: results.map(\.id)) { _, _ in
+                    // In the feed the focused mark only appears after the
+                    // section switches to its question.
+                    applyFocus(focus, proxy: proxy)
+                }
+                }
+            }
+        }
+    }
+
+    /// Opens the tapped mark's row and scrolls it into view. Only a new token
+    /// moves the list, so the reasoning stays put while the teacher works.
+    private func applyFocus(_ focus: SidebarFocus?, proxy: ScrollViewProxy) {
+        guard let focus,
+              focus.token != appliedFocusToken,
+              let result = results.first(where: { $0.id == focus.resultID })
+        else { return }
+        appliedFocusToken = focus.token
+        tab = .markings
+        withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+            _ = expanded.insert(result.id)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                proxy.scrollTo(result.id, anchor: .center)
             }
         }
     }

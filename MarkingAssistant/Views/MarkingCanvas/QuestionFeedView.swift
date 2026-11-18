@@ -34,6 +34,8 @@ struct QuestionFeedView: View {
     /// Fresh ink in a crop — saved and re-exported on the paper's slow clock.
     var onInkChanged: (Submission) -> Void = { _ in }
     let onRequestDecision: (QuestionResult, CGRect) -> Void
+    /// A score box was tapped — open this mark's reasoning in the sidebar.
+    var onShowReasoning: (QuestionResult) -> Void = { _ in }
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
     let onMoveBookmark: (BookmarkRect) -> Void
@@ -346,6 +348,7 @@ struct QuestionFeedView: View {
             },
             onStateChange: { onStateChange(student) },
             onRequestDecision: onRequestDecision,
+            onShowReasoning: onShowReasoning,
             onDragCommit: { onMarkMoved(student) },
             onCreateBookmark: { pageIndex, rect in
                 onCreateBookmark(student, pageIndex, rect)

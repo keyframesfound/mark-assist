@@ -529,8 +529,8 @@ final class LibraryFlowUITests: XCTestCase {
     /// Regressions for the review-paper interactions:
     /// 1. A highlight follows the finger — the page scroller must not steal
     ///    the drag and scroll the paper out from under it.
-    /// 2. A settled mark stays tappable and can be flipped back to rejected.
-    func testBookmarkDragAndSettledDecisionReopen() throws {
+    /// 2. A settled mark stays tappable and opens its reasoning.
+    func testBookmarkDragAndMarkReasoning() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
@@ -582,10 +582,11 @@ final class LibraryFlowUITests: XCTestCase {
         )
         shot(app, "14b2-sidebar-highlights")
 
-        // The divider tracks the finger: dragging it left widens the sidebar
-        // and the paper gives up the space. The handle reports its width, so
-        // the drag can be checked without guessing at layout frames (XCUITest
-        // also doesn't deliver every point of a synthesized drag).
+        // The divider tracks the finger: the sidebar is on the left now, so
+        // dragging right widens it and the paper gives up the space. The
+        // handle reports its width, so the drag can be checked without
+        // guessing at layout frames (XCUITest also doesn't deliver every
+        // point of a synthesized drag).
         let handle = app.descendants(matching: .any).matching(identifier: "referenceResizeHandle").firstMatch
         if handle.waitForExistence(timeout: 4) {
             let widthBefore = Int((handle.value as? String ?? "").prefix(while: \.isNumber)) ?? 0
@@ -595,22 +596,23 @@ final class LibraryFlowUITests: XCTestCase {
             origin.withOffset(CGVector(dx: handleFrame.midX, dy: handleFrame.midY))
                 .press(
                     forDuration: 0.1,
-                    thenDragTo: origin.withOffset(CGVector(dx: handleFrame.midX - 70, dy: handleFrame.midY)),
+                    thenDragTo: origin.withOffset(CGVector(dx: handleFrame.midX + 70, dy: handleFrame.midY)),
                     withVelocity: .slow,
                     thenHoldForDuration: 0.25
                 )
             sleep(1)
             let widthAfter = Int((handle.value as? String ?? "").prefix(while: \.isNumber)) ?? 0
             XCTAssertGreaterThan(widthAfter, widthBefore + 30,
-                                 "Dragging the divider left should widen the sidebar")
+                                 "Dragging the divider right should widen the sidebar")
             XCTAssertLessThan(widthAfter, widthBefore + 90,
                               "The sidebar should widen by roughly the drag distance, not drift")
 
             // Widening must not push the drawer's own chrome off the screen.
             let drawerClose = app.buttons["Hide reference sidebar"]
             XCTAssertTrue(drawerClose.waitForExistence(timeout: 4), "Drawer ✕ should survive the resize")
-            XCTAssertLessThanOrEqual(drawerClose.frame.maxX, app.frame.width + 1,
-                                     "The drawer ✕ should stay on screen — the sidebar overflowed")
+            XCTAssertGreaterThanOrEqual(drawerClose.frame.minX, -1,
+                                        "The drawer ✕ should stay on screen — the sidebar overflowed")
+            XCTAssertLessThanOrEqual(drawerClose.frame.maxX, app.frame.width + 1)
             shot(app, "14b2b-sidebar-resized")
         }
 
@@ -649,8 +651,9 @@ final class LibraryFlowUITests: XCTestCase {
         app.buttons["referenceToggle"].tap()
         sleep(1)
 
-        // 2. Chan Tai Man's paper is fully confirmed — tapping a settled mark
-        //    must offer the opposite decision.
+        // 2. Chan Tai Man's paper is fully confirmed — tapping a settled
+        //    mark now opens its reasoning in the sidebar. Writing is the only
+        //    way to change a score; the old accept/reject card is gone.
         app.navigationBars.buttons.element(boundBy: 0).tap()
         sleep(1)
         let chanCard = app.staticTexts["submission-Chan Tai Man"]
@@ -662,35 +665,11 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(settledBadge.waitForExistence(timeout: 10), "Confirmed mark should render as settled ink")
         settledBadge.tap()
 
-        let rejectButton = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Set to Rejected 1(a)'")).firstMatch
-        XCTAssertTrue(rejectButton.waitForExistence(timeout: 5),
-                      "Tapping a confirmed mark should offer to set it rejected")
-        shot(app, "14c-settled-bubble")
-
-        // The card carries its own ✕ — dismissing it must not decide anything.
-        let close = app.buttons["closeSettled-1(a)"]
-        XCTAssertTrue(close.waitForExistence(timeout: 4), "Settled card should have a close button")
-        close.tap()
-        sleep(1)
-        XCTAssertFalse(rejectButton.exists, "Closing the card should fold it away")
-        XCTAssertTrue(
-            app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 1(a), 2 of 2'")).firstMatch.exists,
-            "Dismissing the card must leave the decision untouched"
-        )
-
-        settledBadge.tap()
-        XCTAssertTrue(rejectButton.waitForExistence(timeout: 5), "The card should reopen")
-        rejectButton.tap()
-        sleep(1)
-
-        XCTAssertTrue(
-            app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS 'Rejected 1(a), 0 of 2'")).firstMatch
-                .waitForExistence(timeout: 6),
-            "Rejecting a settled mark should zero it on the paper"
-        )
-        shot(app, "14d-mark-rejected")
+        XCTAssertTrue(app.staticTexts["Reasoning"].waitForExistence(timeout: 6),
+                      "Tapping a settled mark should show its reasoning")
+        XCTAssertTrue(app.buttons["sidebarMark-1(a)"].exists,
+                      "The sidebar should focus the tapped mark's row")
+        shot(app, "14c-mark-reasoning")
     }
 
     /// The PDF must navigate like GoodNotes: native scrolling in scroll mode,
@@ -1617,6 +1596,50 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertLessThanOrEqual(a2.frame.maxY, a3.frame.minY + 0.5,
                                  "The last two boxes must not overlap")
         shot(app, "zz-crop-right-boxes")
+    }
+
+    /// Tapping a score box opens the sidebar on that mark's reasoning, and
+    /// the sidebar lives on the left.
+    func testTappingAScoreBoxOpensItsReasoning() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedQuiz2C"]
+        app.launch()
+        settleLaunch(app)
+
+        let folder = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-Quiz 2C").firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 40), "Quiz 2C should be seeded")
+        folder.tap()
+
+        let assignment = app.buttons["assignmentCard-Science Quiz 2C"]
+        XCTAssertTrue(assignment.waitForExistence(timeout: 20))
+        assignment.tap()
+
+        let entry = app.buttons["entry-question-A1"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'answerCard-A1-'"))
+            .firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        sleep(2)
+
+        let box = card.descendants(matching: .any)
+            .matching(identifier: "scoreBoxReasoning-A1").firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 8), "The score box should be tappable")
+        box.tap()
+
+        let tabs = app.descendants(matching: .any)
+            .matching(identifier: "referenceSidebarTabs").firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 8), "The reference sidebar should open")
+        XCTAssertLessThan(tabs.frame.midX, app.frame.midX,
+                          "The reference sidebar belongs on the left")
+        XCTAssertTrue(app.staticTexts["Reasoning"].waitForExistence(timeout: 8),
+                      "The tapped mark's reasoning should be expanded")
+        XCTAssertTrue(app.buttons["sidebarMark-A1-Aidan"].exists,
+                      "The row should belong to the tapped student's mark")
+        shot(app, "zz-score-box-reasoning")
     }
 
     /// The rail sits under the navigation bar. Opening the highlight chooser

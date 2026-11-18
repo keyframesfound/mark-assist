@@ -43,6 +43,8 @@ struct PageCompositeView: View {
     /// no longer has to re-check the whole submission's status; the paper just
     /// gets saved and re-exported on its own, slower clock.
     var onInkChanged: (Submission) -> Void = { _ in }
+    /// A score box was tapped — open this mark's reasoning in the sidebar.
+    var onShowReasoning: (QuestionResult) -> Void = { _ in }
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
@@ -129,24 +131,46 @@ struct PageCompositeView: View {
                     .allowsHitTesting(!bookmarkMode)
                 }
 
+                // A tap target for when the Scribble field is not mounted.
+                // It sits under the field, so handwriting still reaches the
+                // field when it exists.
+                if showsScoreBoxTaps {
+                    ForEach(scoreBoxes.indices, id: \.self) { index in
+                        let box = scoreBoxes[index]
+                        if let owner = pageResults.first(where: {
+                            $0.questionRef == box.questionRef
+                        }) {
+                            ScoreBoxTapTarget(
+                                box: box,
+                                pageWidth: width,
+                                pageHeight: height,
+                                onTap: { onShowReasoning(owner) }
+                            )
+                        }
+                    }
+                }
+
                 // The system handwriting recogniser is attached to the box
                 // itself: write the score there and it is read as text the
                 // instant the pen lifts. Ink anywhere else stays ink and goes
                 // to the stroke reader, which is the fallback.
-                if !controller.isPanMode,
-                   !controller.isBookmarkToolActive,
-                   controller.selectedTool != .eraser {
+                if scoreBoxesInteractive {
                     ForEach(scoreBoxes.indices, id: \.self) { index in
                         let box = scoreBoxes[index]
-                        ScoreScribbleBox(
-                            box: box,
-                            maxMark: maxMark(for: box.questionRef),
-                            pageWidth: width,
-                            pageHeight: height,
-                            onScore: { value in
-                                applyWrittenMark(value, to: box.questionRef)
-                            }
-                        )
+                        if let owner = pageResults.first(where: {
+                            $0.questionRef == box.questionRef
+                        }) {
+                            ScoreScribbleBox(
+                                box: box,
+                                maxMark: owner.maxMark,
+                                pageWidth: width,
+                                pageHeight: height,
+                                onScore: { value in
+                                    applyWrittenMark(value, to: box.questionRef)
+                                },
+                                onTap: { onShowReasoning(owner) }
+                            )
+                        }
                     }
                 }
 
@@ -222,6 +246,21 @@ struct PageCompositeView: View {
     /// Highlights accept touches only while the highlight tool is in Edit.
     private var bookmarkEditing: Bool {
         bookmarkMode && controller.isBookmarkEditing
+    }
+
+    /// True while the score boxes are writing surfaces rather than page ink.
+    private var scoreBoxesInteractive: Bool {
+        !controller.isPanMode
+            && !controller.isBookmarkToolActive
+            && controller.selectedTool != .eraser
+    }
+
+    /// A tap target is only needed when no Scribble field covers the box.
+    /// The eraser is deliberately excluded: its strokes belong to the page,
+    /// including a score already written in a box.
+    private var showsScoreBoxTaps: Bool {
+        guard controller.selectedTool != .eraser else { return false }
+        return !scoreBoxesInteractive || !ScoreScribbleBox.isScribbleAvailable
     }
 
     // MARK: Score boxes

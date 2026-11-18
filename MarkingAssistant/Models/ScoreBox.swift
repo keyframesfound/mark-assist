@@ -235,6 +235,30 @@ struct ScoreBox: Equatable {
         return boxes
     }
 
+    /// The box a mark whose ink is centred on `center` belongs to.
+    ///
+    /// Two boxes are often closer than a hurried digit is tall, so the
+    /// nearest box within a generous reach wins. This is what keeps a quick
+    /// `1` in the first box and `2` in the second from being read as one
+    /// number spanning both.
+    static func nearest(to center: CGPoint, in boxes: [ScoreBox]) -> ScoreBox? {
+        var best: (box: ScoreBox, distance: CGFloat)?
+        for box in boxes {
+            let reach = box.rect.insetBy(
+                dx: -box.rect.width * 0.5,
+                dy: -box.rect.height * 0.5
+            )
+            guard reach.contains(center) else { continue }
+            let dx = max(max(box.rect.minX - center.x, 0), center.x - box.rect.maxX)
+            let dy = max(max(box.rect.minY - center.y, 0), center.y - box.rect.maxY)
+            let distance = hypot(dx, dy)
+            if best == nil || distance < best!.distance {
+                best = (box, distance)
+            }
+        }
+        return best?.box
+    }
+
     /// True when ink centred on `point` was written in this box.
     ///
     /// The tolerance is a hair wider than the drawn box: a digit hurried onto

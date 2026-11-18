@@ -20,6 +20,8 @@ struct ScoreScribbleBox: View {
     let pageWidth: CGFloat
     let pageHeight: CGFloat
     let onScore: (Double) -> Void
+    /// A tap (not a stroke) asks the workspace to show this mark's reasoning.
+    var onTap: () -> Void = {}
     /// The pencil path, in page-normalized coordinates, as the teacher drew it.
     /// Scribble consumes the strokes it reads, so the ink is captured beside it
     /// and committed to the page — the score is typed *and* the working stays
@@ -34,16 +36,19 @@ struct ScoreScribbleBox: View {
     /// Pencil — otherwise the field would sit over the box and swallow the
     /// handwriting that the ink reader still handles. `-forceScribble` is the
     /// escape hatch for checking it on a device whose settings disagree.
-    private var scribbleAvailable: Bool {
+    static var isScribbleAvailable: Bool {
         UIScribbleInteraction.isPencilInputExpected
             || ProcessInfo.processInfo.arguments.contains("-forceScribble")
     }
+
+    private var scribbleAvailable: Bool { Self.isScribbleAvailable }
 
     var body: some View {
         if isActive, scribbleAvailable {
             ScoreScribbleField(
                 maxMark: maxMark,
                 onScore: onScore,
+                onTap: onTap,
                 onStroke: { lines in onStroke(normalized(lines)) }
             )
                 .frame(width: frame.width, height: frame.height)
@@ -72,12 +77,14 @@ struct ScoreScribbleBox: View {
 private struct ScoreScribbleField: UIViewRepresentable {
     let maxMark: Double
     let onScore: (Double) -> Void
+    let onTap: () -> Void
     let onStroke: ([[CGPoint]]) -> Void
 
     func makeUIView(context: Context) -> ScribbleTextField {
         let field = ScribbleTextField()
         field.maxMark = maxMark
         field.onScore = onScore
+        field.onTap = onTap
         field.onStroke = onStroke
         return field
     }
@@ -85,15 +92,18 @@ private struct ScoreScribbleField: UIViewRepresentable {
     func updateUIView(_ field: ScribbleTextField, context: Context) {
         field.maxMark = maxMark
         field.onScore = onScore
+        field.onTap = onTap
         field.onStroke = onStroke
     }
 }
 
 /// A text field that exists only to host Scribble: no text, no caret, no
 /// keyboard, no visible chrome.
-final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
+final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
     var maxMark: Double = 0
     var onScore: (Double) -> Void = { _ in }
+    /// A tap on the box, distinct from a handwriting stroke.
+    var onTap: () -> Void = {}
     /// The recognised number, drawn back into the box as ink after Scribble
     /// commits its text. Scribble replaces the glyph it drew with the text;
     /// this is how the number stays on the paper.
@@ -129,6 +139,14 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
         textContentType = .none
         addInteraction(UIScribbleInteraction(delegate: self))
         addTarget(self, action: #selector(textChanged), for: .editingChanged)
+        // Tapping opens the reasoning sidebar. The recogniser must not cancel
+        // the field's own handling or Scribble's handwriting session.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
     }
 
     required init?(coder: NSCoder) {
@@ -141,14 +159,27 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
         bounds.contains(location)
     }
 
-    func scribbleInteraction(_ interaction: UIScribbleInteraction, willBeginAt location: CGPoint) {
+    /// The real Scribble delegate callback. (`willBeginAt:` is not part of
+    /// `UIScribbleInteractionDelegate`; implementing that selector did
+    /// nothing, so the first box kept the writing session and the next box's
+    /// number was lost.)
+    ///
+    /// Scribble focuses the target text input itself as soon as writing
+    /// begins, so this deliberately does not resign or focus anything: doing
+    /// that cancelled the previous box's transcription before its text had
+    /// arrived. It only commits any text the previous box already received.
+    func scribbleInteractionWillBeginWriting(_ interaction: UIScribbleInteraction) {
         if let active = Self.activeField, active !== self {
+            // Give the box the teacher just left its last word before the
+            // Pencil belongs to this one.
             active.commitPendingScore()
             active.resignFirstResponder()
         }
         Self.activeField = self
-        // Scribble writes into the focused field; with no keyboard attached,
-        // focusing is silent.
+        // Scribble normally focuses the target input itself, but with one
+        // transparent field per box the previous field can keep the session.
+        // Focusing here is what makes the next box's number its own; without
+        // it both digits landed in the first box and only one mark survived.
         becomeFirstResponder()
     }
 
@@ -156,14 +187,22 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
         settleWorkItem?.cancel()
         settle()
         if Self.activeField === self { Self.activeField = nil }
-        // Let go of the responder so the next box can take the Pencil without
-        // waiting for this one's session to time out.
-        resignFirstResponder()
     }
 
     private func commitPendingScore() {
         settleWorkItem?.cancel()
         settle()
+    }
+
+    @objc private func handleTap() {
+        onTap()
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        true
     }
 
     // MARK: Reading

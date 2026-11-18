@@ -40,6 +40,7 @@ struct StudentAnswerCard: View {
     let onTickInkChanged: ([CGPoint], Set<String>) -> Void
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
+    var onShowReasoning: (QuestionResult) -> Void = { _ in }
     let onDragCommit: () -> Void
     /// A highlight was dragged out over a slice — the page index and the
     /// page-normalized rect.
@@ -76,6 +77,7 @@ struct StudentAnswerCard: View {
                         onTickInkChanged: onTickInkChanged,
                         onStateChange: onStateChange,
                         onRequestDecision: onRequestDecision,
+                        onShowReasoning: onShowReasoning,
                         onDragCommit: onDragCommit,
                         onCreateBookmark: { rect in
                             onCreateBookmark(slice.page.pageIndex, rect)

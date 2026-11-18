@@ -850,34 +850,31 @@ struct CanvasPageView: UIViewRepresentable {
                     self.scheduleNumberEvaluation(penLifted: penLifted, attempt: attempt + 1)
                     return
                 }
-                let strokes = numberStrokes
-                guard !strokes.isEmpty else { return }
-                NSLog("MARK-NUMBER-EVAL strokes=%d", strokes.count)
+                // A quick teacher writes box A and then box B before the
+                // first number has even been read. Keeping one flat buffer
+                // made those two digits a single number: OCR saw "12" and
+                // settled only one box. Group the buffer by the box each
+                // stroke belongs to and read every box on its own.
+                let groups = self.numberGroups(numberStrokes, in: canvas)
                 let bounds = canvas.bounds.size
-                let ink = self.inkRect(strokes)
-                // A score is read wherever the teacher wrote it beside the
-                // answer. The red box used to be a hard gate, which is why a
-                // number written under the answer — the natural place — was
-                // ignored entirely. Ink inside a box still names its question
-                // by the box; ink written across the row is placed by where it
-                // sits.
-                let reported = self.scoreBoxes.first { $0.intersects(ink) }
-                    .map { CGPoint(x: $0.rect.midX, y: $0.rect.midY) }
-                    ?? CGPoint(x: ink.midX, y: ink.midY)
+                numberStrokes.removeAll()
+                guard !groups.isEmpty else { return }
+                NSLog("MARK-NUMBER-EVAL groups=%d", groups.count)
                 Task { [weak self] in
-                    let read = await WrittenMarkRecognizer.recognize(strokes)
-                    NSLog("MARK-NUMBER-RESULT %@", read.map { "\($0.mark)" } ?? "nil")
-                    guard let candidate = read else { return }
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        // More ink arrived while recognizing — a longer
-                        // number is being written; the next quiet period
-                        // re-reads it whole.
-                        guard self.numberStrokes == strokes else { return }
-                        self.numberStrokes.removeAll()
-                        self.settledStrokeCount = canvas.drawing.strokes.count
-                        NSLog("MARK-WRITTEN value=%.0f", candidate.mark)
-                        self.onWrittenMark(candidate.mark, reported, bounds)
+                    for (box, strokes) in groups {
+                        let read = await WrittenMarkRecognizer.recognize(strokes)
+                        NSLog("MARK-NUMBER-RESULT %@ %@", box.questionRef,
+                              read.map { "\($0.mark)" } ?? "nil")
+                        guard let candidate = read else { continue }
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            NSLog("MARK-WRITTEN %@ value=%.0f", box.questionRef, candidate.mark)
+                            self.onWrittenMark(
+                                candidate.mark,
+                                CGPoint(x: box.rect.midX, y: box.rect.midY),
+                                bounds
+                            )
+                        }
                     }
                 }
             }
@@ -887,19 +884,37 @@ struct CanvasPageView: UIViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
         }
 
-        /// The buffered ink's footprint as a page-normalized rect.
-        private func inkRect(_ strokes: [[CGPoint]]) -> CGRect {
-            let all = strokes.flatMap { $0 }
-            guard let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
-                  let minY = all.map(\.y).min(), let maxY = all.map(\.y).max(),
-                  let canvas else { return .zero }
+        /// Splits buffered strokes by the score box each one was written in.
+        /// A stroke with no box nearby is annotation, not a mark, and is
+        /// dropped rather than letting it contaminate a real digit.
+        private func numberGroups(
+            _ strokes: [[CGPoint]],
+            in canvas: PKCanvasView
+        ) -> [(ScoreBox, [[CGPoint]])] {
+            guard !scoreBoxes.isEmpty else { return [] }
             let size = canvas.bounds.size
-            return CGRect(
-                x: minX / max(size.width, 1),
-                y: minY / max(size.height, 1),
-                width: (maxX - minX) / max(size.width, 1),
-                height: (maxY - minY) / max(size.height, 1)
+            guard size.width > 1, size.height > 1 else { return [] }
+            var groups: [String: (ScoreBox, [[CGPoint]])] = [:]
+            for stroke in strokes {
+                guard let box = box(for: stroke, pageSize: size) else { continue }
+                if groups[box.questionRef] == nil {
+                    groups[box.questionRef] = (box, [])
+                }
+                groups[box.questionRef]?.1.append(stroke)
+            }
+            return groups.values.sorted { $0.0.rect.minY < $1.0.rect.minY }
+        }
+
+        private func box(for stroke: [CGPoint], pageSize: CGSize) -> ScoreBox? {
+            guard let minX = stroke.map(\.x).min(),
+                  let maxX = stroke.map(\.x).max(),
+                  let minY = stroke.map(\.y).min(),
+                  let maxY = stroke.map(\.y).max() else { return nil }
+            let center = CGPoint(
+                x: ((minX + maxX) / 2) / pageSize.width,
+                y: ((minY + maxY) / 2) / pageSize.height
             )
+            return ScoreBox.nearest(to: center, in: scoreBoxes)
         }
     }
 }
