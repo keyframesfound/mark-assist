@@ -177,10 +177,15 @@ struct AISuggestionBadgeView: View {
     private var x: CGFloat {
         let anchor = CGFloat(result.anchorX) * pageWidth
         let half = max(halfWidth, 40)
-        // In a crop the mark never floats over the answer. It is parked in
-        // the page's right margin — the blank strip every worksheet keeps
-        // between its last printed word and the page edge.
+        // In a crop the mark never floats over the answer. It sits in the
+        // page's margin, immediately beside its own score box — never on top
+        // of it, which is where the box's number lives.
         if compact, !isExpanded {
+            if let scoreBoxRect {
+                let boxLeft = CGFloat(scoreBoxRect.minX) * pageWidth
+                let room = boxLeft - half - 6
+                if room >= half + 2 { return room }
+            }
             return margin == .right
                 ? max(pageWidth - half - 8, half + 4)
                 : min(half + 8, pageWidth - half - 4)
@@ -196,25 +201,15 @@ struct AISuggestionBadgeView: View {
         // ink fully in frame however close the answer sits to the edge.
         if visibleHeight > 0 {
             let half = min(34, visibleHeight / 2)
-            // The score box owns the answer's row; the mark stacks just above
-            // it (or just below when there is no room) in the same margin.
+            // The mark is level with its own score box, so the row reads
+            // "answer … [✓ ✕] [ 1/1 ]" whatever the crop's height.
             if compact, !isExpanded, let scoreBoxRect {
-                let boxTop = (CGFloat(scoreBoxRect.minY) - CGFloat(cropTop)) * pageHeight
-                let boxBottom = (CGFloat(scoreBoxRect.maxY) - CGFloat(cropTop)) * pageHeight
-                let badgeHalf = max(contentHeight / 2, half)
-                // Below the box when the card has room, otherwise above it.
-                // The gap is real, not a nudge: the two never share pixels.
-                let below = boxBottom + 8 + badgeHalf
-                if below + badgeHalf <= visibleHeight - 4 {
-                    return below
-                }
-                let above = boxTop - 8 - badgeHalf
-                if above - badgeHalf >= 4 {
-                    return above
-                }
-                // A card too short for either slot: keep the mark at the top of
-                // the crop rather than dropping it inside the score box.
-                return min(max(above, badgeHalf), max(visibleHeight - badgeHalf, badgeHalf))
+                let centre = (CGFloat(scoreBoxRect.midY) - CGFloat(cropTop)) * pageHeight
+                let badgeHalf = max(contentHeight / 2, 18)
+                return min(
+                    max(centre, badgeHalf + 2),
+                    max(visibleHeight - badgeHalf - 2, badgeHalf + 2)
+                )
             }
             return min(max(raw, half), visibleHeight - half)
         }
@@ -359,20 +354,24 @@ struct MarkInkView: View {
 
         return Group {
             if compact {
-                // The card header already carries the score; the page mark is
-                // only the decision. Keeping it to two small buttons is what
-                // lets it sit clear of the score box in a short crop. The row
-                // itself stays tappable (and addressable) so opening the
-                // accept/reject card still works.
-                quickButtons
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(
-                        SpatialTapGesture(coordinateSpace: .global)
-                            .onEnded { value in onTap?(value.location) }
-                    )
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Review \(result.questionRef), AI suggests \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))")
-                    .accessibilityIdentifier(identifier)
+                // Two buttons over the AI's number, all of it in the clear
+                // strip beside the score box: the box itself stays empty for
+                // the teacher's ink. The row stays tappable (and addressable)
+                // so opening the accept/reject card still works.
+                VStack(spacing: 2) {
+                    quickButtons
+                    Text("\(Format.mark(result.aiMark))/\(Format.mark(result.maxMark))")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(MAInk.ai.opacity(0.8))
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    SpatialTapGesture(coordinateSpace: .global)
+                        .onEnded { value in onTap?(value.location) }
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Review \(result.questionRef), AI suggests \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))")
+                .accessibilityIdentifier(identifier)
             } else {
                 HStack(spacing: 12) {
                     score

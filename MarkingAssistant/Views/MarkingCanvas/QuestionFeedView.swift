@@ -92,21 +92,21 @@ struct QuestionFeedView: View {
     private var scroll: some View {
         ScrollViewReader { proxy in
             List {
-                ForEach(specs) { spec in
+                ForEach(sections) { section in
                     Section {
                         ForEach(students) { student in
-                            card(for: student, spec: spec)
-                                // A card's own id (student + question) is what
+                            card(for: student, section: section)
+                                // A card's own id (student + section) is what
                                 // a sidebar jump scrolls to. Student ids alone
                                 // repeat across sections, and a List cannot
                                 // take duplicates.
-                                .id(cardKey(student, spec))
+                                .id(cardKey(student, section))
                                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(MAColor.surface)
                         }
                     } header: {
-                        sectionHeader(spec)
+                        sectionHeader(section)
                     }
                 }
             }
@@ -188,28 +188,28 @@ struct QuestionFeedView: View {
             }
     }
 
-    private func sectionHeader(_ spec: QuestionSpec) -> some View {
+    private func sectionHeader(_ section: FeedSection) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(spec.questionRef)
+                Text(section.label)
                     .font(.maScore(13).monospacedDigit())
                     .foregroundStyle(MAColor.onPrimary)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
                     .background(MAColor.primary, in: Capsule())
 
-                Text(spec.questionText)
+                Text(section.refs.joined(separator: " · "))
                     .font(.maLabelMD)
                     .foregroundStyle(MAColor.onSurface)
-                    .lineLimit(2)
+                    .lineLimit(1)
 
                 Spacer(minLength: 8)
 
-                Text("\(Format.mark(spec.maxMark)) marks")
+                Text("\(Format.mark(section.totalMark)) marks")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
 
-                Text("\(decidedCount(for: spec)) of \(students.count)")
+                Text("\(decidedCount(for: section)) of \(students.count)")
                     .font(.maLabelSM.monospacedDigit())
                     .foregroundStyle(MAColor.onSecondaryContainer)
                     .padding(.horizontal, 8)
@@ -230,12 +230,12 @@ struct QuestionFeedView: View {
             GeometryReader { proxy in
                 Color.clear.preference(
                     key: SectionOffsetKey.self,
-                    value: [spec.questionRef: proxy.frame(in: .named(Self.feedSpace)).minY]
+                    value: [section.id: proxy.frame(in: .named(Self.feedSpace)).minY]
                 )
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("questionSection-\(spec.questionRef)")
+        .accessibilityIdentifier("questionSection-\(section.refs.first ?? section.label)")
     }
 
     /// The section header that is currently pinned under the chip rail.
@@ -246,9 +246,9 @@ struct QuestionFeedView: View {
     private func updateCurrentSection(from offsets: [String: CGFloat]) {
         let pinned = offsets.filter { abs($0.value) <= 10 }
         guard !pinned.isEmpty else { return }
-        let resolved = specs
-            .last { pinned[$0.questionRef] != nil }?
-            .questionRef ?? specs.first?.questionRef
+        let resolved = sections
+            .last { pinned[$0.id] != nil }?
+            .refs.first ?? sections.first?.refs.first
         guard let resolved, resolved != currentRef else { return }
         currentRef = resolved
     }
@@ -259,41 +259,41 @@ struct QuestionFeedView: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(specs) { spec in
-                        chip(spec).id(spec.id)
+                    ForEach(sections) { section in
+                        chip(section).id(section.id)
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 9)
             }
             .onChange(of: currentRef) { _, ref in
-                guard let spec = specs.first(where: { $0.questionRef == ref }) else { return }
+                guard let section = section(containing: ref) else { return }
                 withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-                    proxy.scrollTo(spec.id, anchor: .center)
+                    proxy.scrollTo(section.id, anchor: .center)
                 }
             }
             .onAppear {
-                guard let spec = specs.first(where: { $0.questionRef == currentRef }) else { return }
-                proxy.scrollTo(spec.id, anchor: .center)
+                guard let section = sections.first else { return }
+                proxy.scrollTo(section.id, anchor: .center)
             }
         }
         .background(MAColor.surface)
         .accessibilityIdentifier("questionChips")
     }
 
-    private func chip(_ spec: QuestionSpec) -> some View {
-        let selected = currentRef == spec.questionRef
-        let decided = decidedCount(for: spec)
+    private func chip(_ section: FeedSection) -> some View {
+        let selected = currentRef.map { section.refs.contains($0) } ?? false
+        let decided = decidedCount(for: section)
         let complete = decided == students.count && !students.isEmpty
         return Button {
-            requestJump(ref: spec.questionRef, studentID: nil, markID: nil)
+            requestJump(ref: section.refs.first ?? section.label, studentID: nil, markID: nil)
         } label: {
             HStack(spacing: 5) {
                 if complete {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9, weight: .black))
                 }
-                Text(spec.questionRef)
+                Text(section.label)
                     .font(.maLabelMD)
             }
             .foregroundStyle(selected ? MAColor.onPrimary : MAColor.onSurfaceVariant)
@@ -305,75 +305,51 @@ struct QuestionFeedView: View {
             )
         }
         .buttonStyle(.pressable)
-        .accessibilityLabel("\(spec.questionRef), \(decided) of \(students.count) decided")
+        .accessibilityLabel("\(section.label), \(decided) of \(students.count) decided")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityIdentifier("questionChip-\(spec.questionRef)")
+        .accessibilityIdentifier("questionChip-\(section.label)")
     }
 
     // MARK: Cards
 
-    private func card(for student: Submission, spec: QuestionSpec) -> some View {
-        let page = page(for: student, spec: spec)
-        // A teacher-drawn area beats any guess: it is the framing they chose
-        // for this question, on this page.
-        let drawnBand = page.flatMap { page in
-            assignment.crop(for: spec.questionRef)?
-                .segments
-                .first { $0.pageIndex == page.pageIndex }
-                .map(\.band)
-        }
-        let band = drawnBand
-            ?? bands[bandKey(student, spec)]
-            ?? page.map { _ in fallbackBand(for: student, spec: spec) }
-        let results = page.map { page in
-            student.results.filter {
-                $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
-            }
-        } ?? []
-        // Highlights belong to the page, so each crop shows the ones crossing
+    private func card(for student: Submission, section: FeedSection) -> some View {
+        // Highlights belong to the page, so each slice shows the ones crossing
         // its band. Reading them here (and the epoch) keeps the overlays in
         // step with the sidebar and the Full Paper screen.
-        let bookmarks = page.map { page in
-            student.bookmarks.filter { bookmark in
-                bookmark.pageIndex == page.pageIndex
-                    && (band?.intersects(originY: bookmark.originY, rectHeight: bookmark.height) ?? true)
-            }
-        } ?? []
         _ = bookmarkEpoch
+        let slices = answerSlices(for: student, section: section)
+        let results = slices.flatMap(\.results)
         let isFlashed = flashedStudentID == student.id
-
-        let cardBlocks: [OCRTextBlock] = page.map {
-            pageBlocks[pageKey(student, $0.pageIndex)] ?? []
-        } ?? []
 
         return StudentAnswerCard(
             submission: student,
-            spec: spec,
-            page: page,
-            band: band,
-            results: results,
-            pageBlocks: cardBlocks,
-            bookmarks: bookmarks,
+            refs: section.refs,
+            totalMax: section.totalMark,
+            slices: slices,
             flashToken: isFlashed ? flashToken : 0,
             flashedMarkID: isFlashed ? flashedMarkID : nil,
             controller: controller,
-            zoom: zoomFor(student, spec),
+            zoom: zoomFor(student, section),
             onInkChanged: { onInkChanged(student) },
             onMarkGesture: { verdict, point in
-                applyGesture(verdict, at: point, to: student, result: results.first)
+                applyGesture(verdict, at: point, to: student, results: results)
             },
             onWrittenMark: { value, point in
-                applyWritten(value, at: point, to: student, result: results.first)
+                applyWritten(value, at: point, to: student, results: results)
             },
             onTickInkChanged: { centres, emptiedBoxes in
-                repairTicks(centres, emptiedBoxes: emptiedBoxes, for: student, spec: spec, page: page)
+                repairTicks(
+                    centres,
+                    emptiedBoxes: emptiedBoxes,
+                    for: student,
+                    section: section
+                )
             },
             onStateChange: { onStateChange(student) },
             onRequestDecision: onRequestDecision,
             onDragCommit: { onMarkMoved(student) },
-            onCreateBookmark: { rect in
-                guard let page else { return }
-                onCreateBookmark(student, page.pageIndex, rect)
+            onCreateBookmark: { pageIndex, rect in
+                onCreateBookmark(student, pageIndex, rect)
             },
             onDeleteBookmark: onDeleteBookmark,
             onMoveBookmark: onMoveBookmark,
@@ -383,22 +359,125 @@ struct QuestionFeedView: View {
             GeometryReader { proxy in
                 Color.clear.preference(
                     key: CardFrameKey.self,
-                    value: [cardKey(student, spec): proxy.frame(in: .named(Self.viewportSpace))]
+                    value: [cardKey(student, section): proxy.frame(in: .named(Self.viewportSpace))]
                 )
             }
         }
     }
 
+    /// The page slices this card shows.
+    ///
+    /// With the teacher's crops, the card is their rectangle: every row that
+    /// rectangle covers is decided on the same picture, and a crop that runs
+    /// over a page break contributes one slice per page. Without crops it is
+    /// the old one-band-per-question card.
+    private func answerSlices(for student: Submission, section: FeedSection) -> [AnswerSlice] {
+        if let crop = section.crop {
+            return crop.orderedSegments.compactMap { segment in
+                guard let page = student.pages.first(where: { $0.pageIndex == segment.pageIndex })
+                else { return nil }
+                let band = segment.band
+                let results = student.results.filter {
+                    section.refs.contains($0.questionRef) && $0.pageIndex == page.pageIndex
+                }
+                let blocks = pageBlocks[pageKey(student, page.pageIndex)] ?? []
+                let bookmarks = student.bookmarks.filter {
+                    $0.pageIndex == page.pageIndex
+                        && band.intersects(originY: $0.originY, rectHeight: $0.height)
+                }
+                return AnswerSlice(
+                    id: "\(page.id.uuidString)#\(Int(segment.y * 10_000))",
+                    page: page,
+                    band: band,
+                    results: results,
+                    pageBlocks: blocks,
+                    bookmarks: bookmarks
+                )
+            }
+        }
+
+        guard let spec = section.specs.first,
+              let page = page(for: student, spec: spec)
+        else { return [] }
+        let band = bands[bandKey(student, spec)]
+            ?? fallbackBand(for: student, spec: spec)
+        let results = student.results.filter {
+            $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
+        }
+        let blocks = pageBlocks[pageKey(student, page.pageIndex)] ?? []
+        let bookmarks = student.bookmarks.filter {
+            $0.pageIndex == page.pageIndex
+                && band.intersects(originY: $0.originY, rectHeight: $0.height)
+        }
+        return [
+            AnswerSlice(
+                id: "\(page.id.uuidString)#\(spec.questionRef)",
+                page: page,
+                band: band,
+                results: results,
+                pageBlocks: blocks,
+                bookmarks: bookmarks
+            )
+        ]
+    }
+
+    // MARK: Sections
+
+    /// A section is what the teacher marks in one pass: one of their crops in
+    /// question-by-question mode, or one rubric row when no crops were drawn.
+    private struct FeedSection: Identifiable {
+        let id: String
+        let label: String
+        let refs: [String]
+        let specs: [QuestionSpec]
+        let crop: QuestionCrop?
+
+        var totalMark: Double {
+            specs.reduce(0) { $0 + $1.maxMark }
+        }
+    }
+
+    private var sections: [FeedSection] {
+        if assignment.usesCropFeed {
+            return assignment.crops.map { crop in
+                let refs = assignment.orderedRefs(for: crop)
+                return FeedSection(
+                    id: crop.id.uuidString,
+                    label: crop.label,
+                    refs: refs,
+                    specs: refs.compactMap { ref in
+                        specs.first { $0.questionRef == ref }
+                    },
+                    crop: crop
+                )
+            }
+        }
+        return specs.map { spec in
+            FeedSection(
+                id: spec.questionRef,
+                label: spec.questionRef,
+                refs: [spec.questionRef],
+                specs: [spec],
+                crop: nil
+            )
+        }
+    }
+
+    private func section(containing ref: String?) -> FeedSection? {
+        guard let ref else { return sections.first }
+        return sections.first { $0.refs.contains(ref) } ?? sections.first
+    }
+
     // MARK: Zoom lens
 
-    private func cardKey(_ student: Submission, _ spec: QuestionSpec) -> String {
-        "\(student.id.uuidString)|\(spec.questionRef)"
+    private func cardKey(_ student: Submission, _ section: FeedSection) -> String {
+        "\(student.id.uuidString)|\(section.id)"
     }
 
     /// Only the card the pinch landed on carries the magnification; every
     /// other answer stays at its fit size.
-    private func zoomFor(_ student: Submission, _ spec: QuestionSpec) -> CGFloat {
-        zoomedCard == cardKey(student, spec) ? zoom : 1
+    private func zoomFor(_ student: Submission, _ section: FeedSection) -> CGFloat {
+        zoomedCard == cardKey(student, section) ? zoom : 1
     }
 
     /// Which answer sits under a point given as a fraction of the list.
@@ -415,26 +494,40 @@ struct QuestionFeedView: View {
     }
 
     /// The card to magnify when geometry hasn't caught up — the first answer
-    /// of the question on screen. A chip tap that lands before the feed has
+    /// of the section on screen. A chip tap that lands before the feed has
     /// measured itself still zooms something the teacher can see.
     private func leadingCardKey() -> String? {
-        guard let ref = currentRef ?? specs.first?.questionRef,
+        guard let section = section(containing: currentRef),
               let student = students.first
         else { return nil }
-        return "\(student.id.uuidString)|\(ref)"
+        return cardKey(student, section)
     }
 
-    /// Ink in a crop settles that crop's own question — the card *is* the
-    /// target, so there is no nearest-mark search like the paper canvas. The
-    /// canvas only reports a number when it was written inside the card's
-    /// score box; anything else is ink.
+    /// The mark a gesture belongs to.
+    ///
+    /// A card can now hold several questions. Ink lands near one answer line,
+    /// so the nearest mark on the same picture is the one being decided — a
+    /// tick beside 1(b)(ii) must not settle 1(b)(i).
+    private func nearestResult(
+        to point: CGPoint,
+        in results: [QuestionResult]
+    ) -> QuestionResult? {
+        results.min {
+            let left = hypot($0.anchorX - Double(point.x), $0.anchorY - Double(point.y))
+            let right = hypot($1.anchorX - Double(point.x), $1.anchorY - Double(point.y))
+            return left < right
+        }
+    }
+
+    /// Ink in a crop settles that crop's own row — the card *is* the target,
+    /// so there is no page-wide nearest-mark search like the paper canvas.
     private func applyGesture(
         _ verdict: MarkGestureClassifier.Verdict,
-        at _: CGPoint,
+        at point: CGPoint,
         to student: Submission,
-        result: QuestionResult?
+        results: [QuestionResult]
     ) {
-        guard let result else { return }
+        guard let result = nearestResult(to: point, in: results) else { return }
         switch verdict {
         case .tick:
             guard MarkSettlement.applyTick(to: result) != .ignored else { return }
@@ -448,54 +541,52 @@ struct QuestionFeedView: View {
         onStateChange(student)
     }
 
-    /// Ticks left on the page after an erase are the score. This card only
-    /// owns its own question, so ticks that belong to another question are
-    /// ignored here — the card showing that question repairs itself.
+    /// Ticks left on the page after an erase are the score, for every row this
+    /// card covers. A written score whose ink was erased goes with it.
     private func repairTicks(
         _ centres: [CGPoint],
         emptiedBoxes: Set<String>,
         for student: Submission,
-        spec: QuestionSpec,
-        page: SubmissionPage?
+        section: FeedSection
     ) {
-        guard let page,
-              let result = student.results.first(where: {
-                  $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
-              })
-        else { return }
+        var changed = false
+        for ref in section.refs {
+            guard let result = student.results.first(where: { $0.questionRef == ref })
+            else { continue }
 
-        // A written score whose ink was erased is gone with it.
-        if result.markedByNumber {
-            guard emptiedBoxes.contains(spec.questionRef) else { return }
-            result.finalMark = 0
-            result.state = .rejected
-            result.markedByNumber = false
-            result.markedByHand = true
-            onStateChange(student)
-            return
+            if result.markedByNumber {
+                guard emptiedBoxes.contains(ref) else { continue }
+                result.finalMark = 0
+                result.state = .rejected
+                result.markedByNumber = false
+                result.markedByHand = true
+                changed = true
+                continue
+            }
+
+            guard result.markedByHand else { continue }
+            let pageResults = student.results.filter { $0.pageIndex == result.pageIndex }
+            let count = min(
+                centres.filter {
+                    MarkTargeting.target(atY: $0.y, results: pageResults)?.questionRef == ref
+                }.count,
+                Int(result.maxMark)
+            )
+            guard result.finalMark != Double(count) else { continue }
+            result.finalMark = Double(count)
+            result.state = count > 0 ? .confirmed : .rejected
+            changed = true
         }
-
-        guard result.markedByHand else { return }
-        let pageResults = student.results.filter { $0.pageIndex == page.pageIndex }
-        let count = min(
-            centres.filter {
-                MarkTargeting.target(atY: $0.y, results: pageResults)?.questionRef == spec.questionRef
-            }.count,
-            Int(result.maxMark)
-        )
-        guard result.finalMark != Double(count) else { return }
-        result.finalMark = Double(count)
-        result.state = count > 0 ? .confirmed : .rejected
-        onStateChange(student)
+        if changed { onStateChange(student) }
     }
 
     private func applyWritten(
         _ value: Double,
-        at _: CGPoint,
+        at point: CGPoint,
         to student: Submission,
-        result: QuestionResult?
+        results: [QuestionResult]
     ) {
-        guard let result,
+        guard let result = nearestResult(to: point, in: results),
               MarkSettlement.applyWritten(value, to: result) != .ignored
         else { return }
         MAHaptic.fire(.success)
@@ -521,10 +612,14 @@ struct QuestionFeedView: View {
         "\(student.id.uuidString)|\(spec.questionRef)"
     }
 
-    private func decidedCount(for spec: QuestionSpec) -> Int {
+    /// A student counts as done on a section only when every row it covers is
+    /// decided — a crop of three questions is not finished with one tick.
+    private func decidedCount(for section: FeedSection) -> Int {
         students.reduce(0) { total, student in
-            let result = student.results.first { $0.questionRef == spec.questionRef }
-            return total + (result?.hasDecidedMark == true ? 1 : 0)
+            let done = section.refs.allSatisfy { ref in
+                student.results.first { $0.questionRef == ref }?.hasDecidedMark == true
+            }
+            return total + (done ? 1 : 0)
         }
     }
 
@@ -549,15 +644,15 @@ struct QuestionFeedView: View {
         // re-renders the feed, and doing that in the same update can drop the
         // scroll request. The target is the section's `ForEach` identity —
         // the only ids a lazy stack can scroll to before it builds them.
-        if let spec = specs.first(where: { $0.questionRef == jump.ref }) {
+        if let section = section(containing: jump.ref) {
             // Land on the named student's answer when there is one, not just
             // on the section: with full-height crops the card a sidebar row
             // points at can sit well below the fold.
             if let studentID = jump.studentID,
                let student = students.first(where: { $0.id == studentID }) {
-                proxy.scrollTo(cardKey(student, spec), anchor: .top)
+                proxy.scrollTo(cardKey(student, section), anchor: .top)
             } else {
-                proxy.scrollTo(spec.id, anchor: .top)
+                proxy.scrollTo(section.id, anchor: .top)
             }
         }
         let requested = jump.ref
@@ -772,8 +867,8 @@ struct QuestionFeedView: View {
             .min()
     }
 
-    private func sectionID(_ ref: String) -> UUID? {
-        specs.first { $0.questionRef == ref }?.id
+    private func sectionID(_ ref: String) -> String? {
+        sections.first { $0.refs.contains(ref) }?.id
     }
 
     /// The feed's column changes width when the reference drawer opens, and

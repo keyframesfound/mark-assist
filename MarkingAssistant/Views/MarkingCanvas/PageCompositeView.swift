@@ -72,7 +72,10 @@ struct PageCompositeView: View {
                         maxMark: maxMark(for: box.questionRef),
                         pageWidth: width,
                         pageHeight: height,
-                        aiMark: pageResults
+                        ghostMark: pageResults
+                            .first { $0.questionRef == box.questionRef }
+                            .flatMap { $0.state == .suggested ? $0.aiMark : nil },
+                        conflictMark: pageResults
                             .first { $0.questionRef == box.questionRef }?
                             .aiMarkConflict,
                         isActive: !controller.isPanMode && !controller.isBookmarkToolActive

@@ -192,6 +192,23 @@ final class Assignment {
         crops.first { $0.questionRefs.contains(questionRef) }
     }
 
+    /// The rows a crop answers, in the rubric's order rather than alphabetical
+    /// order — 1(a), 1(b)(i), 1(b)(ii), not 1(a), 1(b)(i), 1(b)(ii) by string.
+    func orderedRefs(for crop: QuestionCrop) -> [String] {
+        let order = Dictionary(
+            uniqueKeysWithValues: questionSpecs.map { ($0.questionRef, $0.sortOrder) }
+        )
+        return crop.questionRefs.sorted {
+            (order[$0] ?? Int.max) < (order[$1] ?? Int.max)
+        }
+    }
+
+    /// True when question-by-question marking is framed by the teacher's own
+    /// areas — the feed then marks a crop at a time instead of a row at a time.
+    var usesCropFeed: Bool {
+        markingMode == .perQuestion && hasCompleteCropLayout
+    }
+
     /// Rows no crop owns yet. Question-by-question marking waits for this to
     /// be empty.
     var uncoveredQuestionRefs: [String] {

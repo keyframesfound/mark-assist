@@ -9,6 +9,11 @@ import UIKit
 /// a wrong crop means a whole class of cards framed around the wrong lines.
 /// This screen hands the framing over: drag a rectangle around a question once,
 /// tick the rubric rows it answers, and every student's card shows exactly that.
+///
+/// The blank pages are stacked into one continuous sheet, so a crop that runs
+/// over a page break is drawn in a single gesture instead of being split by a
+/// page turn. Segments are still what gets saved — the sheet is only how it is
+/// drawn.
 struct CropSetupView: View {
     let assignment: Assignment
 
@@ -18,17 +23,34 @@ struct CropSetupView: View {
 
     @State private var crops: [QuestionCrop] = []
     @State private var selectedID: UUID?
-    @State private var pageIndex = 0
     @State private var zoom: CGFloat = 1
-    @State private var draftRect: CGRect?
+    @State private var mode: CanvasMode = .draw
+    @State private var draft: CGRect?
+    @State private var live: LiveRect?
     @State private var interaction: Interaction = .none
 
-    private enum Interaction {
-        case none
-        case drawing(CGPoint)
-        case moving(UUID, CGRect)
-        case resizing(UUID, CGRect)
+    private enum CanvasMode: String {
+        case draw
+        case pan
     }
+
+    private struct LiveRect: Equatable {
+        var id: UUID
+        var rect: CGRect
+    }
+
+    private enum Interaction: Equatable {
+        case none
+        case drawing(start: CGPoint)
+        /// `grab` is where inside the crop the finger landed; `origin` is the
+        /// rect when the drag began. Both are fixed for the whole drag, which
+        /// is what stops the rectangle running away from the finger.
+        case moving(id: UUID, grab: CGSize, origin: CGRect)
+        case resizingHeight(id: UUID, origin: CGRect)
+        case resizingWidth(id: UUID, origin: CGRect)
+    }
+
+    // MARK: Model helpers
 
     private var specs: [QuestionSpec] {
         assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
@@ -56,12 +78,76 @@ struct CropSetupView: View {
             && crops.allSatisfy { !$0.segments.isEmpty && !$0.questionRefs.isEmpty }
     }
 
+    // MARK: Canvas geometry
+
+    /// Where every page sits on the one continuous sheet, in points.
+    private struct Canvas {
+        let pageWidth: CGFloat
+        let pageHeight: CGFloat
+        let pageCount: Int
+
+        var height: CGFloat { pageHeight * CGFloat(pageCount) }
+
+        /// The crop as one rectangle, from the top of its first page slice to
+        /// the bottom of its last. Width comes from the first slice; the
+        /// sidebar edits width for the whole area.
+        func rect(for crop: QuestionCrop) -> CGRect {
+            let segments = crop.orderedSegments
+            guard let first = segments.first, let last = segments.last else { return .zero }
+            let x = CGFloat(first.x) * pageWidth
+            let width = max(CGFloat(first.width) * pageWidth, pageWidth * 0.10)
+            let top = CGFloat(first.pageIndex) * pageHeight + CGFloat(first.y) * pageHeight
+            let bottom = CGFloat(last.pageIndex) * pageHeight
+                + CGFloat(last.y + last.height) * pageHeight
+            return CGRect(
+                x: x,
+                y: top,
+                width: width,
+                height: max(bottom - top, pageHeight * 0.04)
+            )
+        }
+
+        /// Slices a sheet rectangle back into one segment per page it touches.
+        func segments(for rect: CGRect) -> [CropSegment] {
+            let top = max(rect.minY, 0)
+            let bottom = min(rect.maxY, height)
+            guard bottom - top > 2 else { return [] }
+            let x = min(max(rect.minX / pageWidth, 0), 0.93)
+            let width = min(max(rect.width / pageWidth, 0.06), 1 - x)
+
+            var result: [CropSegment] = []
+            for index in 0..<pageCount {
+                let pageTop = CGFloat(index) * pageHeight
+                let pageBottom = pageTop + pageHeight
+                let sliceTop = max(top, pageTop)
+                let sliceBottom = min(bottom, pageBottom)
+                // A sliver of a page is noise, not a segment.
+                guard sliceBottom - sliceTop > 1 else { continue }
+                let y = (sliceTop - pageTop) / pageHeight
+                let h = min((sliceBottom - sliceTop) / pageHeight, 1 - y)
+                result.append(CropSegment(pageIndex: index, x: x, y: y, width: width, height: h))
+            }
+            return result
+        }
+
+        func clamp(_ rect: CGRect) -> CGRect {
+            var next = rect
+            next.size.width = min(max(next.width, pageWidth * 0.10), pageWidth)
+            next.size.height = min(max(next.height, pageHeight * 0.04), height)
+            next.origin.x = min(max(next.minX, 0), pageWidth - next.width)
+            next.origin.y = min(max(next.minY, 0), height - next.height)
+            return next
+        }
+    }
+
+    // MARK: Body
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
             Divider().overlay(MAColor.hairline)
             HStack(spacing: 0) {
-                pageArea
+                sheetArea
                 Divider().overlay(MAColor.hairline)
                 sidebar
                     .frame(width: 330)
@@ -84,12 +170,14 @@ struct CropSetupView: View {
                 Text("Draw the Question Areas")
                     .font(.maHeadlineSM)
                     .foregroundStyle(MAColor.onSurface)
-                Text("Blank paper · one rectangle per question, tick the rows it answers")
+                Text("One continuous sheet · one rectangle per question area")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
             }
 
             Spacer()
+
+            modeToggle
 
             HStack(spacing: 6) {
                 Button {
@@ -127,77 +215,83 @@ struct CropSetupView: View {
         .padding(.vertical, 12)
     }
 
-    // MARK: Page
-
-    private var pageArea: some View {
-        VStack(spacing: 8) {
-            pagePager
-            GeometryReader { geo in
-                let available = CGSize(
-                    width: max(geo.size.width - 36, 200),
-                    height: max(geo.size.height - 24, 200)
-                )
-                pageCanvas(in: available)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+    private var modeToggle: some View {
+        HStack(spacing: 2) {
+            modeButton(.draw, symbol: "pencil.tip", title: "Draw")
+            modeButton(.pan, symbol: "hand.draw", title: "Move")
         }
-        .padding(.bottom, 12)
+        .padding(2)
+        .background(MAColor.surfaceContainer, in: Capsule())
+    }
+
+    private func modeButton(_ value: CanvasMode, symbol: String, title: String) -> some View {
+        let isOn = mode == value
+        return Button {
+            withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
+                mode = value
+            }
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.maCaption.weight(.semibold))
+                .foregroundStyle(isOn ? MAColor.onPrimary : MAColor.onSurfaceVariant)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(isOn ? MAColor.primary : Color.clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("cropCanvasMode\(value == .draw ? "Draw" : "Pan")")
+    }
+
+    // MARK: Sheet
+
+    private var sheetArea: some View {
+        GeometryReader { geo in
+            let canvas = makeCanvas(in: geo.size)
+            sheet(canvas)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
         .background(MAColor.surfaceContainer.opacity(0.55))
     }
 
-    private var pagePager: some View {
-        HStack(spacing: 14) {
-            Button {
-                pageIndex = max(pageIndex - 1, 0)
-            } label: {
-                Image(systemName: "chevron.left")
-            }
-            .disabled(pageIndex <= 0)
-            .accessibilityIdentifier("cropPagePrevious")
-
-            Text("Page \(pageIndex + 1) of \(max(assignment.blankPaperPageCount, 1))")
-                .font(.maLabelMD.monospacedDigit())
-
-            Button {
-                pageIndex = min(pageIndex + 1, max(assignment.blankPaperPageCount, 1) - 1)
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            .disabled(pageIndex >= max(assignment.blankPaperPageCount, 1) - 1)
-            .accessibilityIdentifier("cropPageNext")
-        }
-        .foregroundStyle(MAColor.primary)
-        .padding(.top, 10)
+    private func makeCanvas(in size: CGSize) -> Canvas {
+        let images = (0..<max(assignment.blankPaperPageCount, 1)).map { blankPageImage($0) }
+        let aspect = images.compactMap { $0 }.first.map {
+            $0.size.height / max($0.size.width, 1)
+        } ?? 1.414
+        let usableWidth = max(size.width - 48, 220)
+        let pageWidth = min(usableWidth, 900)
+        return Canvas(
+            pageWidth: pageWidth,
+            pageHeight: pageWidth * aspect,
+            pageCount: max(assignment.blankPaperPageCount, 1)
+        )
     }
 
-    private func pageCanvas(in available: CGSize) -> some View {
-        let image = blankPageImage(pageIndex)
-        let aspect = image.map { $0.size.height / max($0.size.width, 1) } ?? 1.414
-        let baseWidth = min(available.width, available.height / aspect)
-        let baseHeight = baseWidth * aspect
-        let width = baseWidth * zoom
-        let height = baseHeight * zoom
-
-        return ScrollView([.horizontal, .vertical], showsIndicators: zoom > 1.001) {
+    private func sheet(_ canvas: Canvas) -> some View {
+        ScrollView([.vertical, .horizontal], showsIndicators: zoom > 1.001) {
             ZStack(alignment: .topLeading) {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: baseWidth, height: baseHeight)
-                } else {
-                    Rectangle()
-                        .fill(MAColor.surfaceLowest)
-                        .frame(width: baseWidth, height: baseHeight)
+                ForEach(0..<canvas.pageCount, id: \.self) { index in
+                    pageImage(index, canvas: canvas)
+                        .offset(y: CGFloat(index) * canvas.pageHeight)
                 }
 
-                segmentsOverlay(width: baseWidth, height: baseHeight)
-                draftOverlay(width: baseWidth, height: baseHeight)
-                drawingSurface(width: baseWidth, height: baseHeight)
+                pageBreaks(canvas)
+                cropShapes(canvas)
+                draftShape(canvas)
+                drawingSurface(canvas)
+                selectedControls(canvas)
             }
-            .frame(width: width, height: height, alignment: .topLeading)
+            .frame(width: canvas.pageWidth, height: canvas.height, alignment: .topLeading)
+            .coordinateSpace(name: "cropCanvas")
             .scaleEffect(zoom, anchor: .topLeading)
+            .frame(
+                width: canvas.pageWidth * zoom,
+                height: canvas.height * zoom,
+                alignment: .topLeading
+            )
         }
+        .scrollDisabled(mode == .draw)
         .simultaneousGesture(
             MagnifyGesture()
                 .onEnded { value in
@@ -207,198 +301,282 @@ struct CropSetupView: View {
         .accessibilityIdentifier("cropPageCanvas")
     }
 
-    @ViewBuilder
-    private func segmentsOverlay(width: CGFloat, height: CGFloat) -> some View {
-        ForEach(crops) { crop in
-            ForEach(crop.segments.filter { $0.pageIndex == pageIndex }) { segment in
-                let rect = CGRect(
-                    x: segment.x * width,
-                    y: segment.y * height,
-                    width: segment.width * width,
-                    height: segment.height * height
-                )
-                let isSelected = crop.id == selectedID
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill((isSelected ? MAInk.pen : MAColor.primary).opacity(isSelected ? 0.10 : 0.045))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? MAInk.pen : MAColor.primary.opacity(0.55),
-                                style: StrokeStyle(lineWidth: isSelected ? 2 : 1.2, dash: [6, 4])
-                            )
-                    }
-                    .overlay(alignment: .topLeading) {
-                        Text(crop.label)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(isSelected ? MAColor.onPrimary : MAColor.primary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(isSelected ? MAInk.pen : MAColor.surfaceLowest, in: Capsule())
-                            .offset(x: 4, y: 4)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if isSelected {
-                            Circle()
-                                .fill(MAInk.pen)
-                                .frame(width: 18, height: 18)
-                                .overlay {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .font(.system(size: 8, weight: .black))
-                                        .foregroundStyle(MAColor.onPrimary)
-                                }
-                                .offset(x: 6, y: 6)
-                        }
-                    }
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
-                    .accessibilityIdentifier("cropRegion-\(crop.id.uuidString)")
+    private func pageImage(_ index: Int, canvas: Canvas) -> some View {
+        Group {
+            if let image = blankPageImage(index) {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Rectangle().fill(MAColor.surfaceLowest)
             }
+        }
+        .frame(width: canvas.pageWidth, height: canvas.pageHeight)
+    }
+
+    /// Hairlines and page numbers, so the teacher still knows where the paper
+    /// breaks — without those breaks interrupting the drag.
+    private func pageBreaks(_ canvas: Canvas) -> some View {
+        ForEach(0..<canvas.pageCount, id: \.self) { index in
+            ZStack(alignment: .topLeading) {
+                if index > 0 {
+                    Rectangle()
+                        .fill(MAColor.outline.opacity(0.45))
+                        .frame(width: canvas.pageWidth, height: 1)
+                }
+                Text("\(index + 1)")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+                    .frame(width: 22, height: 22)
+                    .background(MAColor.surfaceLowest.opacity(0.9), in: RoundedRectangle(cornerRadius: 5))
+                    .offset(x: 4, y: 6)
+            }
+            .frame(width: canvas.pageWidth, height: 1, alignment: .topLeading)
+            .offset(y: CGFloat(index) * canvas.pageHeight)
+            .allowsHitTesting(false)
+        }
+    }
+
+    // MARK: Crops on the sheet
+
+    private func cropShapes(_ canvas: Canvas) -> some View {
+        ForEach(crops) { crop in
+            let rect = live?.id == crop.id ? (live?.rect ?? .zero) : canvas.rect(for: crop)
+            let isSelected = crop.id == selectedID
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill((isSelected ? MAInk.pen : MAColor.primary).opacity(isSelected ? 0.10 : 0.045))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? MAInk.pen : MAColor.primary.opacity(0.55),
+                            style: StrokeStyle(lineWidth: isSelected ? 2 : 1.2, dash: [6, 4])
+                        )
+                }
+                .overlay(alignment: .topLeading) {
+                    Text(crop.label)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(isSelected ? MAColor.onPrimary : MAColor.primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(isSelected ? MAInk.pen : MAColor.surfaceLowest, in: Capsule())
+                        .offset(x: 4, y: 4)
+                }
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("cropRegion-\(crop.id.uuidString)")
         }
     }
 
     @ViewBuilder
-    private func draftOverlay(width: CGFloat, height: CGFloat) -> some View {
-        if let draftRect {
+    private func draftShape(_ canvas: Canvas) -> some View {
+        if let draft {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(MAInk.pen.opacity(0.10))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(MAInk.pen, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                 }
-                .frame(width: draftRect.width * width, height: draftRect.height * height)
-                .position(
-                    x: draftRect.midX * width,
-                    y: draftRect.midY * height
-                )
+                .frame(width: draft.width, height: draft.height)
+                .position(x: draft.midX, y: draft.midY)
                 .allowsHitTesting(false)
         }
     }
 
-    private func drawingSurface(width: CGFloat, height: CGFloat) -> some View {
+    private func drawingSurface(_ canvas: Canvas) -> some View {
         Color.clear
             .contentShape(Rectangle())
-            .frame(width: width, height: height, alignment: .topLeading)
+            .frame(width: canvas.pageWidth, height: canvas.height, alignment: .topLeading)
             .gesture(
-                DragGesture(minimumDistance: 2)
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
                     .onChanged { value in
-                        let start = normalized(value.startLocation, width: width, height: height)
-                        let current = normalized(value.location, width: width, height: height)
-                        if case .none = interaction {
-                            begin(at: start, width: width, height: height)
+                        if interaction == .none {
+                            begin(at: value.startLocation, canvas)
                         }
-                        continueInteraction(to: current)
+                        update(to: value.location, canvas)
                     }
                     .onEnded { _ in
-                        finishInteraction()
-                    }
+                        finish(canvas)
+                    },
+                including: mode == .draw ? .all : .none
             )
+    }
+
+    /// Above the drawing surface, so a button tap never starts a drag.
+    @ViewBuilder
+    private func selectedControls(_ canvas: Canvas) -> some View {
+        if let crop = selectedCrop {
+            let rect = live?.id == crop.id ? (live?.rect ?? .zero) : canvas.rect(for: crop)
+
+            deleteButton(crop)
+                .position(x: rect.maxX, y: rect.minY)
+
+            resizeHandle(
+                width: 46,
+                height: 12,
+                help: "Drag to change the height"
+            )
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
+                    .onChanged { value in
+                        if case .resizingHeight = interaction {} else {
+                            interaction = .resizingHeight(id: crop.id, origin: rect)
+                            selectedID = crop.id
+                        }
+                        guard case .resizingHeight(let id, let origin) = interaction,
+                              id == crop.id else { return }
+                        var next = origin
+                        next.size.height = max(value.location.y - origin.minY, canvas.pageHeight * 0.05)
+                        live = LiveRect(id: id, rect: canvas.clamp(next))
+                    }
+                    .onEnded { _ in finish(canvas) }
+            )
+            .accessibilityIdentifier("cropResizeHeight")
+            .position(x: rect.midX, y: rect.maxY)
+
+            resizeHandle(
+                width: 12,
+                height: 46,
+                help: "Drag to change the width"
+            )
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
+                    .onChanged { value in
+                        if case .resizingWidth = interaction {} else {
+                            interaction = .resizingWidth(id: crop.id, origin: rect)
+                            selectedID = crop.id
+                        }
+                        guard case .resizingWidth(let id, let origin) = interaction,
+                              id == crop.id else { return }
+                        var next = origin
+                        next.size.width = max(value.location.x - origin.minX, canvas.pageWidth * 0.12)
+                        live = LiveRect(id: id, rect: canvas.clamp(next))
+                    }
+                    .onEnded { _ in finish(canvas) }
+            )
+            .accessibilityIdentifier("cropResizeWidth")
+            .position(x: rect.maxX, y: rect.midY)
+        }
+    }
+
+    private func deleteButton(_ crop: QuestionCrop) -> some View {
+        Button {
+            delete(crop.id)
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .black))
+                .foregroundStyle(MAColor.onErrorContainer)
+                .frame(width: 26, height: 26)
+                .background(MAColor.errorContainer, in: Circle())
+                .overlay {
+                    Circle().strokeBorder(MAColor.surfaceLowest, lineWidth: 2)
+                }
+                .contentShape(Circle().inset(by: -8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Delete this area")
+        .accessibilityIdentifier("cropDeleteButton")
+    }
+
+    private func resizeHandle(width: CGFloat, height: CGFloat, help: String) -> some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(MAInk.pen)
+            .frame(width: width, height: height)
+            .overlay {
+                Capsule()
+                    .fill(MAColor.onPrimary.opacity(0.85))
+                    .frame(
+                        width: width > height ? 18 : 3,
+                        height: width > height ? 3 : 18
+                    )
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(MAColor.surfaceLowest.opacity(0.9), lineWidth: 1.5)
+            }
+            .contentShape(Rectangle().inset(by: -14))
+            .accessibilityLabel(help)
     }
 
     // MARK: Gestures
 
-    private func begin(at point: CGPoint, width: CGFloat, height: CGFloat) {
-        // Handle first: it sits just outside the selected rectangle.
-        if let crop = selectedCrop,
-           let segment = crop.segments.first(where: { $0.pageIndex == pageIndex }) {
-            let handle = CGPoint(
-                x: (segment.x + segment.width) * width + 6 / width,
-                y: (segment.y + segment.height) * height + 6 / height
-            )
-            if hypot(handle.x - point.x * width, handle.y - point.y * height) < 34 {
-                interaction = .resizing(crop.id, segment.rect)
-                return
-            }
-        }
-
+    private func begin(at point: CGPoint, _ canvas: Canvas) {
         for crop in crops.reversed() {
-            guard crop.segments.contains(where: {
-                $0.pageIndex == pageIndex && $0.rect.contains(point)
-            }) else { continue }
+            let rect = canvas.rect(for: crop)
+            guard rect.contains(point) else { continue }
             selectedID = crop.id
-            if let segment = crop.segments.first(where: { $0.pageIndex == pageIndex }) {
-                interaction = .moving(crop.id, segment.rect)
-            }
+            interaction = .moving(
+                id: crop.id,
+                grab: CGSize(width: point.x - rect.minX, height: point.y - rect.minY),
+                origin: rect
+            )
+            MAHaptic.fire(.light)
             return
         }
-
         selectedID = nil
-        interaction = .drawing(point)
-        draftRect = CGRect(origin: point, size: .zero)
+        interaction = .drawing(start: point)
+        draft = CGRect(origin: point, size: .zero)
     }
 
-    private func continueInteraction(to point: CGPoint) {
+    private func update(to point: CGPoint, _ canvas: Canvas) {
         switch interaction {
         case .none:
             break
         case .drawing(let start):
-            draftRect = CGRect(
+            draft = CGRect(
                 x: min(start.x, point.x),
                 y: min(start.y, point.y),
                 width: abs(point.x - start.x),
                 height: abs(point.y - start.y)
             )
-        case .moving(let id, let origin):
-            guard let index = crops.firstIndex(where: { $0.id == id }),
-                  let segmentIndex = crops[index].segments.firstIndex(where: { $0.pageIndex == pageIndex })
-            else { return }
-            let segment = crops[index].segments[segmentIndex]
-            let dx = point.x - origin.midX
-            let dy = point.y - origin.midY
-            let moved = CGRect(
-                x: segment.x + dx,
-                y: segment.y + dy,
-                width: segment.width,
-                height: segment.height
-            )
-            crops[index].segments[segmentIndex] = clamp(segment, to: moved)
-        case .resizing(let id, let origin):
-            guard let index = crops.firstIndex(where: { $0.id == id }),
-                  let segmentIndex = crops[index].segments.firstIndex(where: { $0.pageIndex == pageIndex })
-            else { return }
-            var segment = crops[index].segments[segmentIndex]
-            segment.width = min(max(point.x - segment.x, 0.08), 1 - segment.x)
-            segment.height = min(max(point.y - segment.y, 0.04), 1 - segment.y)
-            crops[index].segments[segmentIndex] = segment
+        case .moving(let id, let grab, let origin):
+            var next = origin
+            next.origin.x = point.x - grab.width
+            next.origin.y = point.y - grab.height
+            live = LiveRect(id: id, rect: canvas.clamp(next))
+        case .resizingHeight(let id, let origin):
+            var next = origin
+            next.size.height = max(point.y - origin.minY, canvas.pageHeight * 0.05)
+            live = LiveRect(id: id, rect: canvas.clamp(next))
+        case .resizingWidth(let id, let origin):
+            var next = origin
+            next.size.width = max(point.x - origin.minX, canvas.pageWidth * 0.12)
+            live = LiveRect(id: id, rect: canvas.clamp(next))
         }
     }
 
-    private func finishInteraction() {
-        defer { interaction = .none }
-        guard case .drawing = interaction, let rect = draftRect else {
-            draftRect = nil
-            return
-        }
-        if rect.width > 0.03, rect.height > 0.025 {
-            let segment = CropSegment(
-                pageIndex: pageIndex,
-                x: rect.minX,
-                y: rect.minY,
-                width: rect.width,
-                height: rect.height
-            )
+    private func finish(_ canvas: Canvas) {
+        let current = interaction
+        let live = self.live
+        interaction = .none
+        defer { draft = nil; self.live = nil }
+
+        if case .drawing = current {
+            guard let draft else { return }
+            let rect = canvas.clamp(draft)
+            guard rect.width > canvas.pageWidth * 0.06,
+                  rect.height > canvas.pageHeight * 0.03 else { return }
+            let segments = canvas.segments(for: rect)
+            guard !segments.isEmpty else { return }
             let crop = QuestionCrop(
                 questionRefs: [],
-                segments: [segment],
+                segments: segments,
                 sortOrder: crops.count
             )
-            crops.append(crop)
+            withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
+                crops.append(crop)
+            }
             selectedID = crop.id
+            MAHaptic.fire(.light)
+            return
         }
-        draftRect = nil
-    }
 
-    private func normalized(_ point: CGPoint, width: CGFloat, height: CGFloat) -> CGPoint {
-        CGPoint(
-            x: min(max(point.x / max(width, 1), 0), 1),
-            y: min(max(point.y / max(height, 1), 0), 1)
-        )
-    }
-
-    private func clamp(_ segment: CropSegment, to rect: CGRect) -> CropSegment {
-        var next = segment
-        next.x = min(max(rect.minX, 0), 1 - segment.width)
-        next.y = min(max(rect.minY, 0), 1 - segment.height)
-        return next
+        guard let live,
+              let index = crops.firstIndex(where: { $0.id == live.id })
+        else { return }
+        let segments = canvas.segments(for: live.rect)
+        guard !segments.isEmpty else { return }
+        crops[index].segments = segments
     }
 
     // MARK: Sidebar
@@ -498,37 +676,25 @@ struct CropSetupView: View {
             }
 
             HStack(spacing: 8) {
-                Button {
-                    continueCrop(crop.id)
-                } label: {
-                    Label("Continue on next page", systemImage: "arrow.down.doc")
-                        .font(.maCaption.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .disabled(!canContinue(crop))
-
+                Text("\(crop.segments.count) page\(crop.segments.count == 1 ? "" : "s")")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.outline)
                 Spacer()
-
                 Button(role: .destructive) {
                     delete(crop.id)
                 } label: {
-                    Label("Delete", systemImage: "trash")
+                    Label("Delete area", systemImage: "trash")
                         .font(.maCaption.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("cropDelete")
             }
 
-            Text("Drag to move · corner handle to resize")
+            Text("Drag to move · bottom bar resizes the height (across a page break too) · right bar the width")
                 .font(.maCaption)
                 .foregroundStyle(MAColor.outline)
+                .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func canContinue(_ crop: QuestionCrop) -> Bool {
-        guard let last = crop.orderedSegments.last else { return false }
-        return last.pageIndex + 1 < max(assignment.blankPaperPageCount, 1)
-            && !crop.segments.contains { $0.pageIndex == last.pageIndex + 1 }
     }
 
     // MARK: Actions
@@ -548,38 +714,26 @@ struct CropSetupView: View {
         MAHaptic.fire(.light)
     }
 
-    private func continueCrop(_ cropID: UUID) {
-        guard let index = crops.firstIndex(where: { $0.id == cropID }),
-              let last = crops[index].orderedSegments.last,
-              last.pageIndex + 1 < max(assignment.blankPaperPageCount, 1)
-        else { return }
-        let next = CropSegment(
-            pageIndex: last.pageIndex + 1,
-            x: last.x,
-            y: 0.02,
-            width: last.width,
-            height: min(max(last.height, 0.12), 0.3)
-        )
-        crops[index].segments.append(next)
-        pageIndex = next.pageIndex
-    }
-
     private func delete(_ cropID: UUID) {
-        crops.removeAll { $0.id == cropID }
+        withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
+            crops.removeAll { $0.id == cropID }
+        }
         if selectedID == cropID { selectedID = nil }
+        MAHaptic.fire(.light)
     }
 
     private func setZoom(_ value: CGFloat) {
         withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
             zoom = min(max(value, 1), 2.5)
         }
+        // Zoomed in, the sheet no longer fits — dragging has to pan or the
+        // teacher cannot reach the other pages.
+        if value > 1.001, zoom > 1.001 { mode = .pan }
     }
 
     private func load() {
         crops = assignment.crops
-        if selectedID == nil {
-            selectedID = crops.last?.id
-        }
+        selectedID = nil
     }
 
     private func save() {

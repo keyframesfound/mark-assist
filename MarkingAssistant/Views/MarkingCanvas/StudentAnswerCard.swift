@@ -1,21 +1,34 @@
 import SwiftUI
 
-/// One student's answer to the question a section is about: their name as the
-/// card's title, the cropped answer underneath, and the mark sitting on it.
+/// One page-slice of a card's crop.
+///
+/// A teacher's crop can run over a page break. Each page keeps its own band,
+/// so the card stacks the slices in order and still reads as one answer — and
+/// each slice carries only the marks that live on its page.
+struct AnswerSlice: Identifiable {
+    let id: String
+    let page: SubmissionPage
+    let band: CropBand
+    let results: [QuestionResult]
+    let pageBlocks: [OCRTextBlock]
+    let bookmarks: [BookmarkRect]
+}
+
+/// One student's answer to what a section is about — one rubric row in the
+/// plain feed, or every row inside one of the teacher's crops — their name as
+/// the card's title, the cropped answer underneath, and the marks sitting on
+/// it.
 ///
 /// Every student gets a card, including the ones who never uploaded a page or
 /// whose page has no answer for this question. A class list with holes in it
 /// is how teachers lose track of who still owes work.
 struct StudentAnswerCard: View {
     let submission: Submission
-    let spec: QuestionSpec
-    let page: SubmissionPage?
-    let band: CropBand?
-    let results: [QuestionResult]
-    /// OCR lines for the page — they decide which margin is clear.
-    let pageBlocks: [OCRTextBlock]
-    /// Highlights on the page that cross this card's crop.
-    let bookmarks: [BookmarkRect]
+    /// Rubric rows this card decides: one, or all of a crop's rows.
+    let refs: [String]
+    /// The marks those rows add up to.
+    let totalMax: Double
+    let slices: [AnswerSlice]
     let flashToken: Int
     /// Set when a sidebar jump landed on one of this card's marks.
     let flashedMarkID: UUID?
@@ -28,40 +41,50 @@ struct StudentAnswerCard: View {
     let onStateChange: () -> Void
     let onRequestDecision: (QuestionResult, CGRect) -> Void
     let onDragCommit: () -> Void
-    let onCreateBookmark: (CGRect) -> Void
+    /// A highlight was dragged out over a slice — the page index and the
+    /// page-normalized rect.
+    let onCreateBookmark: (Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
     let onMoveBookmark: (BookmarkRect) -> Void
     let onEditNoteBookmark: (BookmarkRect) -> Void
 
+    private var results: [QuestionResult] {
+        slices.flatMap(\.results)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             header
-            Divider().overlay(MAColor.hairline)
-            if let page, let band {
-                AnswerCropView(
-                    page: page,
-                    band: band,
-                    results: results,
-                    pageBlocks: pageBlocks,
-                    bookmarks: bookmarks,
-                    flashMarkID: flashedMarkID,
-                    flashToken: flashToken,
-                    controller: controller,
-                    zoom: zoom,
-                    onInkChanged: onInkChanged,
-                    onMarkGesture: onMarkGesture,
-                    onWrittenMark: onWrittenMark,
-                    onTickInkChanged: onTickInkChanged,
-                    onStateChange: onStateChange,
-                    onRequestDecision: onRequestDecision,
-                    onDragCommit: onDragCommit,
-                    onCreateBookmark: onCreateBookmark,
-                    onDeleteBookmark: onDeleteBookmark,
-                    onMoveBookmark: onMoveBookmark,
-                    onEditNoteBookmark: onEditNoteBookmark
-                )
-            } else {
+            if slices.isEmpty {
                 missingAnswer
+            } else {
+                ForEach(slices) { slice in
+                    Divider().overlay(MAColor.hairline)
+                    AnswerCropView(
+                        page: slice.page,
+                        band: slice.band,
+                        results: slice.results,
+                        pageBlocks: slice.pageBlocks,
+                        bookmarks: slice.bookmarks,
+                        flashMarkID: flashedMarkID,
+                        flashToken: flashToken,
+                        controller: controller,
+                        zoom: zoom,
+                        onInkChanged: onInkChanged,
+                        onMarkGesture: onMarkGesture,
+                        onWrittenMark: onWrittenMark,
+                        onTickInkChanged: onTickInkChanged,
+                        onStateChange: onStateChange,
+                        onRequestDecision: onRequestDecision,
+                        onDragCommit: onDragCommit,
+                        onCreateBookmark: { rect in
+                            onCreateBookmark(slice.page.pageIndex, rect)
+                        },
+                        onDeleteBookmark: onDeleteBookmark,
+                        onMoveBookmark: onMoveBookmark,
+                        onEditNoteBookmark: onEditNoteBookmark
+                    )
+                }
             }
         }
         .background(MAColor.surfaceLowest)
@@ -73,16 +96,25 @@ struct StudentAnswerCard: View {
         .shadow(color: MAShadow.tint.opacity(0.06), radius: 6, x: 0, y: 2)
         .cardFlash(token: flashToken)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("answerCard-\(spec.questionRef)-\(submission.studentName)")
+        .accessibilityIdentifier("answerCard-\(refs.first ?? "")-\(submission.studentName)")
     }
 
-    /// Which of this card's marks the feed asked to flash.
+    // MARK: Header
+
     private var header: some View {
         HStack(spacing: 10) {
             Text(submission.studentName)
                 .font(.maLabelMD)
                 .foregroundStyle(MAColor.onSurface)
                 .lineLimit(1)
+
+            if refs.count > 1 {
+                Text("\(refs.count) questions")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.outline)
+                    .lineLimit(1)
+            }
+
             Spacer(minLength: 8)
             scoreChip
         }
@@ -92,9 +124,16 @@ struct StudentAnswerCard: View {
 
     @ViewBuilder
     private var scoreChip: some View {
-        if let result = results.first {
+        if slices.isEmpty, results.isEmpty {
+            Text(slices.isEmpty ? "No answer" : "Not marked")
+                .font(.maLabelSM)
+                .foregroundStyle(MAColor.outline)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(MAColor.surfaceContainer, in: Capsule())
+        } else if totalMax > 0 && !refs.isEmpty {
             HStack(spacing: 6) {
-                if let conflict = result.aiMarkConflict {
+                if let conflict = results.compactMap(\.aiMarkConflict).first {
                     HStack(spacing: 3) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 8, weight: .bold))
@@ -107,10 +146,11 @@ struct StudentAnswerCard: View {
                     .padding(.vertical, 3)
                     .background(MAColor.warningContainer, in: Capsule())
                     .accessibilityLabel("Score box overrides the approved AI mark of \(Format.mark(conflict))")
-                    .accessibilityIdentifier("aiConflict-\(spec.questionRef)-\(submission.studentName)")
+                    .accessibilityIdentifier("aiConflict-\(refs.first ?? "")-\(submission.studentName)")
                 }
+
                 HStack(spacing: 5) {
-                    if result.state == .suggested {
+                    if pendingCount > 0 {
                         Text("AI")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(MAColor.onPrimary)
@@ -118,48 +158,52 @@ struct StudentAnswerCard: View {
                             .padding(.vertical, 1)
                             .background(MAInk.ai, in: Capsule())
                     }
-                    Text(markText(for: result))
+                    Text("\(Format.mark(cardMark)) / \(Format.mark(totalMax))")
                         .font(.maScore(16).monospacedDigit())
                 }
-                .foregroundStyle(tint(for: result))
+                .foregroundStyle(tint)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(tint(for: result).opacity(0.12), in: Capsule())
+                .background(tint.opacity(0.12), in: Capsule())
             }
-        } else {
-            Text(page == nil ? "No answer" : "Not marked")
-                .font(.maLabelSM)
-                .foregroundStyle(MAColor.outline)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(MAColor.surfaceContainer, in: Capsule())
         }
     }
 
-    private func markText(for result: QuestionResult) -> String {
-        if result.state == .rejected && !result.markedByHand {
-            return "– / \(Format.mark(result.maxMark))"
+    /// What the card has earned so far. Undecided rows contribute the AI's
+    /// proposal, exactly as they would if accepted — the chip is a running
+    /// total, not a verdict.
+    private var cardMark: Double {
+        refs.reduce(0) { total, ref in
+            guard let result = results.first(where: { $0.questionRef == ref }) else {
+                return total
+            }
+            if result.state == .rejected && !result.markedByHand { return total }
+            return total + (result.state == .suggested ? result.aiMark : result.finalMark)
         }
-        let value = result.state == .suggested ? result.aiMark : result.finalMark
-        return "\(Format.mark(value)) / \(Format.mark(result.maxMark))"
     }
 
-    /// The chip's colour is the mark's own: green for full marks, red for
-    /// some, grey for none — never an approval glyph.
-    private func tint(for result: QuestionResult) -> Color {
-        if result.state == .rejected && !result.markedByHand {
-            return MAColor.outline
-        }
-        let value = result.state == .suggested ? result.aiMark : result.finalMark
-        return MAInk.score(value, of: result.maxMark)
+    /// Rows still waiting on the teacher, or on the AI at all.
+    private var pendingCount: Int {
+        refs.filter { ref in
+            guard let result = results.first(where: { $0.questionRef == ref }) else {
+                return true
+            }
+            return result.state == .suggested
+        }.count
     }
+
+    private var tint: Color {
+        MAInk.score(cardMark, of: totalMax)
+    }
+
+    // MARK: Empty
 
     private var missingAnswer: some View {
         VStack(spacing: 6) {
             Image(systemName: submission.pages.isEmpty ? "doc.questionmark" : "questionmark.folder")
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(MAColor.outline)
-            Text(submission.pages.isEmpty ? "No page uploaded" : "No page for \(spec.questionRef)")
+            Text(submission.pages.isEmpty ? "No page uploaded" : "No page for \(refs.first ?? "this question")")
                 .font(.maLabelSM)
                 .foregroundStyle(MAColor.onSurfaceVariant)
             if let message = problemMessage {

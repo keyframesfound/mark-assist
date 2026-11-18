@@ -190,6 +190,9 @@ enum DemoData {
         }
 
         seedQuiz2CSpecs(into: assignment)
+        if !ProcessInfo.processInfo.arguments.contains("-cropSetupDemo") {
+            seedQuiz2CCrops(into: assignment)
+        }
 
         let files = (try? FileManager.default.contentsOfDirectory(
             at: studentsDir,
@@ -233,6 +236,30 @@ enum DemoData {
                 page.submission = submission
                 submission.pages.append(page)
             }
+
+            // One AI suggestion per rubric row, so the feed has marks, score
+            // boxes and ghost numbers to lay out. Deterministic: alternate
+            // full marks and zero by row so screenshots stay comparable.
+            let ordered = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
+            for (index, spec) in ordered.enumerated() {
+                guard spec.blankPageIndex < pageCount else { continue }
+                let aiMark: Double = index % 2 == 0 ? spec.maxMark : 0
+                let result = QuestionResult(
+                    questionRef: spec.questionRef,
+                    questionSpecId: spec.id,
+                    pageIndex: spec.blankPageIndex,
+                    anchorX: 0.66,
+                    anchorY: spec.anchorY,
+                    aiMark: aiMark,
+                    maxMark: spec.maxMark,
+                    aiFeedback: "Seeded for the Quiz 2C fixture.",
+                    confidence: .medium,
+                    state: .suggested,
+                    finalMark: aiMark
+                )
+                result.submission = submission
+                submission.results.append(result)
+            }
         }
 
         try? context.save()
@@ -240,14 +267,14 @@ enum DemoData {
 
     private static func seedQuiz2CSpecs(into assignment: Assignment) {
         let specs: [(ref: String, page: Int, y: Double, max: Double)] = [
-            ("A1", 0, 0.17, 1), ("A2", 0, 0.20, 1), ("A3", 0, 0.23, 1),
-            ("B1", 0, 0.45, 1), ("B2", 0, 0.58, 1), ("B3", 0, 0.70, 1), ("B4", 1, 0.15, 1),
-            ("C1(a)", 1, 0.33, 1), ("C1(b)", 1, 0.33, 1), ("C2(c)", 1, 0.40, 1),
-            ("C3(d)", 1, 0.47, 1), ("C3(e)", 1, 0.50, 1),
-            ("D1(a)", 2, 0.10, 1),
-            ("D1(b)(i)", 2, 0.18, 1), ("D1(b)(ii)", 2, 0.26, 2), ("D1(b)(iii)", 2, 0.36, 1),
-            ("D1(c)(i)", 2, 0.50, 2), ("D1(c)(ii)", 2, 0.66, 3),
-            ("D2(a)", 3, 0.15, 2), ("D2(b)", 3, 0.30, 2), ("D2(c)", 3, 0.45, 2), ("D2(d)", 3, 0.60, 2),
+            ("A1", 0, 0.155, 1), ("A2", 0, 0.225, 1), ("A3", 0, 0.295, 1),
+            ("B1", 0, 0.46, 1), ("B2", 0, 0.56, 1), ("B3", 0, 0.66, 1), ("B4", 1, 0.13, 1),
+            ("C1(a)", 1, 0.26, 1), ("C1(b)", 1, 0.34, 1), ("C2(c)", 1, 0.42, 1),
+            ("C3(d)", 1, 0.50, 1), ("C3(e)", 1, 0.58, 1),
+            ("D1(a)", 2, 0.12, 1),
+            ("D1(b)(i)", 2, 0.22, 1), ("D1(b)(ii)", 2, 0.34, 2), ("D1(b)(iii)", 2, 0.46, 1),
+            ("D1(c)(i)", 2, 0.58, 2), ("D1(c)(ii)", 2, 0.70, 3),
+            ("D2(a)", 3, 0.14, 2), ("D2(b)", 3, 0.28, 2), ("D2(c)", 3, 0.42, 2), ("D2(d)", 3, 0.56, 2),
         ]
         for (index, item) in specs.enumerated() {
             let spec = QuestionSpec(
@@ -264,6 +291,43 @@ enum DemoData {
             spec.assignment = assignment
             assignment.questionSpecs.append(spec)
         }
+    }
+
+    /// Quiz 2C's areas as a teacher would draw them: three questions to a
+    /// block, one rectangle per block. The feed then marks a whole block —
+    /// 1(b)(i), (ii) and (iii) decided on the same picture.
+    private static func seedQuiz2CCrops(into assignment: Assignment) {
+        let specs = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
+        var crops: [QuestionCrop] = []
+        var pending: [QuestionSpec] = []
+
+        func flush() {
+            guard let first = pending.first, let last = pending.last else { return }
+            let top = max(first.anchorY - 0.075, 0.01)
+            let bottom = min(last.anchorY + 0.15, 0.99)
+            crops.append(QuestionCrop(
+                questionRefs: pending.map(\.questionRef),
+                segments: [CropSegment(
+                    pageIndex: first.blankPageIndex,
+                    x: 0.06,
+                    y: top,
+                    width: 0.88,
+                    height: max(bottom - top, 0.12)
+                )],
+                sortOrder: crops.count
+            ))
+            pending.removeAll()
+        }
+
+        for spec in specs {
+            if let page = pending.first?.blankPageIndex, page != spec.blankPageIndex {
+                flush()
+            }
+            pending.append(spec)
+            if pending.count == 3 { flush() }
+        }
+        flush()
+        assignment.crops = crops
     }
 
     /// One drawn area per demo question, so question-by-question mode has a

@@ -739,10 +739,49 @@ struct AssignmentDetailGridView: View {
         assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
     }
 
-    private func decidedCount(for spec: QuestionSpec) -> Int {
+    private func decidedCount(for refs: [String]) -> Int {
         assignment.submissions.reduce(0) { total, submission in
-            let result = submission.results.first { $0.questionRef == spec.questionRef }
-            return total + (result?.hasDecidedMark == true ? 1 : 0)
+            let done = refs.allSatisfy { ref in
+                submission.results.first { $0.questionRef == ref }?.hasDecidedMark == true
+            }
+            return total + (done ? 1 : 0)
+        }
+    }
+
+    /// One way into the feed, matching what the feed marks: a teacher's crop
+    /// when the areas are drawn, a rubric row when they are not.
+    private struct MarkEntry: Identifiable {
+        let id: String
+        let label: String
+        let title: String
+        let refs: [String]
+        let maxMark: Double
+    }
+
+    private var markingEntries: [MarkEntry] {
+        if assignment.usesCropFeed {
+            return assignment.crops.map { crop in
+                let refs = assignment.orderedRefs(for: crop)
+                let specs = refs.compactMap { ref in
+                    assignment.questionSpecs.first { $0.questionRef == ref }
+                }
+                return MarkEntry(
+                    id: crop.id.uuidString,
+                    label: crop.label,
+                    title: refs.joined(separator: " · "),
+                    refs: refs,
+                    maxMark: specs.reduce(0) { $0 + $1.maxMark }
+                )
+            }
+        }
+        return orderedSpecs.map { spec in
+            MarkEntry(
+                id: spec.id.uuidString,
+                label: spec.questionRef,
+                title: spec.questionText,
+                refs: [spec.questionRef],
+                maxMark: spec.maxMark
+            )
         }
     }
 
@@ -757,7 +796,9 @@ struct AssignmentDetailGridView: View {
                     Text("Mark")
                         .font(.maHeadlineSM)
                         .foregroundStyle(MAColor.onSurface)
-                    Text("the whole paper, or one question across the class")
+                    Text(assignment.usesCropFeed
+                         ? "the whole paper, or one of your areas across the class"
+                         : "the whole paper, or one question across the class")
                         .font(.maBodySM)
                         .foregroundStyle(MAColor.onSurfaceVariant)
                     Spacer(minLength: 0)
@@ -777,18 +818,20 @@ struct AssignmentDetailGridView: View {
                         .buttonStyle(.pressable)
                         .accessibilityIdentifier("entry-fullPaper")
 
-                        ForEach(orderedSpecs) { spec in
+                        ForEach(markingEntries) { entry in
                             NavigationLink {
                                 MarkingWorkspaceView(
                                     assignment: assignment,
                                     startSubmission: first,
-                                    entry: .questionFeed(questionRef: spec.questionRef)
+                                    entry: .questionFeed(
+                                        questionRef: entry.refs.first ?? entry.label
+                                    )
                                 )
                             } label: {
-                                questionEntryCard(spec)
+                                questionEntryCard(entry)
                             }
                             .buttonStyle(.pressable)
-                            .accessibilityIdentifier("entry-question-\(spec.questionRef)")
+                            .accessibilityIdentifier("entry-question-\(entry.label)")
                         }
                     }
                     .padding(.vertical, 2)
@@ -827,24 +870,24 @@ struct AssignmentDetailGridView: View {
         }
     }
 
-    private func questionEntryCard(_ spec: QuestionSpec) -> some View {
-        let decided = decidedCount(for: spec)
+    private func questionEntryCard(_ entry: MarkEntry) -> some View {
+        let decided = decidedCount(for: entry.refs)
         let total = max(assignment.submissions.count, 1)
         let fraction = Double(decided) / Double(total)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(spec.questionRef)
+                Text(entry.label)
                     .font(.maScore(12).monospacedDigit())
                     .foregroundStyle(MAColor.onPrimary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(MAColor.primary, in: Capsule())
                 Spacer(minLength: 0)
-                Text("\(Format.mark(spec.maxMark)) marks")
+                Text("\(Format.mark(entry.maxMark)) marks")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
             }
-            Text(spec.questionText)
+            Text(entry.title)
                 .font(.maLabelSM)
                 .foregroundStyle(MAColor.onSurface)
                 .lineLimit(2)

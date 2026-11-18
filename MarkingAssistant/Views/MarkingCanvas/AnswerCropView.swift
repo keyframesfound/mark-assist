@@ -81,30 +81,38 @@ struct AnswerCropView: View {
     }
 
     private func content(width: CGFloat, pageHeight: CGFloat, cropHeight: CGFloat) -> some View {
-        // The question's score box, clamped into this band so it is always
-        // visible. Ink written inside it settles the mark; ink anywhere else
-        // in the crop is annotation. The margin is chosen per page: right
-        // where the page leaves room there, left when it does not.
-        let scoreBox = results.first.map {
-            ScoreBox.placement(
-                for: $0.questionRef,
-                anchorY: $0.anchorY,
-                band: band,
-                margin: margin
-            )
+        // One box per question the crop covers, allocated together so a crop
+        // holding 1(b)(i), (ii) and (iii) gets three boxes down the margin
+        // instead of three boxes on top of each other. Ink written inside a
+        // box settles that question; ink anywhere else in the crop is
+        // annotation. The margin is chosen per page: right where the page
+        // leaves room there, left when it does not.
+        let scoreBoxes = ScoreBox.placements(
+            for: results.map { (questionRef: $0.questionRef, anchorY: $0.anchorY) },
+            band: band,
+            margin: margin
+        )
+        func result(_ ref: String) -> QuestionResult? {
+            results.first { $0.questionRef == ref }
         }
+        func box(for result: QuestionResult) -> ScoreBox? {
+            scoreBoxes.first { $0.questionRef == result.questionRef }
+        }
+
         return ZStack(alignment: .topLeading) {
             CropImageView(page: page, band: band, width: width)
                 .frame(width: width, height: cropHeight)
                 .clipped()
 
-            if let scoreBox {
+            ForEach(scoreBoxes, id: \.questionRef) { box in
+                let owner = result(box.questionRef)
                 ScoreBoxGuide(
-                    box: scoreBox,
-                    maxMark: results.first?.maxMark ?? 0,
+                    box: box,
+                    maxMark: owner?.maxMark ?? 0,
                     pageWidth: width,
                     pageHeight: pageHeight,
-                    aiMark: results.first?.aiMarkConflict,
+                    ghostMark: owner.flatMap { $0.state == .suggested ? $0.aiMark : nil },
+                    conflictMark: owner?.aiMarkConflict,
                     isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
                     pageOffsetY: -CGFloat(band.top) * pageHeight
                 )
@@ -114,31 +122,32 @@ struct AnswerCropView: View {
                 width: width,
                 pageHeight: pageHeight,
                 cropHeight: cropHeight,
-                scoreBox: scoreBox
+                scoreBoxes: scoreBoxes
             )
 
-            // Scribble lives on the box: the score is read as text the moment
+            // Scribble lives on each box: the score is read as text the moment
             // the pen lifts, with no recognition wait at all.
-            if let scoreBox,
-               !controller.isPanMode,
+            if !controller.isPanMode,
                !controller.isBookmarkToolActive,
                controller.selectedTool != .eraser {
-                ScoreScribbleBox(
-                    box: scoreBox,
-                    maxMark: results.first?.maxMark ?? 0,
-                    pageOffsetY: -CGFloat(band.top) * pageHeight,
-                    pageWidth: width,
-                    pageHeight: pageHeight,
-                    onScore: { value in
-                        onWrittenMark(
-                            value,
-                            CGPoint(x: scoreBox.rect.midX, y: scoreBox.rect.midY)
-                        )
-                    },
-                    onStroke: { lines in
-                        commitScribbleInk(lines, box: scoreBox)
-                    }
-                )
+                ForEach(scoreBoxes, id: \.questionRef) { box in
+                    ScoreScribbleBox(
+                        box: box,
+                        maxMark: result(box.questionRef)?.maxMark ?? 0,
+                        pageOffsetY: -CGFloat(band.top) * pageHeight,
+                        pageWidth: width,
+                        pageHeight: pageHeight,
+                        onScore: { value in
+                            onWrittenMark(
+                                value,
+                                CGPoint(x: box.rect.midX, y: box.rect.midY)
+                            )
+                        },
+                        onStroke: { lines in
+                            commitScribbleInk(lines, box: box)
+                        }
+                    )
+                }
             }
 
             // Draw the highlight before the existing ones so a drag starting
@@ -183,7 +192,7 @@ struct AnswerCropView: View {
                     externalDecision: true,
                     compact: true,
                     margin: margin,
-                    scoreBoxRect: scoreBox?.rect,
+                    scoreBoxRect: box(for: result)?.rect,
                     onRequestDecision: { frame in onRequestDecision(result, frame) },
                     onDragMark: { translation in
                         move(result, by: translation, pageWidth: width, pageHeight: pageHeight)
@@ -239,7 +248,7 @@ struct AnswerCropView: View {
         width: CGFloat,
         pageHeight: CGFloat,
         cropHeight: CGFloat,
-        scoreBox: ScoreBox?
+        scoreBoxes: [ScoreBox]
     ) -> some View {
         // Always the live canvas: the preview substitution dimmed the ink the
         // moment the scroll tool was picked.
@@ -258,7 +267,7 @@ struct AnswerCropView: View {
                     onWrittenMark(value, normalized)
                 },
                 onTickInkChanged: onTickInkChanged,
-                scoreBoxes: scoreBox.map { [$0] } ?? [],
+                scoreBoxes: scoreBoxes,
                 fingerDrawing: false,
                 // The canvas keeps page coordinates, but its window is only
                 // the band: page-sized hit areas were covering the feed.
