@@ -331,15 +331,14 @@ struct QuestionFeedView: View {
             controller: controller,
             zoom: zoomFor(student, section),
             onInkChanged: { onInkChanged(student) },
-            onMarkGesture: { verdict, point in
-                applyGesture(verdict, at: point, to: student, results: results)
-            },
+            // Ticks and crosses are drafting now: they settle nothing, so
+            // the feed ignores the gesture entirely.
+            onMarkGesture: { _, _ in },
             onWrittenMark: { value, point in
                 applyWritten(value, at: point, to: student, results: results)
             },
-            onTickInkChanged: { centres, emptiedBoxes in
-                repairTicks(
-                    centres,
+            onTickInkChanged: { _, emptiedBoxes in
+                repairWrittenScores(
                     emptiedBoxes: emptiedBoxes,
                     for: student,
                     section: section
@@ -532,62 +531,23 @@ struct QuestionFeedView: View {
         }
     }
 
-    /// Ink in a crop settles that crop's own row — the card *is* the target,
-    /// so there is no page-wide nearest-mark search like the paper canvas.
-    private func applyGesture(
-        _ verdict: MarkGestureClassifier.Verdict,
-        at point: CGPoint,
-        to student: Submission,
-        results: [QuestionResult]
-    ) {
-        guard let result = nearestResult(to: point, in: results) else { return }
-        switch verdict {
-        case .tick:
-            guard MarkSettlement.applyTick(to: result) != .ignored else { return }
-            MAHaptic.fire(.success)
-        case .cross:
-            MarkSettlement.applyCross(to: result)
-            MAHaptic.fire(.warning)
-        case .none:
-            return
-        }
-        onStateChange(student)
-    }
-
-    /// Ticks left on the page after an erase are the score, for every row this
-    /// card covers. A written score whose ink was erased goes with it.
-    private func repairTicks(
-        _ centres: [CGPoint],
+    /// A written score whose ink was erased goes with it. Ticks are drafting,
+    /// so there is no longer a count to repair.
+    private func repairWrittenScores(
         emptiedBoxes: Set<String>,
         for student: Submission,
         section: FeedSection
     ) {
         var changed = false
         for ref in section.refs {
-            guard let result = student.results.first(where: { $0.questionRef == ref })
+            guard let result = student.results.first(where: { $0.questionRef == ref }),
+                  result.markedByNumber,
+                  emptiedBoxes.contains(ref)
             else { continue }
-
-            if result.markedByNumber {
-                guard emptiedBoxes.contains(ref) else { continue }
-                result.finalMark = 0
-                result.state = .rejected
-                result.markedByNumber = false
-                result.markedByHand = true
-                changed = true
-                continue
-            }
-
-            guard result.markedByHand else { continue }
-            let pageResults = student.results.filter { $0.pageIndex == result.pageIndex }
-            let count = min(
-                centres.filter {
-                    MarkTargeting.target(atY: $0.y, results: pageResults)?.questionRef == ref
-                }.count,
-                Int(result.maxMark)
-            )
-            guard result.finalMark != Double(count) else { continue }
-            result.finalMark = Double(count)
-            result.state = count > 0 ? .confirmed : .rejected
+            result.finalMark = 0
+            result.state = .rejected
+            result.markedByNumber = false
+            result.markedByHand = true
             changed = true
         }
         if changed { onStateChange(student) }

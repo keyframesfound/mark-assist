@@ -11,10 +11,6 @@ struct ScoreBoxGuide: View {
     let maxMark: Double
     let pageWidth: CGFloat
     let pageHeight: CGFloat
-    /// The AI's proposal. It is deliberately *not* drawn in the box — the box
-    /// is the teacher's writing space, and a number printed in it looked like
-    /// an overlap. The suggestion sits in the mark beside the box instead.
-    var ghostMark: Double? = nil
     /// The AI mark this question's written score displaced, when the teacher
     /// had already approved it. Turns the box amber and names the other
     /// number — the conflict lives where it was created.
@@ -49,17 +45,6 @@ struct ScoreBoxGuide: View {
                             dash: [6, 4]
                         )
                     )
-            }
-            .overlay(alignment: .topTrailing) {
-                // The maximum only. It used to sit in the corner at 9pt and
-                // read like a clipped score; smaller and tucked in, it is a
-                // label again.
-                Text("/\(Format.mark(maxMark))")
-                    .font(.system(size: 8, weight: .medium).monospacedDigit())
-                    .foregroundStyle(stroke.opacity(0.8))
-                    .padding(.top, 2)
-                    .padding(.trailing, 3)
-                    .accessibilityHidden(true)
             }
             .overlay(alignment: .bottomLeading) {
                 // Only when the score box displaced an approved AI mark.

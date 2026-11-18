@@ -40,10 +40,6 @@ struct AISuggestionBadgeView: View {
     /// The question's score box, in page fractions. In a compact mark the
     /// badge is placed clear of it instead of sharing its row.
     var scoreBoxRect: CGRect? = nil
-    /// Every other score box on this page, in page fractions. They are the
-    /// obstacles a mark must not be dropped on top of: a mark belongs in the
-    /// white space between them, not over one.
-    var otherScoreBoxes: [CGRect] = []
     var onRequestDecision: ((CGRect) -> Void)? = nil
     /// Drag-to-reposition, reported as a translation in points. Only wired up
     /// inside crops; the whole-paper canvas leaves marks where OCR put them.
@@ -65,7 +61,19 @@ struct AISuggestionBadgeView: View {
 
     var body: some View {
         Group {
-            if externalDecision {
+            if compact {
+                // The whole mark lives inside the score box. It must not take
+                // the Pencil's strokes: only the two buttons are hit-testable,
+                // so handwriting still reaches Scribble underneath.
+                MarkInkView(
+                    result: result,
+                    showsQuickAccept: true,
+                    compact: true,
+                    identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
+                    onQuickAccept: confirm,
+                    onQuickReject: reject
+                )
+            } else if externalDecision {
                 MarkInkView(
                     result: result,
                     showsQuickAccept: true,
@@ -101,23 +109,12 @@ struct AISuggestionBadgeView: View {
                 )
             }
         }
-        .fixedSize()
-        .background {
-            // Width only. Reading the frame in the global space on every
-            // scroll made every badge update every frame, which is what made
-            // the feed drag; the decision overlay now uses the tap location.
-            GeometryReader { proxy in
-                Color.clear
-                    .preference(key: BadgeWidthKey.self, value: proxy.size.width)
-                    .preference(key: BadgeHeightKey.self, value: proxy.size.height)
-            }
-        }
-        .onPreferenceChange(BadgeWidthKey.self) { contentWidth = $0 }
-        .onPreferenceChange(BadgeHeightKey.self) { contentHeight = $0 }
-        .contentShape(Rectangle())
-        .simultaneousGesture(dragGesture)
+        .fixedSize(horizontal: !compact, vertical: !compact)
+        // In a crop (and on the paper) the mark *is* the score box: the score
+        // prints inside it and the decision buttons sit along its bottom.
+        .frame(width: boxFrame?.width, height: boxFrame?.height)
         .scaleEffect(pulseScale)
-        .position(x: x, y: y)
+        .position(x: boxFrame?.midX ?? x, y: boxFrame?.midY ?? y)
         .animation(MASpring.resolved(.snap, reduceMotion: reduceMotion), value: result.state)
         .animation(MASpring.resolved(.snap, reduceMotion: reduceMotion), value: isExpanded)
     }
@@ -176,62 +173,22 @@ struct AISuggestionBadgeView: View {
         return contentWidth / 2
     }
 
-    /// Where a compact mark goes: the white space around its own score box.
-    ///
-    /// A mark used to be parked at the answer's end, which on a worksheet is
-    /// the last printed word, and then, once the score boxes arrived, on the
-    /// box itself. Neither is white space. The badge now takes the first gap
-    /// that is actually empty — below the box, above it, or level with it in
-    /// the margin — and never lands on another box.
-    private func compactPoint() -> CGPoint? {
-        guard compact, !isExpanded else { return nil }
-        let half = max(halfWidth, 34)
-        let heightHalf = max(contentHeight / 2, 20)
-        let limit = visibleHeight > 0 ? visibleHeight : pageHeight
-
-        // The teacher writes the score at the end of the answer, not out in
-        // the far margin: that is where the eye goes back to check it.
-        let anchorX = CGFloat(result.anchorX) * pageWidth
-        let anchorY = (CGFloat(result.anchorY) - CGFloat(cropTop)) * pageHeight
-        var x = anchorX + half + 4
-        var y = anchorY
-
-        if let scoreBoxRect {
-            let boxTop = (CGFloat(scoreBoxRect.minY) - CGFloat(cropTop)) * pageHeight
-            let boxBottom = (CGFloat(scoreBoxRect.maxY) - CGFloat(cropTop)) * pageHeight
-            let boxLeft = CGFloat(scoreBoxRect.minX) * pageWidth
-            let boxRight = CGFloat(scoreBoxRect.maxX) * pageWidth
-
-            // Never on the box: stop short of the edge the box lives behind.
-            if margin == .right {
-                x = min(x, boxLeft - half - 6)
-            } else {
-                x = max(x, boxRight + half + 6)
-            }
-
-            // The answer runs into the box's column: take the free row just
-            // below it, or above when the crop ends there.
-            let overlapsX = x + half > boxLeft - 2 && x - half < boxRight + 2
-            if overlapsX, y + heightHalf > boxTop - 2, y - heightHalf < boxBottom + 2 {
-                let below = boxBottom + heightHalf + 6
-                let above = boxTop - heightHalf - 6
-                if below + heightHalf <= limit - 2 {
-                    y = below
-                } else if above - heightHalf >= 2 {
-                    y = above
-                }
-            }
-        }
-
-        x = min(max(x, half + 6), pageWidth - half - 6)
-        y = min(max(y, heightHalf + 2), max(limit - heightHalf - 2, heightHalf + 2))
-        return CGPoint(x: x, y: y)
+    /// The score box, in this view's points. Compact marks are drawn inside
+    /// it — the number where the teacher's number will go, the buttons under
+    /// it — so nothing has to be parked in the margin beside it.
+    private var boxFrame: CGRect? {
+        guard compact, let scoreBoxRect else { return nil }
+        return CGRect(
+            x: CGFloat(scoreBoxRect.minX) * pageWidth,
+            y: (CGFloat(scoreBoxRect.minY) - CGFloat(cropTop)) * pageHeight,
+            width: CGFloat(scoreBoxRect.width) * pageWidth,
+            height: CGFloat(scoreBoxRect.height) * pageHeight
+        )
     }
 
     /// Leading-edge anchoring: the badge grows to the right of the answer so
     /// the tick starts just past the last line instead of over the text.
     private var x: CGFloat {
-        if let slot = compactPoint() { return slot.x }
         let anchor = CGFloat(result.anchorX) * pageWidth
         let half = max(halfWidth, 40)
         if compact, !isExpanded {
@@ -245,7 +202,6 @@ struct AISuggestionBadgeView: View {
     }
 
     private var y: CGFloat {
-        if let slot = compactPoint() { return slot.y }
         let raw = (CGFloat(result.anchorY) - CGFloat(cropTop)) * pageHeight
         // Inside a crop the visible box is the band, not the page: keep the
         // ink fully in frame however close the answer sits to the edge.
@@ -365,11 +321,63 @@ struct MarkInkView: View {
     }
 
     var body: some View {
-        if isSuggested {
+        if compact {
+            VStack(spacing: 2) {
+                compactScore
+                // A written number is the teacher's decision; buttons on top
+                // of it could overwrite it by accident.
+                if !result.markedByNumber {
+                    quickButtons
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 1)
+        } else if isSuggested {
             suggestedInk
         } else {
             settledInk
         }
+    }
+
+    /// The number printed in the box, above the decision buttons.
+    ///
+    /// A one-mark question just says "1"; a bigger one says "1/2" so the
+    /// maximum is on the paper. Once the teacher writes a number themselves
+    /// the ink is the number — nothing is printed over it.
+    @ViewBuilder
+    private var compactScore: some View {
+        if result.markedByNumber {
+            Color.clear.frame(height: 16)
+        } else {
+            Text(compactScoreText)
+                .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                .foregroundStyle(compactScoreColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                // The score is a label, not a control: taps and strokes pass
+                // through to the box underneath.
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var compactScoreText: String {
+        if isSuggested {
+            return result.maxMark > 1
+                ? "\(Format.mark(result.aiMark))/\(Format.mark(result.maxMark))"
+                : Format.mark(result.aiMark)
+        }
+        if result.state == .rejected && !result.markedByHand {
+            return "–"
+        }
+        return result.maxMark > 1
+            ? "\(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))"
+            : Format.mark(result.finalMark)
+    }
+
+    private var compactScoreColor: Color {
+        if isSuggested { return MAInk.ai.opacity(0.85) }
+        if result.state == .rejected && !result.markedByHand { return MAColor.outline }
+        return MAInk.score(result.finalMark, of: result.maxMark)
     }
 
     private var suggestedInk: some View {
@@ -394,16 +402,18 @@ struct MarkInkView: View {
 
         return Group {
             if compact {
-                // Two buttons over the AI's number, all of it in the clear
-                // strip beside the score box: the box itself stays empty for
-                // the teacher's ink. The row stays tappable (and addressable)
-                // so opening the accept/reject card still works.
+                // Inside the box: the AI's number where the teacher's number
+                // will go, and the two decision buttons along the bottom.
                 VStack(spacing: 2) {
-                    quickButtons
-                    Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
-                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                    Text(scoreLabel(result.aiMark, result.maxMark))
+                        .font(.system(size: 18, weight: .semibold).monospacedDigit())
                         .foregroundStyle(MAInk.ai.opacity(0.85))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    quickButtons
                 }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 1)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
                     SpatialTapGesture(coordinateSpace: .global)
@@ -424,15 +434,15 @@ struct MarkInkView: View {
     @ViewBuilder
     private var quickButtons: some View {
         if showsQuickAccept, let onQuickAccept {
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 4 : 8) {
                 // Quick accept on the paper. Rejecting is a considered
                 // decision, so it lives in the accept/reject card (where the
                 // AI's reasoning is visible too).
                 Button(action: onQuickAccept) {
                     Image(systemName: "checkmark")
-                        .font(.system(size: compact ? 12 : 15, weight: .black))
+                        .font(.system(size: compact ? 11 : 15, weight: .black))
                         .foregroundStyle(MAColor.onPrimary)
-                        .frame(width: compact ? 30 : 36, height: compact ? 30 : 36)
+                        .frame(width: compact ? 26 : 36, height: compact ? 26 : 36)
                         .background(MAInk.pen, in: Circle())
                         .contentShape(Circle())
                 }
@@ -464,38 +474,59 @@ struct MarkInkView: View {
         }
     }
 
+    /// One number, written the way the paper writes it: "1" for a one-mark
+    /// question, "1/2" when the maximum has to be said.
+    private func scoreLabel(_ value: Double, _ maxMark: Double) -> String {
+        maxMark > 1
+            ? "\(Format.mark(value))/\(Format.mark(maxMark))"
+            : Format.mark(value)
+    }
+
     private var settledInk: some View {
         let confirmed = result.state == .confirmed
         // Declining the AI is not a zero: the question stays open for the
-        // teacher's own ink (a written number, ticks, or a cross).
+        // teacher's own ink (a written number) or the buttons.
         let awaitingMark = result.state == .rejected && !result.markedByHand
         // The teacher accepted the AI's number and then wrote a different one
         // in the score box. The box wins, but both numbers stay on screen.
         let conflict = result.aiMarkConflict
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(awaitingMark
-                 ? "– / \(Format.mark(result.maxMark))"
-                 : compact
-                   ? "\(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))"
-                   : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
-                .font(compact ? .maScore(20) : .maScore(27))
-                .monospacedDigit()
-                // No tick, no cross: the colour of the score says how it went —
-                // green at full marks, red with marks, grey at zero.
-                .foregroundStyle(
-                    awaitingMark
-                        ? MAColor.outline
-                        : MAInk.score(result.finalMark, of: result.maxMark)
-                )
-                .opacity(confirmed ? 1 : 0.8)
-                .rotationEffect(.degrees(confirmed && !compact ? -2 : 0))
 
-            if let conflict {
-                conflictChip(conflict)
-                    .opacity(confirmed ? 1 : 0.85)
+        return Group {
+            if compact, result.markedByNumber {
+                // The teacher's own number is already ink in the box; printing
+                // it again would draw it twice.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(awaitingMark
+                         ? "–"
+                         : compact
+                           ? scoreLabel(result.finalMark, result.maxMark)
+                           : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
+                        .font(compact ? .maScore(20) : .maScore(27))
+                        .lineLimit(1)
+                        .minimumScaleFactor(compact ? 0.6 : 1)
+                        .monospacedDigit()
+                        // No tick, no cross: the colour of the score says how it went —
+                        // green at full marks, red with marks, grey at zero.
+                        .foregroundStyle(
+                            awaitingMark
+                                ? MAColor.outline
+                                : MAInk.score(result.finalMark, of: result.maxMark)
+                        )
+                        .opacity(confirmed ? 1 : 0.8)
+                        .rotationEffect(.degrees(confirmed && !compact ? -2 : 0))
+
+                    if let conflict {
+                        conflictChip(conflict)
+                            .opacity(confirmed ? 1 : 0.85)
+                    }
+                }
             }
         }
-        .padding(compact ? 4 : 10)
+        .padding(compact ? 2 : 10)
         .contentShape(Rectangle())
         // A settled mark stays tappable: reopening it offers the opposite
         // decision (confirmed → rejected, rejected → the AI's mark back).

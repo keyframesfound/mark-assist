@@ -72,9 +72,6 @@ struct PageCompositeView: View {
                         maxMark: maxMark(for: box.questionRef),
                         pageWidth: width,
                         pageHeight: height,
-                        ghostMark: pageResults
-                            .first { $0.questionRef == box.questionRef }
-                            .flatMap { $0.state == .suggested ? $0.aiMark : nil },
                         conflictMark: pageResults
                             .first { $0.questionRef == box.questionRef }?
                             .aiMarkConflict,
@@ -95,14 +92,14 @@ struct PageCompositeView: View {
                             // the workspace persist it and refresh the Drive copy.
                             notifyInkChange()
                         },
-                        onMarkGesture: { verdict, normalized, _ in
-                            applyMarkGesture(verdict, at: normalized)
-                        },
+                        // Ticks and crosses are drafting: ink on the page,
+                        // never a mark.
+                        onMarkGesture: { _, _, _ in },
                         onWrittenMark: { value, normalized, _ in
                             applyWrittenMark(value, at: normalized)
                         },
-                        onTickInkChanged: { centres, emptiedBoxes in
-                            repairTickMarks(centres, emptiedBoxes: emptiedBoxes)
+                        onTickInkChanged: { _, emptiedBoxes in
+                            repairWrittenScores(emptiedBoxes: emptiedBoxes)
                         },
                         scoreBoxes: scoreBoxes
                     )
@@ -161,9 +158,6 @@ struct PageCompositeView: View {
                         scoreBoxRect: scoreBoxes
                             .first { $0.questionRef == result.questionRef }?
                             .rect,
-                        otherScoreBoxes: scoreBoxes
-                            .filter { $0.questionRef != result.questionRef }
-                            .map(\.rect)
                     )
                     .allowsHitTesting(!bookmarkMode)
                 }
@@ -289,28 +283,6 @@ struct PageCompositeView: View {
         onDeleteBookmark(bookmark)
     }
 
-    /// The teacher drew a tick or cross on the paper. `MarkSettlement` owns
-    /// what each glyph means, so the feed and the paper can't disagree.
-    private func applyMarkGesture(
-        _ verdict: MarkGestureClassifier.Verdict,
-        at normalized: CGPoint
-    ) {
-        guard verdict != .none,
-              let target = gestureTarget(at: normalized) else { return }
-
-        switch verdict {
-        case .tick:
-            guard MarkSettlement.applyTick(to: target) != .ignored else { return }
-            MAHaptic.fire(.success)
-        case .cross:
-            MarkSettlement.applyCross(to: target)
-            MAHaptic.fire(.warning)
-        case .none:
-            return
-        }
-        notifyStateChange()
-    }
-
     /// The teacher wrote a number beside a question's answer — Vision read it;
     /// that question takes the value outright. Unlike a tick, a written number
     /// may rewrite a mark the teacher already accepted: correcting "2" to "3"
@@ -329,33 +301,16 @@ struct PageCompositeView: View {
         notifyStateChange()
     }
 
-    /// After ink is erased, the ticks left on the page are the score. A
-    /// question the teacher marked with ticks loses a mark when a tick is
-    /// deleted, and goes back to zero when none are left.
-    private func repairTickMarks(_ centres: [CGPoint], emptiedBoxes: Set<String>) {
-        var counts: [String: Int] = [:]
-        for centre in centres {
-            guard let target = MarkTargeting.target(atY: centre.y, results: pageResults)
-            else { continue }
-            counts[target.questionRef, default: 0] += 1
-        }
-
+    /// A written score whose ink was erased is gone with it. Ticks and
+    /// crosses are drafting, so erasing one changes nothing.
+    private func repairWrittenScores(emptiedBoxes: Set<String>) {
         var changed = false
-        for result in pageResults {
-            // A written score whose ink was erased is gone with it.
-            if result.markedByNumber, emptiedBoxes.contains(result.questionRef) {
-                result.finalMark = 0
-                result.state = .rejected
-                result.markedByNumber = false
-                result.markedByHand = true
-                changed = true
-                continue
-            }
-            guard result.markedByHand, !result.markedByNumber else { continue }
-            let count = min(counts[result.questionRef] ?? 0, Int(result.maxMark))
-            guard result.finalMark != Double(count) else { continue }
-            result.finalMark = Double(count)
-            result.state = count > 0 ? .confirmed : .rejected
+        for result in pageResults
+        where result.markedByNumber && emptiedBoxes.contains(result.questionRef) {
+            result.finalMark = 0
+            result.state = .rejected
+            result.markedByNumber = false
+            result.markedByHand = true
             changed = true
         }
         if changed { notifyStateChange() }

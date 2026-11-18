@@ -111,7 +111,6 @@ struct AnswerCropView: View {
                     maxMark: owner?.maxMark ?? 0,
                     pageWidth: width,
                     pageHeight: pageHeight,
-                    ghostMark: owner.flatMap { $0.state == .suggested ? $0.aiMark : nil },
                     conflictMark: owner?.aiMarkConflict,
                     isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
                     pageOffsetY: -CGFloat(band.top) * pageHeight
@@ -193,9 +192,6 @@ struct AnswerCropView: View {
                     compact: true,
                     margin: margin,
                     scoreBoxRect: box(for: result)?.rect,
-                    otherScoreBoxes: scoreBoxes
-                        .filter { $0.questionRef != result.questionRef }
-                        .map(\.rect),
                     onRequestDecision: { frame in onRequestDecision(result, frame) },
                     onDragMark: { translation in
                         move(result, by: translation, pageWidth: width, pageHeight: pageHeight)
