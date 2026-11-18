@@ -508,14 +508,6 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         if jsonMode {
             body["response_format"] = ["type": "json_object"]
         }
-        // deepseek-flash reasons before it answers, and on a nine-image
-        // scheme read that reasoning ran past the 120s request timeout. The
-        // prompts already carry the JSON schema, so the thinking pass costs
-        // latency without buying accuracy. Other OpenAI-compatible providers
-        // reject unknown fields, so this stays DeepSeek-only.
-        if config.baseURL.contains("deepseek") {
-            body["thinking"] = ["type": "disabled"]
-        }
 
         guard let url = URL(string: config.baseURL + "/chat/completions") else {
             throw ProviderError.badURL
