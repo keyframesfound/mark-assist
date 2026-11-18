@@ -168,3 +168,51 @@ automatically retries text-only.
 
 > Since the key ships inside the app binary, prefer a provider/budget that can be rotated,
 > and avoid distributing the build outside the school.
+
+## TestFlight release
+
+One command builds a signed App Store `.ipa`:
+
+```bash
+./scripts/testflight.sh --build 6     # archive + export only
+./scripts/testflight.sh --build 6 --upload   # also validate + upload
+```
+
+`--build` sets `CFBundleVersion`; omit it and the script uses a UTC timestamp
+(`YYYYMMDDHHMM`), which is always increasing. `CFBundleShortVersionString` stays `1.0`.
+
+Both values come from build settings (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`
+in `project.yml`), not from `Info.plist`, so no source file needs editing per release.
+
+### Uploading
+
+TestFlight rejects a reused build number, so always bump `--build`.
+
+- **Xcode Organizer** — no App Store Connect role needed:
+  `xcodebuild ... archive` without `-archivePath` stages into
+  `~/Library/Developer/Xcode/Archives/`, then Window → Organizer → Distribute App →
+  App Store Connect → Upload.
+- **`--upload`** — needs an Admin/Account-Holder App Store Connect API key at
+  `~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8`, plus `ASC_KEY_ID` and
+  `ASC_ISSUER_ID` exported.
+
+### What TestFlight actually requires
+
+- **Internal testers** — must be members of the App Store Connect team (up to 100,
+  any role). No Beta App Review, no screenshots, no metadata, no privacy policy.
+- **External testers** — Beta App Review plus Test Information and a build description.
+
+Deployment target is iOS 17.0 and `TARGETED_DEVICE_FAMILY` is `2`, so the build is
+**iPad-only**; iPhone testers cannot install it. Builds expire after 90 days.
+
+`Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, so uploads skip the export
+compliance prompt.
+
+### Before a public App Store submission (not needed for TestFlight)
+
+- `MarkingAssistant/Support/PrivacyInfo.xcprivacy` declares the `UserDefaults` reason
+  (`CA92.1`) but deliberately leaves `NSPrivacyCollectedDataTypes` empty. Student page
+  images go to a third-party AI endpoint, so App Privacy must declare "User Content"
+  and this file must be kept in sync.
+- The DeepSeek key is compiled into the binary and extractable with `strings`. Put a
+  proxy in front and rotate the key before distributing outside the school.

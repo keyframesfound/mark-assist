@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  Required-reason API declarations (App Store requirement since May 2024).
+
+	  UserDefaults: the app stores the active marking profile, the selected
+	  canvas tool style, and the marking-concurrency preference. All of it is
+	  local to the app and never read by anything else.
+	  CA92.1 = "access user defaults to read and write information that is only
+	  accessible to the app itself."
+
+	  TODO before App Store submission (not needed for TestFlight):
+	  NSPrivacyCollectedDataTypes is intentionally empty here. Marking requests
+	  send page images to a third-party AI endpoint, so the App Privacy
+	  questionnaire in App Store Connect will need to declare "User Content"
+	  before you submit publicly. Keep this file in sync with that answer.
+	-->
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
