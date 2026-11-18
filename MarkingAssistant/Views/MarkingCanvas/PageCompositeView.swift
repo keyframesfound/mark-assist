@@ -148,11 +148,22 @@ struct PageCompositeView: View {
                 }
 
                 ForEach(pageResults, id: \.id) { result in
+                    // The mark sits in the margin beside its own score box —
+                    // the same rule the feed uses. Parked at the answer's end
+                    // it landed on the last printed words and on the box.
                     AISuggestionBadgeView(
                         result: result,
                         pageWidth: width,
                         pageHeight: height,
-                        onStateChange: notifyStateChange
+                        onStateChange: notifyStateChange,
+                        compact: true,
+                        margin: margin,
+                        scoreBoxRect: scoreBoxes
+                            .first { $0.questionRef == result.questionRef }?
+                            .rect,
+                        otherScoreBoxes: scoreBoxes
+                            .filter { $0.questionRef != result.questionRef }
+                            .map(\.rect)
                     )
                     .allowsHitTesting(!bookmarkMode)
                 }

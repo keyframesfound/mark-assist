@@ -701,9 +701,20 @@ struct AssignmentDetailGridView: View {
                     }
                     .buttonStyle(.bordered)
                 case .draft:
-                    Label("\(assignment.questionSpecs.count) questions · rubric not extracted", systemImage: "sparkles")
-                        .font(.maBodySM)
-                        .foregroundStyle(MAColor.onSurfaceVariant)
+                    HStack(spacing: 10) {
+                        Label("\(assignment.questionSpecs.count) questions · rubric not extracted", systemImage: "sparkles")
+                            .font(.maBodySM)
+                            .foregroundStyle(MAColor.onSurfaceVariant)
+                        if assignment.lastPipelineError != nil {
+                            Button {
+                                retryRubric()
+                            } label: {
+                                Label("Retry", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("retryRubric")
+                        }
+                    }
                 }
                 Spacer()
                 if reviewedCount > 0 {
@@ -1121,6 +1132,16 @@ struct AssignmentDetailGridView: View {
         autoAdvanceStarted = true
         guard pipelineStatus == nil, !isSyncing else { return }
 
+        // A read that died with the app — or was killed mid-request — leaves
+        // `.extracting` saved, and the screen sat on "Reading the marking
+        // scheme…" with no way out. Nothing is running for this assignment,
+        // so put it back to draft and let the retry below pick it up.
+        if assignment.schemeStatus == .extracting,
+           AssignmentPipelineMonitor.shared.status(for: assignment.id) == nil {
+            assignment.schemeStatus = .draft
+            try? modelContext.save()
+        }
+
         if assignment.driveSubmissionsFolderId != nil, assignment.lastSyncedAt == nil {
             await runRefresh()
             return
@@ -1128,6 +1149,21 @@ struct AssignmentDetailGridView: View {
         if assignment.schemeStatus == .draft,
            assignment.blankPaperRelativePath != nil,
            assignment.schemeRelativePath != nil {
+            await AssignmentImportPipeline.extractRubricAndStartMarking(
+                assignment: assignment,
+                in: modelContext
+            )
+        }
+    }
+
+    /// Re-runs the scheme read after a failure or a timeout.
+    private func retryRubric() {
+        guard assignment.blankPaperRelativePath != nil,
+              assignment.schemeRelativePath != nil
+        else { return }
+        assignment.lastPipelineError = nil
+        assignment.schemeStatus = .draft
+        Task {
             await AssignmentImportPipeline.extractRubricAndStartMarking(
                 assignment: assignment,
                 in: modelContext

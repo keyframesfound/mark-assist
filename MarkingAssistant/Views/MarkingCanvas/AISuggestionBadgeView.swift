@@ -38,8 +38,12 @@ struct AISuggestionBadgeView: View {
     /// Which margin the page's marks use for this crop.
     var margin: ScoreBox.Margin = .right
     /// The question's score box, in page fractions. In a compact mark the
-    /// badge stacks clear of it instead of sharing its row.
+    /// badge is placed clear of it instead of sharing its row.
     var scoreBoxRect: CGRect? = nil
+    /// Every other score box on this page, in page fractions. They are the
+    /// obstacles a mark must not be dropped on top of: a mark belongs in the
+    /// white space between them, not over one.
+    var otherScoreBoxes: [CGRect] = []
     var onRequestDecision: ((CGRect) -> Void)? = nil
     /// Drag-to-reposition, reported as a translation in points. Only wired up
     /// inside crops; the whole-paper canvas leaves marks where OCR put them.
@@ -172,20 +176,68 @@ struct AISuggestionBadgeView: View {
         return contentWidth / 2
     }
 
+    /// Where a compact mark goes: the white space around its own score box.
+    ///
+    /// A mark used to be parked at the answer's end, which on a worksheet is
+    /// the last printed word, and then, once the score boxes arrived, on the
+    /// box itself. Neither is white space. The badge now takes the first gap
+    /// that is actually empty — below the box, above it, or level with it in
+    /// the margin — and never lands on another box.
+    private func compactPoint() -> CGPoint? {
+        guard compact, !isExpanded, let scoreBoxRect else { return nil }
+        let half = max(halfWidth, 34)
+        let heightHalf = max(contentHeight / 2, 18)
+        let limit = visibleHeight > 0 ? visibleHeight : pageHeight
+
+        let boxTop = (CGFloat(scoreBoxRect.minY) - CGFloat(cropTop)) * pageHeight
+        let boxBottom = (CGFloat(scoreBoxRect.maxY) - CGFloat(cropTop)) * pageHeight
+        let boxLeft = CGFloat(scoreBoxRect.minX) * pageWidth
+        let boxRight = CGFloat(scoreBoxRect.maxX) * pageWidth
+
+        // Vertically clear of every other box on the page.
+        func clear(_ centre: CGFloat) -> Bool {
+            let bandTop = centre - heightHalf - 4
+            let bandBottom = centre + heightHalf + 4
+            return otherScoreBoxes.allSatisfy { other in
+                let top = (CGFloat(other.minY) - CGFloat(cropTop)) * pageHeight
+                let bottom = (CGFloat(other.maxY) - CGFloat(cropTop)) * pageHeight
+                return bandBottom <= top + 1 || bandTop >= bottom - 1
+            }
+        }
+
+        // The mark's column: centred in the margin the boxes live in, so it
+        // sits in the blank strip rather than over the answer's last words.
+        let columnX: CGFloat = margin == .right
+            ? min(max((boxLeft + pageWidth) / 2, half + 4), pageWidth - half - 4)
+            : max(min((0 + boxRight) / 2, pageWidth - half - 4), half + 4)
+
+        let below = boxBottom + 6 + heightHalf
+        if below + heightHalf <= limit - 2, clear(below) {
+            return CGPoint(x: columnX, y: below)
+        }
+        let above = boxTop - 6 - heightHalf
+        if above - heightHalf >= 2, clear(above) {
+            return CGPoint(x: columnX, y: above)
+        }
+
+        // No vertical gap: sit level with the box, just outside it.
+        let level = min(
+            max((boxTop + boxBottom) / 2, heightHalf + 2),
+            max(limit - heightHalf - 2, heightHalf + 2)
+        )
+        let beside: CGFloat = margin == .right
+            ? max(boxLeft - half - 6, half + 4)
+            : min(boxRight + half + 6, pageWidth - half - 4)
+        return CGPoint(x: beside, y: level)
+    }
+
     /// Leading-edge anchoring: the badge grows to the right of the answer so
     /// the tick starts just past the last line instead of over the text.
     private var x: CGFloat {
+        if let slot = compactPoint() { return slot.x }
         let anchor = CGFloat(result.anchorX) * pageWidth
         let half = max(halfWidth, 40)
-        // In a crop the mark never floats over the answer. It sits in the
-        // page's margin, immediately beside its own score box — never on top
-        // of it, which is where the box's number lives.
         if compact, !isExpanded {
-            if let scoreBoxRect {
-                let boxLeft = CGFloat(scoreBoxRect.minX) * pageWidth
-                let room = boxLeft - half - 6
-                if room >= half + 2 { return room }
-            }
             return margin == .right
                 ? max(pageWidth - half - 8, half + 4)
                 : min(half + 8, pageWidth - half - 4)
@@ -196,21 +248,12 @@ struct AISuggestionBadgeView: View {
     }
 
     private var y: CGFloat {
+        if let slot = compactPoint() { return slot.y }
         let raw = (CGFloat(result.anchorY) - CGFloat(cropTop)) * pageHeight
         // Inside a crop the visible box is the band, not the page: keep the
         // ink fully in frame however close the answer sits to the edge.
         if visibleHeight > 0 {
             let half = min(34, visibleHeight / 2)
-            // The mark is level with its own score box, so the row reads
-            // "answer … [✓ ✕] [ 1/1 ]" whatever the crop's height.
-            if compact, !isExpanded, let scoreBoxRect {
-                let centre = (CGFloat(scoreBoxRect.midY) - CGFloat(cropTop)) * pageHeight
-                let badgeHalf = max(contentHeight / 2, 18)
-                return min(
-                    max(centre, badgeHalf + 2),
-                    max(visibleHeight - badgeHalf - 2, badgeHalf + 2)
-                )
-            }
             return min(max(raw, half), visibleHeight - half)
         }
         // The card expands upward and downward; inside a crop it only needs

@@ -492,7 +492,10 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 300
+        // Long enough for a page-heavy read, short enough that a dead
+        // connection fails visibly instead of holding the screen for minutes
+        // — four attempts at 300s was a twenty-minute spinner.
+        request.timeoutInterval = 120
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !config.apiKey.isEmpty {
             request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")

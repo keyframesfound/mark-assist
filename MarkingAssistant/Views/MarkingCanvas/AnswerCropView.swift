@@ -193,6 +193,9 @@ struct AnswerCropView: View {
                     compact: true,
                     margin: margin,
                     scoreBoxRect: box(for: result)?.rect,
+                    otherScoreBoxes: scoreBoxes
+                        .filter { $0.questionRef != result.questionRef }
+                        .map(\.rect),
                     onRequestDecision: { frame in onRequestDecision(result, frame) },
                     onDragMark: { translation in
                         move(result, by: translation, pageWidth: width, pageHeight: pageHeight)

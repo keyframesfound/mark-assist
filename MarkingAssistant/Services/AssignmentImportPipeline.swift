@@ -39,6 +39,14 @@ final class AssignmentPipelineMonitor: ObservableObject {
     }
 }
 
+enum PipelineDeadlineExceeded: Error, LocalizedError {
+    case timedOut
+
+    var errorDescription: String? {
+        "The request took too long."
+    }
+}
+
 /// The Drive-first import pipeline (teacher's flow): link a work folder, pick
 /// the marking scheme + blank version from Drive, then everything imports and
 /// marking starts by itself — rubric extraction runs automatically with no
@@ -137,10 +145,16 @@ enum AssignmentImportPipeline {
             let provider = MarkingProviderFactory.make()
             let blank = MarkingPayload.pagePayloads(relativeDir: blankRelative, pageCount: assignment.blankPaperPageCount)
             let scheme = MarkingPayload.pagePayloads(relativeDir: schemeRelative, pageCount: nil)
-            let extraction = try await provider.normaliseScheme(blankPages: blank, schemePages: scheme)
+            // A scheme read is one request, but a slow link can leave it
+            // waiting for many minutes. Past the deadline the screen has to
+            // move: either on with the rubric it already has, or to a Retry.
+            let extraction = try await withDeadline(seconds: Self.rubricDeadline) {
+                try await provider.normaliseScheme(blankPages: blank, schemePages: scheme)
+            }
 
             replaceSpecs(with: extraction, on: assignment, in: context)
             assignment.schemeStatus = .ready
+            assignment.lastPipelineError = nil
             MAHaptic.fire(.success)
             // The queue monitor owns the screen from here.
             AssignmentPipelineMonitor.shared.clear(assignment.id)
@@ -155,9 +169,49 @@ enum AssignmentImportPipeline {
             progress?("Marking student work…")
             await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
         } catch {
-            assignment.schemeStatus = .draft
             AssignmentPipelineMonitor.shared.clear(assignment.id)
-            finish(error, on: assignment)
+            // A rubric the teacher already accepted is still a rubric. Losing
+            // the scheme read must not block marking when there is one.
+            if !assignment.questionSpecs.isEmpty {
+                assignment.schemeStatus = .ready
+                assignment.lastPipelineError = "Couldn't re-read the marking scheme. Keeping the \(assignment.questionSpecs.count) questions you had."
+                await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
+                return
+            }
+            assignment.schemeStatus = .draft
+            assignment.lastPipelineError = Self.rubricFailureMessage(for: error)
+            MAHaptic.fire(.error)
+        }
+    }
+
+    /// How long the scheme read may run before the screen moves on.
+    private static let rubricDeadline: Double = 150
+
+    private static func rubricFailureMessage(for error: Error) -> String {
+        if case PipelineDeadlineExceeded.timedOut = error {
+            return "Reading the marking scheme took too long. Tap Retry — or add a blank paper and scheme again."
+        }
+        return "Couldn't read the marking scheme: \(error.localizedDescription)"
+    }
+
+    /// Runs `operation`, giving up after `seconds`. A network call with no
+    /// deadline is what left the assignment stuck on "Reading the marking
+    /// scheme…" with nothing to tap.
+    static func withDeadline<T>(
+        seconds: Double,
+        _ operation: @escaping () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw PipelineDeadlineExceeded.timedOut
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else {
+                throw PipelineDeadlineExceeded.timedOut
+            }
+            return result
         }
     }
 
