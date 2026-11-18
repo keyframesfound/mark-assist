@@ -74,49 +74,18 @@ private struct ScoreScribbleField: UIViewRepresentable {
     let onScore: (Double) -> Void
     let onStroke: ([[CGPoint]]) -> Void
 
-    func makeUIView(context: Context) -> ScribbleScoreHost {
-        let host = ScribbleScoreHost()
-        host.onStroke = onStroke
-        host.field.maxMark = maxMark
-        host.field.onScore = onScore
-        return host
+    func makeUIView(context: Context) -> ScribbleTextField {
+        let field = ScribbleTextField()
+        field.maxMark = maxMark
+        field.onScore = onScore
+        field.onStroke = onStroke
+        return field
     }
 
-    func updateUIView(_ host: ScribbleScoreHost, context: Context) {
-        host.onStroke = onStroke
-        host.field.maxMark = maxMark
-        host.field.onScore = onScore
-    }
-}
-
-/// The field, plus a pencil watcher on the *container*.
-///
-/// A recognizer attached to the field itself never saw the touches: Scribble
-/// takes them first, so the handwriting was drawn by the system, then vanished
-/// when the recogniser committed text. One level up the hierarchy sees them
-/// too, and keeps the path.
-final class ScribbleScoreHost: UIView {
-    let field = ScribbleTextField()
-    var onStroke: (([[CGPoint]]) -> Void)?
-    private let observer = PencilStrokeObserver()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        field.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(field)
-        NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: leadingAnchor),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor),
-            field.topAnchor.constraint(equalTo: topAnchor),
-            field.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        observer.onStroke = { [weak self] lines in self?.onStroke?(lines) }
-        addGestureRecognizer(observer)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("not supported")
+    func updateUIView(_ field: ScribbleTextField, context: Context) {
+        field.maxMark = maxMark
+        field.onScore = onScore
+        field.onStroke = onStroke
     }
 }
 
@@ -125,6 +94,10 @@ final class ScribbleScoreHost: UIView {
 final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
     var maxMark: Double = 0
     var onScore: (Double) -> Void = { _ in }
+    /// The recognised number, drawn back into the box as ink after Scribble
+    /// commits its text. Scribble replaces the glyph it drew with the text;
+    /// this is how the number stays on the paper.
+    var onStroke: (([[CGPoint]]) -> Void) = { _ in }
 
 
     /// Set while the field's own text is being cleared, so the clearing does
@@ -197,6 +170,13 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
             return
         }
         NSLog("SCRIBBLE-SCORE text=%@ value=%.1f", text, candidate.mark)
+        // Scribble consumed the hand-drawn glyph. Redraw the recognised
+        // number as ink in the same box so the teacher's mark stays on the
+        // paper, then hand the value over. No gesture recogniser sits beside
+        // Scribble any more, so its own reading is exactly as accurate as the
+        // system's.
+        let lines = NumberLettering.lines(for: text, in: bounds)
+        if !lines.isEmpty { onStroke(lines) }
         reset()
         onScore(candidate.mark)
     }
@@ -209,64 +189,156 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
 }
 
 
-/// Records a Pencil path without taking it from anything else.
+/// Redraws a recognised number as handwriting-shaped ink.
 ///
-/// It never leaves `.possible`, so it cannot win a gesture conflict, and with
-/// `cancelsTouchesInView` off the field still receives every touch. Scribble
-/// does the reading; this only keeps the ink.
-final class PencilStrokeObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
-    var onStroke: (([[CGPoint]]) -> Void)?
+/// Scribble owns the reading — that is the accurate, native path — but it
+/// replaces the glyph it drew with text, which left the score box looking
+/// empty. These are the same digits as strokes, so the number stays on the
+/// page, exports with it, and is erased like any other ink.
+enum NumberLettering {
+    /// Handwriting faces that ship with iOS, best first. A printed fallback
+    /// still beats an empty box.
+    private static let faces = [
+        "Noteworthy-Bold",
+        "BradleyHandITCTT-Bold",
+        "SnellRoundhand-Black",
+        "MarkerFelt-Wide",
+    ]
 
-    private var lines: [[CGPoint]] = []
+    /// Polylines in `rect`'s coordinates, one per glyph contour.
+    static func lines(for text: String, in rect: CGRect) -> [[CGPoint]] {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, rect.width > 8, rect.height > 8 else { return [] }
+        let font = fittedFont(for: clean, in: rect)
+        let glyphs = glyphs(for: clean, font: font)
+        guard !glyphs.isEmpty else { return [] }
 
-    override init(target: Any?, action: Selector?) {
-        super.init(target: target, action: action)
-        cancelsTouchesInView = false
-        delaysTouchesBegan = false
-        delaysTouchesEnded = false
-        delegate = self
-    }
+        let advances = advances(for: glyphs, font: font)
+        let width = advances.reduce(0, +) + CGFloat(max(glyphs.count - 1, 0)) * 1.5
+        let capHeight = CTFontGetCapHeight(font)
+        var penX = rect.midX - width / 2
+        // Sit the digits on the box's optical centre: cap height / 2 above the
+        // baseline is the middle of what a reader sees.
+        let baseline = rect.midY + capHeight / 2
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first, touch.type == .pencil, let view else { return }
-        lines = [[touch.location(in: view)]]
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first, touch.type == .pencil,
-              let view, var line = lines.last
-        else { return }
-        let samples = event.coalescedTouches(for: touch) ?? [touch]
-        line.append(contentsOf: samples.map { $0.location(in: view) })
-        lines[lines.count - 1] = line
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = touches.first, touch.type == .pencil, let view, var line = lines.last {
-            line.append(touch.location(in: view))
-            lines[lines.count - 1] = line
+        var lines: [[CGPoint]] = []
+        for (index, glyph) in glyphs.enumerated() {
+            defer { penX += advances[index] + 1.5 }
+            guard let path = CTFontCreatePathForGlyph(font, glyph, nil) else { continue }
+            var flip = CGAffineTransform(
+                a: 1, b: 0, c: 0, d: -1,
+                tx: penX, ty: baseline
+            )
+            guard let upright = path.copy(using: &flip) else { continue }
+            lines.append(contentsOf: polylines(of: upright, in: rect))
         }
-        let finished = lines.filter { $0.count > 1 }
-        lines = []
-        // Stay out of the way: this recognizer only ever reports.
-        state = .failed
-        if !finished.isEmpty { onStroke?(finished) }
+        return lines
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        lines = []
-        state = .failed
+    private static func font(size: CGFloat) -> CTFont {
+        for name in faces {
+            if let font = UIFont(name: name, size: size) {
+                return font as CTFont
+            }
+        }
+        return UIFont.systemFont(ofSize: size, weight: .semibold) as CTFont
     }
 
-    override func reset() {
-        lines = []
+    private static func fittedFont(for text: String, in rect: CGRect) -> CTFont {
+        var size = rect.height * 0.74
+        for _ in 0..<8 {
+            let font = font(size: size)
+            let glyphs = glyphs(for: text, font: font)
+            let advances = advances(for: glyphs, font: font)
+            let width = advances.reduce(0, +) + CGFloat(max(glyphs.count - 1, 0)) * 1.5
+            guard width > rect.width * 0.86 else { break }
+            size *= max(rect.width * 0.86 / width, 0.5)
+        }
+        return font(size: size)
     }
 
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool {
-        true
+    private static func glyphs(for text: String, font: CTFont) -> [CGGlyph] {
+        let characters = Array(text.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        guard CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count) else {
+            return []
+        }
+        return glyphs.filter { $0 != 0 }
+    }
+
+    private static func advances(for glyphs: [CGGlyph], font: CTFont) -> [CGFloat] {
+        var values = [CGSize](repeating: .zero, count: glyphs.count)
+        CTFontGetAdvancesForGlyphs(font, .horizontal, glyphs, &values, glyphs.count)
+        return values.map { CGFloat($0.width) }
+    }
+
+    /// Flattens a glyph outline into strokable polylines. Each contour is its
+    /// own line so separate counters ("4", "0") close cleanly.
+    private static func polylines(of path: CGPath, in rect: CGRect) -> [[CGPoint]] {
+        var lines: [[CGPoint]] = []
+        var current: [CGPoint] = []
+        var contourStart: CGPoint?
+
+        func append(_ point: CGPoint) {
+            guard rect.insetBy(dx: -2, dy: -2).contains(point) else { return }
+            if let last = current.last, hypot(last.x - point.x, last.y - point.y) < 0.35 {
+                return
+            }
+            current.append(point)
+        }
+
+        func finish() {
+            if current.count > 1 { lines.append(current) }
+            current = []
+        }
+
+        path.applyWithBlock { elementPointer in
+            let element = elementPointer.pointee
+            switch element.type {
+            case .moveToPoint:
+                finish()
+                contourStart = element.points[0]
+                append(element.points[0])
+            case .addLineToPoint:
+                append(element.points[0])
+            case .addQuadCurveToPoint:
+                guard let start = current.last else { return }
+                let control = element.points[0]
+                let end = element.points[1]
+                for step in 1...10 {
+                    let t = CGFloat(step) / 10
+                    let inverse = 1 - t
+                    append(CGPoint(
+                        x: inverse * inverse * start.x + 2 * inverse * t * control.x + t * t * end.x,
+                        y: inverse * inverse * start.y + 2 * inverse * t * control.y + t * t * end.y
+                    ))
+                }
+            case .addCurveToPoint:
+                guard let start = current.last else { return }
+                let control1 = element.points[0]
+                let control2 = element.points[1]
+                let end = element.points[2]
+                for step in 1...14 {
+                    let t = CGFloat(step) / 14
+                    let inverse = 1 - t
+                    let a = inverse * inverse * inverse
+                    let b = 3 * inverse * inverse * t
+                    let c = 3 * inverse * t * t
+                    let d = t * t * t
+                    append(CGPoint(
+                        x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+                        y: a * start.y + b * control1.y + c * control2.y + d * end.y
+                    ))
+                }
+            case .closeSubpath:
+                if let start = contourStart { append(start) }
+                finish()
+            @unknown default:
+                finish()
+            }
+        }
+        finish()
+        return lines
     }
 }
 

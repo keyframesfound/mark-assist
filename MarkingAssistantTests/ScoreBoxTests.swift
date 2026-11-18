@@ -1,3 +1,5 @@
+import CoreText
+import UIKit
 import XCTest
 @testable import MarkingAssistant
 
@@ -110,5 +112,36 @@ final class ScoreBoxTests: XCTestCase {
             (ScoreBox.width + ScoreBox.trailingInset) * width + 4,
             accuracy: 0.001
         )
+    }
+
+    // MARK: Kept handwriting
+
+    func testRecognisedNumberIsRedrawnAsInk() {
+        let rect = CGRect(x: 0, y: 0, width: 70, height: 44)
+        let lines = NumberLettering.lines(for: "12", in: rect)
+
+        XCTAssertFalse(lines.isEmpty, "A recognised number must leave ink in the box")
+        XCTAssertEqual(lines.count, 2, "Two digits, two contours")
+        for line in lines {
+            XCTAssertGreaterThan(line.count, 3)
+            for point in line {
+                XCTAssertTrue(
+                    rect.insetBy(dx: -3, dy: -3).contains(point),
+                    "\(point) escaped the score box"
+                )
+            }
+        }
+    }
+
+    func testLetteringFitsANarrowBox() {
+        let rect = CGRect(x: 0, y: 0, width: 40, height: 30)
+        let points = NumberLettering.lines(for: "10", in: rect).flatMap { $0 }
+        XCTAssertFalse(points.isEmpty)
+        let width = (points.map(\.x).max() ?? 0) - (points.map(\.x).min() ?? 0)
+        XCTAssertLessThanOrEqual(width, rect.width + 4)
+    }
+
+    func testEmptyTextDrawsNothing() {
+        XCTAssertTrue(NumberLettering.lines(for: "  ", in: CGRect(x: 0, y: 0, width: 60, height: 40)).isEmpty)
     }
 }
