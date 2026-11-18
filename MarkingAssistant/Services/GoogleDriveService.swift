@@ -61,6 +61,18 @@ final class GoogleDriveService {
         return request
     }
 
+    /// Google's own explanation of a failed request, so the teacher sees
+    /// "insufficient permissions" rather than a bare status code.
+    private func apiError(_ data: Data, _ response: URLResponse) -> DriveError {
+        struct APIError: Decodable {
+            struct Inner: Decodable { let message: String? }
+            let error: Inner
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        let message = (try? decoder.decode(APIError.self, from: data))?.error.message
+        return .apiMessage(status: status, message: message)
+    }
+
     func listChildren(of folderID: String, mimeType: String? = nil, query: String? = nil) async throws -> [DriveFile] {
         if isMockDrive {
             return MockDriveService.shared.listChildren(of: folderID, mimeType: mimeType, query: query)
@@ -82,6 +94,9 @@ final class GoogleDriveService {
                 "fields": "nextPageToken, files(id, name, mimeType, md5Checksum, modifiedTime)",
                 "pageSize": "100",
                 "orderBy": "name_natural",
+                // Folders in a Shared drive are invisible without these.
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
             ]
             if let pageToken {
                 queryItems["pageToken"] = pageToken
@@ -102,10 +117,13 @@ final class GoogleDriveService {
         if isMockDrive {
             return try MockDriveService.shared.downloadFile(id: id)
         }
-        let request = try await authorizedRequest("/files/\(id)", query: ["alt": "media"])
+        let request = try await authorizedRequest(
+            "/files/\(id)",
+            query: ["alt": "media", "supportsAllDrives": "true"]
+        )
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw DriveError.api(status: (response as? HTTPURLResponse)?.statusCode ?? -1)
+            throw apiError(data, response)
         }
         return data
     }
@@ -122,6 +140,7 @@ final class GoogleDriveService {
         let request = try await authorizedRequest(
             "/files",
             method: "POST",
+            query: ["supportsAllDrives": "true", "fields": "id"],
             body: try JSONSerialization.data(withJSONObject: body),
             contentType: "application/json"
         )
@@ -130,7 +149,7 @@ final class GoogleDriveService {
             throw DriveError.api(status: -1)
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw DriveError.api(status: http.statusCode)
+            throw apiError(data, response)
         }
         struct Created: Decodable { let id: String }
         return try decoder.decode(Created.self, from: data).id
@@ -152,16 +171,20 @@ final class GoogleDriveService {
             let request = try await authorizedRequest(
                 "/files/\(replaceFileID)",
                 method: "PATCH",
-                query: ["uploadType": "media"],
+                query: [
+                    "uploadType": "media",
+                    "supportsAllDrives": "true",
+                    "fields": "id",
+                ],
                 body: data,
                 contentType: mimeType
             )
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (responseData, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw DriveError.api(status: -1)
             }
             guard (200..<300).contains(http.statusCode) else {
-                throw DriveError.api(status: http.statusCode)
+                throw apiError(responseData, response)
             }
             return replaceFileID
         }
@@ -184,7 +207,11 @@ final class GoogleDriveService {
         let request = try await authorizedRequest(
             "/files",
             method: "POST",
-            query: ["uploadType": "multipart"],
+            query: [
+                "uploadType": "multipart",
+                "supportsAllDrives": "true",
+                "fields": "id",
+            ],
             body: body,
             contentType: "multipart/related; boundary=\(boundary)"
         )
@@ -193,7 +220,7 @@ final class GoogleDriveService {
             throw DriveError.api(status: -1)
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw DriveError.api(status: http.statusCode)
+            throw apiError(responseData, response)
         }
         struct Uploaded: Decodable { let id: String }
         return try decoder.decode(Uploaded.self, from: responseData).id
@@ -383,23 +410,70 @@ final class GoogleDriveService {
             markedFolderID = try await createFolder(named: "Marked", in: submissionsFolderID)
             assignment.driveMarkedFolderId = markedFolderID
         }
-        return try await upload(
-            data: data,
-            name: "\(studentName).pdf",
-            mimeType: "application/pdf",
-            to: markedFolderID,
-            replaceFileID: replaceFileID
-        )
+        do {
+            return try await upload(
+                data: data,
+                name: "\(studentName).pdf",
+                mimeType: "application/pdf",
+                to: markedFolderID,
+                replaceFileID: replaceFileID
+            )
+        } catch let error as DriveError where error.isNotFound {
+            // The file we meant to replace (or the Marked/ folder itself) was
+            // deleted in Drive. Make a fresh file, then a fresh folder, rather
+            // than carrying a dead id around forever.
+            if replaceFileID != nil {
+                do {
+                    return try await upload(
+                        data: data,
+                        name: "\(studentName).pdf",
+                        mimeType: "application/pdf",
+                        to: markedFolderID,
+                        replaceFileID: nil
+                    )
+                } catch let retry as DriveError where retry.isNotFound {
+                    // The folder is gone too — fall through and recreate it.
+                }
+            }
+            let freshFolder = try await createFolder(named: "Marked", in: submissionsFolderID)
+            assignment.driveMarkedFolderId = freshFolder
+            return try await upload(
+                data: data,
+                name: "\(studentName).pdf",
+                mimeType: "application/pdf",
+                to: freshFolder,
+                replaceFileID: nil
+            )
+        }
     }
 
     enum DriveError: LocalizedError {
         case notLinked
         case api(status: Int)
+        /// A failed request with Google's own explanation attached.
+        case apiMessage(status: Int, message: String?)
+
+        var status: Int? {
+            switch self {
+            case .notLinked: nil
+            case .api(let status): status
+            case .apiMessage(let status, _): status
+            }
+        }
+
+        var isNotFound: Bool { status == 404 }
 
         var errorDescription: String? {
             switch self {
-            case .notLinked: "This assignment is not linked to a Drive folder."
-            case .api(let status): "Google Drive error (HTTP \(status))."
+            case .notLinked:
+                return "This assignment is not linked to a Drive folder."
+            case .api(let status):
+                return "Google Drive error (HTTP \(status))."
+            case .apiMessage(let status, let message):
+                guard let message, !message.isEmpty else {
+                    return "Google Drive error (HTTP \(status))."
+                }
+                return "Google Drive error (HTTP \(status)): \(message)"
             }
         }
     }

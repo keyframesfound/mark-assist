@@ -17,12 +17,16 @@ final class AuthService: ObservableObject {
     private let redirectURI: URL?
     private var currentFlow: OIDExternalUserAgentSession?
 
+    /// Full Drive, not `drive.file`: the marked PDFs are written into a folder
+    /// the teacher picked, and `drive.file` only grants access to files the
+    /// app itself created or the user opened with Google Picker. Writes into a
+    /// folder selected in-app therefore failed with HTTP 403.
+    private static let driveScope = "https://www.googleapis.com/auth/drive"
     private let scopes = [
         "openid",
         "email",
         "profile",
-        "https://www.googleapis.com/auth/drive.readonly",
-        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/drive",
     ]
 
     private static let keychainService = "com.markassist.MarkingAssistant.oauth"
@@ -50,6 +54,14 @@ final class AuthService: ObservableObject {
         clientID = rawClientID
         redirectURI = URL(string: "\(reversed):/oauthredirect")
         authState = Self.loadAuthState()
+        // A token granted before write access was requested can read Drive but
+        // not create anything in it. Drop it so the next sign-in consents to
+        // the write scope instead of failing every export with a 403.
+        if let state = authState,
+           !(state.scope ?? "").split(separator: " ").contains(Substring(Self.driveScope)) {
+            Self.deleteAuthState()
+            authState = nil
+        }
     }
 
     var isSignedIn: Bool { isMockSignedIn || authState?.isAuthorized == true }

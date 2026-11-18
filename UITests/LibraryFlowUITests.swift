@@ -1069,7 +1069,7 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "47-folder-menu")
         menuDelete.tap()
 
-        let confirm = app.buttons["deleteAction-Delete Class Folder"]
+        let confirm = app.alerts.buttons["Delete Class Folder"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting a class should ask first")
         shot(app, "47-folder-delete-confirm")
         confirm.tap()
@@ -1086,7 +1086,7 @@ final class LibraryFlowUITests: XCTestCase {
         let sidebarDelete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete Class Folder'")).firstMatch
         XCTAssertTrue(sidebarDelete.waitForExistence(timeout: 5), "Sidebar folders should offer the same delete")
         sidebarDelete.tap()
-        let confirmAgain = app.buttons["deleteAction-Delete Class Folder"]
+        let confirmAgain = app.alerts.buttons["Delete Class Folder"]
         XCTAssertTrue(confirmAgain.waitForExistence(timeout: 5), "Deleting a class should ask first")
         confirmAgain.tap()
         sleep(1)
@@ -1172,10 +1172,10 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "48c-paper-actions-menu")
 
         app.buttons["action-Delete Assignment"].tap()
-        let confirm = app.buttons["deleteAction-Delete Assignment"]
+        let confirm = app.alerts.buttons["Delete Assignment"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting a paper should ask first")
         shot(app, "48d-paper-delete-confirm")
-        app.buttons["deleteAction-Cancel"].tap()
+        app.alerts.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["assignmentCard-HW 3 — Newton's Laws"].waitForExistence(timeout: 5),
                       "Cancelling should keep the paper")
     }

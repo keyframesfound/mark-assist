@@ -118,13 +118,27 @@ struct LibrarySplitView: View {
         .sheet(isPresented: $newClassPresented) {
             NewClassSheet()
         }
-        .deleteConfirmation(
-            $shell.deleteRequest,
-            title: \.title,
-            message: \.message,
-            confirmTitle: \.confirmTitle,
-            onConfirm: confirmDelete
-        )
+        // A native alert, not a hand-rolled card: it is queued behind the menu
+        // that raised it, so it fades in cleanly instead of inheriting the
+        // context menu's dismissal animation and appearing half-transparent.
+        .alert(
+            shell.deleteRequest?.title ?? "Delete",
+            isPresented: Binding(
+                get: { shell.deleteRequest != nil },
+                set: { if !$0 { shell.deleteRequest = nil } }
+            ),
+            presenting: shell.deleteRequest
+        ) { request in
+            Button(request.confirmTitle, role: .destructive) {
+                shell.deleteRequest = nil
+                confirmDelete(request)
+            }
+            Button("Cancel", role: .cancel) {
+                shell.deleteRequest = nil
+            }
+        } message: { request in
+            Text(request.message)
+        }
         .environmentObject(shell)
     }
 
@@ -299,7 +313,7 @@ struct LibrarySplitView: View {
         // menu handle, but a row has no caption, so it keeps the hold gesture.
         .contextMenu {
             Button(role: .destructive) {
-                presentDeleteConfirmation(.folder(folder), into: $shell.deleteRequest)
+                shell.deleteRequest = .folder(folder)
             } label: {
                 Label("Delete Class Folder", systemImage: "trash")
             }
