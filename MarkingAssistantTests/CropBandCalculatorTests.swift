@@ -32,15 +32,35 @@ final class CropBandCalculatorTests: XCTestCase {
         XCTAssertTrue(band.sawLabel)
     }
 
-    func testBandClosesAtTheNextQuestion() {
+    func testBandClosesAtTheNextQuestionWhenThereIsRoom() {
+        // The next question is far enough below that the crop reaches the
+        // readable minimum before it: the gap is still respected.
+        let band = CropBandCalculator.band(
+            for: "1(a)",
+            anchorY: 0.207,
+            otherAnchorsOnPage: [0.60],
+            blocks: []
+        )
+        XCTAssertEqual(band.bottom, 0.60 - CropBandCalculator.nextQuestionGap, accuracy: 0.0001)
+        XCTAssertFalse(band.sawLabel, "No OCR means no label guarantee")
+    }
+
+    /// A question on a tight page used to get a sliver of a card. The band now
+    /// grows to the readable minimum by opening equally above and below, so
+    /// the question sits in the middle — the next question showing below is
+    /// the accepted cost.
+    func testAShortBandStillReachesTheReadableMinimum() {
         let band = CropBandCalculator.band(
             for: "1(a)",
             anchorY: 0.207,
             otherAnchorsOnPage: [0.287, 0.368, 0.469],
             blocks: []
         )
-        XCTAssertEqual(band.bottom, 0.287 - CropBandCalculator.nextQuestionGap, accuracy: 0.0001)
-        XCTAssertFalse(band.sawLabel, "No OCR means no label guarantee")
+        XCTAssertGreaterThanOrEqual(band.height, CropBandCalculator.minHeight - 0.0001)
+        XCTAssertTrue(band.contains(0.207))
+        let middle = (band.top + band.bottom) / 2
+        XCTAssertEqual(middle, (0.122 + 0.265) / 2, accuracy: 0.02,
+                       "The question stays in the middle of the card")
     }
 
     /// The page-1 shape, from a real worksheet: three printed lines of
@@ -69,8 +89,9 @@ final class CropBandCalculatorTests: XCTestCase {
                              "The answer's last line must be whole")
         XCTAssertGreaterThan(band.bottom, anchor + 0.018,
                              "The mark trailing the answer must fit too")
-        XCTAssertLessThan(band.bottom, 0.2369,
-                          "…without leaking the next question's number")
+        // The readable minimum wins over hiding the next number: a card too
+        // short to read is the worse trade.
+        XCTAssertGreaterThanOrEqual(band.height, CropBandCalculator.minHeight - 0.0001)
     }
 
     func testBandNeverGrowsPastItsCeiling() {
@@ -107,7 +128,7 @@ final class CropBandCalculatorTests: XCTestCase {
         XCTAssertGreaterThan(band.top, 0.287 + 0.01)
     }
 
-    func testSubQuestionsStayDistinct() {
+    func testSubQuestionsEachGetAReadableCentredBand() {
         let anchors = [0.54, 0.61, 0.68, 0.76]
         let refs = ["5(a)", "5(b)", "5(c)", "5(d)"]
         let bands = zip(refs, anchors).map { ref, anchor in
@@ -118,12 +139,9 @@ final class CropBandCalculatorTests: XCTestCase {
                 blocks: []
             )
         }
-        for (index, band) in bands.enumerated().dropFirst() {
-            XCTAssertLessThanOrEqual(
-                band.top,
-                bands[index - 1].bottom,
-                "\(refs[index]) should start where \(refs[index - 1]) ends, not overlap it by more than a hair"
-            )
+        for (band, anchor) in zip(bands, anchors) {
+            XCTAssertTrue(band.contains(anchor), "The band must show its own answer")
+            XCTAssertGreaterThanOrEqual(band.height, CropBandCalculator.minHeight - 0.0001)
         }
     }
 

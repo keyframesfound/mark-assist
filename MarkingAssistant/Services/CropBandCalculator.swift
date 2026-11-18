@@ -8,8 +8,12 @@ import Foundation
 /// Anchors bound it from above and below, which keeps it sane on a page the
 /// recogniser found no text on.
 enum CropBandCalculator {
-    /// Smallest crop worth showing.
-    static let minHeight = 0.095
+    /// Smallest crop worth showing. One question plus its answer is often a
+    /// single printed line; at the old 0.095 a card could not hold the
+    /// question and its mark without crowding the words. The band is doubled
+    /// and centred on the question, so a short answer sits in the middle of a
+    /// card with room above and below.
+    static let minHeight = 0.19
     /// Largest crop: past this a "question" is really a whole page.
     static let maxHeight = 0.46
     /// Padding above the printed question line.
@@ -40,12 +44,43 @@ enum CropBandCalculator {
         )
         let answerBottom = max(region.answerBox.maxY, region.questionBox.maxY)
         let hardStop = (nextQuestionTop ?? 1) - 0.004
-        let bottom = min(answerBottom + answerClearance, hardStop)
-        return CropBand(
-            top: min(top, bottom - 0.01),
-            bottom: max(bottom, top + 0.01),
-            sawLabel: true
+        let bottom = max(
+            min(answerBottom + answerClearance, hardStop),
+            top + 0.01
         )
+        let centred = centre(top, bottom)
+        return CropBand(top: centred.top, bottom: centred.bottom, sawLabel: true)
+    }
+
+    /// Grows a content band to the readable minimum by moving its top up and
+    /// its bottom down by the same amount, so the question stays in the middle
+    /// of the card instead of hugging its top edge. Only the page bounds and
+    /// the ceiling ever stop it.
+    private static func centre(_ contentTop: Double, _ contentBottom: Double) -> (top: Double, bottom: Double) {
+        var top = contentTop
+        var bottom = contentBottom
+        if bottom - top < minHeight {
+            let extra = minHeight - (bottom - top)
+            top -= extra / 2
+            bottom += extra / 2
+            if top < 0.004 {
+                bottom += 0.004 - top
+                top = 0.004
+            }
+            if bottom > 0.996 {
+                top -= bottom - 0.996
+                bottom = 0.996
+            }
+            top = max(top, 0.004)
+            bottom = min(bottom, 0.996)
+        }
+        if bottom - top > maxHeight {
+            let middle = (top + bottom) / 2
+            top = max(middle - maxHeight / 2, 0.004)
+            bottom = min(top + maxHeight, 0.996)
+            top = max(bottom - maxHeight, 0.004)
+        }
+        return (top, bottom)
     }
 
     /// The next question printed below `ref` on the same page, if any.
@@ -115,12 +150,12 @@ enum CropBandCalculator {
         // beside it must fit inside the crop.
         let answerEdge = anchor + answerClearance
         bottom = max(bottom, min(answerEdge, nextNumberEdge ?? answerEdge))
-        // A readable minimum, but never at the cost of showing the next
-        // question's number.
-        bottom = max(bottom, top + minHeight)
-        if let nextNumberEdge { bottom = min(bottom, nextNumberEdge) }
-        bottom = min(bottom, top + maxHeight)
-        bottom = min(bottom, 0.99)
+        // A readable minimum, centred on the question. Showing the next
+        // question's first line is the accepted trade: a card too short to
+        // read is worse than one with context below it.
+        let centred = centre(top, bottom)
+        top = centred.top
+        bottom = min(centred.bottom, 0.99)
 
         let sawLabel = label.map { block in
             block.y >= top - 0.0001 && block.y + block.height <= bottom + 0.0001

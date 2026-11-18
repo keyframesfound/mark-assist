@@ -19,10 +19,6 @@ struct AISuggestionBadgeView: View {
     let pageWidth: CGFloat
     let pageHeight: CGFloat
     let onStateChange: () -> Void
-    /// Points kept clear on the page's trailing edge, where the question's
-    /// score box lives. The mark slides left instead of floating over the one
-    /// place the teacher is meant to write.
-    var reservedTrailingWidth: CGFloat = 0
 
     /// Normalized y of the crop's top edge. Question-feed cards clip the page
     /// to a band; subtracting this before positioning puts the mark in the
@@ -36,6 +32,9 @@ struct AISuggestionBadgeView: View {
     /// When true the badge never expands its own bubble — it reports the tap
     /// so the screen can float the card above the crop.
     var externalDecision: Bool = false
+    /// In a crop there is no room beside the answer: the mark is stacked and
+    /// parked in the page's right margin, where the printed text never runs.
+    var compact: Bool = false
     var onRequestDecision: ((CGRect) -> Void)? = nil
     /// Drag-to-reposition, reported as a translation in points. Only wired up
     /// inside crops; the whole-paper canvas leaves marks where OCR put them.
@@ -59,6 +58,7 @@ struct AISuggestionBadgeView: View {
                 MarkInkView(
                     result: result,
                     showsQuickAccept: true,
+                    compact: compact,
                     identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
                     onTap: requestDecision,
                     onQuickAccept: confirm,
@@ -71,6 +71,7 @@ struct AISuggestionBadgeView: View {
                     MarkInkView(
                         result: result,
                         showsQuickAccept: true,
+                        compact: compact,
                         identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
                         onTap: handleTap,
                         onQuickAccept: confirm,
@@ -83,6 +84,7 @@ struct AISuggestionBadgeView: View {
                 MarkInkView(
                     result: result,
                     showsQuickAccept: false,
+                    compact: compact,
                     identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
                     onTap: handleSettledTap
                 )
@@ -166,10 +168,15 @@ struct AISuggestionBadgeView: View {
     private var x: CGFloat {
         let anchor = CGFloat(result.anchorX) * pageWidth
         let half = max(halfWidth, 40)
+        // In a crop the mark never floats over the answer. It is parked in
+        // the page's right margin — the blank strip every worksheet keeps
+        // between its last printed word and the page edge.
+        if compact, !isExpanded {
+            return max(pageWidth - half - 8, half + 4)
+        }
         let desired = isExpanded ? anchor : anchor + half
         guard pageWidth > half * 2 else { return pageWidth / 2 }
-        let limit = max(pageWidth - half - 8 - reservedTrailingWidth, half + 8)
-        return min(max(desired, half + 8), limit)
+        return min(max(desired, half + 8), pageWidth - half - 8)
     }
 
     private var y: CGFloat {
@@ -275,6 +282,9 @@ struct AISuggestionBadgeView: View {
 struct MarkInkView: View {
     @Bindable var result: QuestionResult
     var showsQuickAccept: Bool = false
+    /// Stacked and wordless: the score sits above the two buttons so the
+    /// whole mark fits the margin instead of reaching into the answer.
+    var compact: Bool = false
     var identifier: String
     var onTap: ((CGPoint) -> Void)? = nil
     var onQuickAccept: (() -> Void)? = nil
@@ -297,26 +307,44 @@ struct MarkInkView: View {
     }
 
     private var suggestedInk: some View {
-        HStack(spacing: 12) {
-            Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
-                .font(.maScore(20).monospacedDigit())
-                // The AI's proposal wears the score's own colour, faint —
-                // the ghost weight is what says "not decided yet".
-                .foregroundStyle(MAInk.score(result.aiMark, of: result.maxMark).opacity(0.72))
-                .rotationEffect(.degrees(-2))
-                .contentShape(Rectangle())
-                // A spatial tap carries the screen point the decision card should
-                // hang from, so no badge needs to read its frame while scrolling.
-                .simultaneousGesture(
-                    SpatialTapGesture(coordinateSpace: .global)
-                        .onEnded { value in onTap?(value.location) }
-                )
-                .accessibilityLabel(
-                    "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark)); tap to review"
-                )
-                .accessibilityIdentifier(identifier)
+        let score = Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
+            .font(compact ? .maScore(13) : .maScore(20))
+            .monospacedDigit()
+            // The AI's proposal wears the score's own colour, faint — the
+            // ghost weight is what says "not decided yet".
+            .foregroundStyle(MAInk.score(result.aiMark, of: result.maxMark).opacity(0.72))
+            .rotationEffect(.degrees(compact ? 0 : -2))
+            .contentShape(Rectangle())
+            // A spatial tap carries the screen point the decision card should
+            // hang from, so no badge needs to read its frame while scrolling.
+            .simultaneousGesture(
+                SpatialTapGesture(coordinateSpace: .global)
+                    .onEnded { value in onTap?(value.location) }
+            )
+            .accessibilityLabel(
+                "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark)); tap to review"
+            )
+            .accessibilityIdentifier(identifier)
 
-            if showsQuickAccept, let onQuickAccept {
+        return Group {
+            if compact {
+                VStack(alignment: .trailing, spacing: 4) {
+                    score
+                    quickButtons
+                }
+            } else {
+                HStack(spacing: 12) {
+                    score
+                    quickButtons
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var quickButtons: some View {
+        if showsQuickAccept, let onQuickAccept {
+            HStack(spacing: 8) {
                 // Quick accept on the paper. Rejecting is a considered
                 // decision, so it lives in the accept/reject card (where the
                 // AI's reasoning is visible too).
@@ -333,7 +361,6 @@ struct MarkInkView: View {
                     "Accept \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
                 )
                 .accessibilityIdentifier(quickIdentifier("quickAccept"))
-                .padding(.leading, 2)
 
                 if let onQuickReject {
                     // The second button is the quick REJECT, not another
@@ -369,7 +396,8 @@ struct MarkInkView: View {
             Text(awaitingMark
                  ? "– / \(Format.mark(result.maxMark))"
                  : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
-                .font(.maScore(20).monospacedDigit())
+                .font(compact ? .maScore(14) : .maScore(20))
+                .monospacedDigit()
                 // No tick, no cross: the colour of the score says how it went —
                 // green at full marks, red with marks, grey at zero.
                 .foregroundStyle(
@@ -378,14 +406,14 @@ struct MarkInkView: View {
                         : MAInk.score(result.finalMark, of: result.maxMark)
                 )
                 .opacity(confirmed ? 1 : 0.8)
-                .rotationEffect(.degrees(confirmed ? -2 : 0))
+                .rotationEffect(.degrees(confirmed && !compact ? -2 : 0))
 
             if let conflict {
                 conflictChip(conflict)
                     .opacity(confirmed ? 1 : 0.85)
             }
         }
-        .padding(10)
+        .padding(compact ? 6 : 10)
         .contentShape(Rectangle())
         // A settled mark stays tappable: reopening it offers the opposite
         // decision (confirmed → rejected, rejected → the AI's mark back).

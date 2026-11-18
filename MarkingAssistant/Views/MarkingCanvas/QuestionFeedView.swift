@@ -93,6 +93,11 @@ struct QuestionFeedView: View {
                     Section {
                         ForEach(students) { student in
                             card(for: student, spec: spec)
+                                // A card's own id (student + question) is what
+                                // a sidebar jump scrolls to. Student ids alone
+                                // repeat across sections, and a List cannot
+                                // take duplicates.
+                                .id(cardKey(student, spec))
                                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(MAColor.surface)
@@ -528,7 +533,15 @@ struct QuestionFeedView: View {
         // scroll request. The target is the section's `ForEach` identity —
         // the only ids a lazy stack can scroll to before it builds them.
         if let spec = specs.first(where: { $0.questionRef == jump.ref }) {
-            proxy.scrollTo(spec.id, anchor: .top)
+            // Land on the named student's answer when there is one, not just
+            // on the section: with full-height crops the card a sidebar row
+            // points at can sit well below the fold.
+            if let studentID = jump.studentID,
+               let student = students.first(where: { $0.id == studentID }) {
+                proxy.scrollTo(cardKey(student, spec), anchor: .top)
+            } else {
+                proxy.scrollTo(spec.id, anchor: .top)
+            }
         }
         let requested = jump.ref
         DispatchQueue.main.async {

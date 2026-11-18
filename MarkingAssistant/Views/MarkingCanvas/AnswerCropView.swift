@@ -164,11 +164,10 @@ struct AnswerCropView: View {
                     pageWidth: width,
                     pageHeight: pageHeight,
                     onStateChange: onStateChange,
-                    reservedTrailingWidth: scoreBox?
-                        .reservedTrailingWidth(pageWidth: width) ?? 0,
                     cropTop: band.top,
                     visibleHeight: cropHeight,
                     externalDecision: true,
+                    compact: true,
                     onRequestDecision: { frame in onRequestDecision(result, frame) },
                     onDragMark: { translation in
                         move(result, by: translation, pageWidth: width, pageHeight: pageHeight)

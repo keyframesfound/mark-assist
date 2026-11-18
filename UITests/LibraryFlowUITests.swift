@@ -1576,6 +1576,4 @@ final class LibraryFlowUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Rejected 2(a), 0 of 3'")).firstMatch
         XCTAssertTrue(zero.waitForExistence(timeout: 8), "With no ticks left the mark returns to zero")
     }
-
-
 }

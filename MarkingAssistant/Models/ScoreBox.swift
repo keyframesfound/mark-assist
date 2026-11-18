@@ -21,11 +21,14 @@ struct ScoreBox: Equatable {
     /// between neighbouring questions on a typical worksheet.
     static let width: CGFloat = 0.105
     static let height: CGFloat = 0.058
-    /// Distance kept from the page's right edge.
-    static let trailingInset: CGFloat = 0.014
+    /// Distance kept from the page's left edge. The score box lives in the
+    /// left margin, above the question number: worksheets nearly always leave
+    /// that column blank, while the right margin is where answers run to and
+    /// where the printed text crowds the page edge.
+    static let leadingInset: CGFloat = 0.014
 
-    /// Where a question's box sits: hard against the right margin, level with
-    /// the mark's anchor (the right edge of the answer).
+    /// Where a question's box sits: hard against the left margin, level with
+    /// the mark's anchor (the end of the answer).
     ///
     /// Inside the question feed the crop is only one band of the page, so the
     /// box is clamped into that band — a box outside the card is a box nobody
@@ -35,7 +38,7 @@ struct ScoreBox: Equatable {
         anchorY: Double,
         band: CropBand? = nil
     ) -> ScoreBox {
-        let x = 1 - trailingInset - width
+        let x = leadingInset
         var y = min(max(CGFloat(anchorY) - height / 2, 0.006), 0.994 - height)
         if let band {
             let top = CGFloat(band.top) + 0.004
@@ -46,6 +49,43 @@ struct ScoreBox: Equatable {
             questionRef: questionRef,
             rect: CGRect(x: x, y: y, width: width, height: height)
         )
+    }
+
+    /// Every box on one page, allocated together. A single box is placed
+    /// level with its answer; a page's worth are then pushed apart so two
+    /// boxes never overlap, however close the questions are. Each stays as
+    /// near its own answer as its neighbours allow.
+    static func placements(
+        for questions: [(questionRef: String, anchorY: Double)],
+        band: CropBand? = nil
+    ) -> [ScoreBox] {
+        guard !questions.isEmpty else { return [] }
+        let gap: CGFloat = 0.008
+        let topLimit = band.map { CGFloat($0.top) + 0.004 } ?? 0.006
+        let bottomLimit = band.map { CGFloat($0.bottom) - 0.004 } ?? 0.994
+
+        var boxes = questions.map {
+            placement(for: $0.questionRef, anchorY: $0.anchorY, band: band)
+        }
+        let order = questions.indices.sorted { questions[$0].anchorY < questions[$1].anchorY }
+
+        var previousBottom = topLimit - gap
+        for index in order {
+            var y = max(boxes[index].rect.minY, previousBottom + gap)
+            y = min(y, max(bottomLimit - height, topLimit))
+            boxes[index].rect.origin.y = y
+            previousBottom = y + height
+        }
+
+        // Nothing ran off the bottom: pull the whole column up by the overflow
+        // so the last box is fully on the page.
+        if let last = order.last, boxes[last].rect.maxY > bottomLimit {
+            let overflow = boxes[last].rect.maxY - bottomLimit
+            for index in order {
+                boxes[index].rect.origin.y = max(boxes[index].rect.minY - overflow, topLimit)
+            }
+        }
+        return boxes
     }
 
     /// True when ink centred on `point` was written in this box.
@@ -92,11 +132,5 @@ struct ScoreBox: Equatable {
             width: rect.width * pageWidth,
             height: rect.height * pageHeight
         )
-    }
-
-    /// Room the box reserves on the page's trailing edge, in points — the AI
-    /// badge shifts left of it rather than floating over the writing space.
-    func reservedTrailingWidth(pageWidth: CGFloat) -> CGFloat {
-        pageWidth - rect.minX * pageWidth + 4
     }
 }

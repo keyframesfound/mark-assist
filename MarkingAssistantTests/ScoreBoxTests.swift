@@ -7,13 +7,16 @@ import XCTest
 /// down where that box sits and what "written in it" means, so the paper and
 /// the question feed cannot disagree about which question a digit settles.
 final class ScoreBoxTests: XCTestCase {
-    func testTheBoxSitsInTheRightMargin() {
+    func testTheBoxSitsInTheLeftMargin() {
         let box = ScoreBox.placement(for: "2(a)", anchorY: 0.5)
 
-        XCTAssertEqual(box.rect.maxX, 1 - ScoreBox.trailingInset, accuracy: 0.0001)
+        XCTAssertEqual(box.rect.minX, ScoreBox.leadingInset, accuracy: 0.0001)
         XCTAssertEqual(box.rect.width, ScoreBox.width, accuracy: 0.0001)
         XCTAssertEqual(box.rect.height, ScoreBox.height, accuracy: 0.0001)
         XCTAssertEqual(box.questionRef, "2(a)")
+        // The printed question starts around x = 0.14 on a worksheet: the box
+        // must finish in the white margin before it.
+        XCTAssertLessThan(box.rect.maxX, 0.13)
     }
 
     func testTheBoxIsLevelWithTheMark() {
@@ -101,19 +104,6 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertLessThan(first.rect.maxY, second.rect.minY)
     }
 
-    func testTheBadgeReservesTheBoxsWidthOnTheTrailingEdge() {
-        let box = ScoreBox.placement(for: "1(a)", anchorY: 0.4)
-        let width: CGFloat = 800
-
-        let reserved = box.reservedTrailingWidth(pageWidth: width)
-
-        XCTAssertEqual(
-            reserved,
-            (ScoreBox.width + ScoreBox.trailingInset) * width + 4,
-            accuracy: 0.001
-        )
-    }
-
     // MARK: Kept handwriting
 
     func testRecognisedNumberIsRedrawnAsInk() {
@@ -143,5 +133,38 @@ final class ScoreBoxTests: XCTestCase {
 
     func testEmptyTextDrawsNothing() {
         XCTAssertTrue(NumberLettering.lines(for: "  ", in: CGRect(x: 0, y: 0, width: 60, height: 40)).isEmpty)
+    }
+
+    func testNeighbouringBoxesAreNeverGivenTheSameRow() {
+        // Two answers whose anchors are closer than a box is tall: the boxes
+        // used to overlap. Allocated together, the second moves clear.
+        let boxes = ScoreBox.placements(for: [
+            ("1(a)", 0.300),
+            ("1(b)", 0.320),
+            ("1(c)", 0.340),
+        ])
+
+        for (first, second) in zip(boxes, boxes.dropFirst()) {
+            XCTAssertLessThanOrEqual(first.rect.maxY, second.rect.minY + 0.0001,
+                                     "Boxes for neighbouring questions must not overlap")
+        }
+        XCTAssertLessThanOrEqual(boxes.map(\.rect.maxY).max() ?? 1, 1)
+        XCTAssertGreaterThanOrEqual(boxes.map(\.rect.minY).min() ?? 0, 0)
+    }
+
+    func testAPagesWorthOfBoxesStayInsideThePaper() {
+        // A busy page: ten questions, each closer than a box is tall.
+        let anchors = stride(from: 0.12, through: 0.84, by: 0.08).map { Double($0) }
+        let questions = anchors.enumerated().map { ("Q\($0.offset + 1)", $0.element) }
+        let boxes = ScoreBox.placements(for: questions)
+
+        XCTAssertEqual(boxes.count, questions.count)
+        for box in boxes {
+            XCTAssertGreaterThanOrEqual(box.rect.minY, 0)
+            XCTAssertLessThanOrEqual(box.rect.maxY, 1.0001)
+        }
+        for (first, second) in zip(boxes, boxes.dropFirst()) {
+            XCTAssertLessThanOrEqual(first.rect.maxY, second.rect.minY + 0.0001)
+        }
     }
 }

@@ -147,9 +147,7 @@ struct PageCompositeView: View {
                         result: result,
                         pageWidth: width,
                         pageHeight: height,
-                        onStateChange: notifyStateChange,
-                        // Keep clear of the writing space in the margin.
-                        reservedTrailingWidth: (ScoreBox.width + ScoreBox.trailingInset) * width + 6
+                        onStateChange: notifyStateChange
                     )
                     .allowsHitTesting(!bookmarkMode)
                 }
@@ -212,13 +210,15 @@ struct PageCompositeView: View {
 
     // MARK: Score boxes
 
-    /// One red box per mark, in the page's right margin, level with the mark's
-    /// anchor. These are the mirrors of what the feed draws: ink written in
-    /// one settles that question, ink written anywhere else does not.
+    /// One red box per mark, in the page's left margin — the blank column a
+    /// worksheet keeps beside the question numbers. They are allocated
+    /// together so neighbouring boxes never overlap, and sit as close to
+    /// their own answer as that allows. These mirror what the feed draws: ink
+    /// written in one settles that question, ink anywhere else does not.
     private var scoreBoxes: [ScoreBox] {
-        pageResults.map {
-            ScoreBox.placement(for: $0.questionRef, anchorY: $0.anchorY)
-        }
+        ScoreBox.placements(
+            for: pageResults.map { ($0.questionRef, $0.anchorY) }
+        )
     }
 
     private func maxMark(for questionRef: String) -> Double {
