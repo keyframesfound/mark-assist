@@ -129,6 +129,11 @@ struct PageCompositeView: View {
                         ScoreScribbleBox(
                             box: box,
                             maxMark: maxMark(for: box.questionRef),
+                            reservedBottom: pageResults
+                                .first { $0.questionRef == box.questionRef }?
+                                .markedByNumber == false
+                                ? CGFloat(box.rect.height) * height * 0.5
+                                : 0,
                             pageWidth: width,
                             pageHeight: height,
                             onScore: { value in

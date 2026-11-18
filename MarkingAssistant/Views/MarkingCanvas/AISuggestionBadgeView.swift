@@ -69,6 +69,7 @@ struct AISuggestionBadgeView: View {
                     result: result,
                     showsQuickAccept: true,
                     compact: true,
+                    boxSize: boxFrame?.size ?? .zero,
                     identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
                     onQuickAccept: confirm,
                     onQuickReject: reject
@@ -307,6 +308,9 @@ struct MarkInkView: View {
     /// Stacked and wordless: the score sits above the two buttons so the
     /// whole mark fits the margin instead of reaching into the answer.
     var compact: Bool = false
+    /// The score box this mark is drawn in, in points. Compact marks scale
+    /// their number and buttons to it so both stay inside the box.
+    var boxSize: CGSize = .zero
     var identifier: String
     var onTap: ((CGPoint) -> Void)? = nil
     var onQuickAccept: (() -> Void)? = nil
@@ -331,7 +335,10 @@ struct MarkInkView: View {
                 }
             }
             .padding(.horizontal, 2)
-            .padding(.vertical, 1)
+            .padding(.vertical, 2)
+            // Bottom-aligned: the buttons sit in the strip the writing field
+            // leaves free, not in the middle of the box.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         } else if isSuggested {
             suggestedInk
         } else {
@@ -350,7 +357,7 @@ struct MarkInkView: View {
             Color.clear.frame(height: 16)
         } else {
             Text(compactScoreText)
-                .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                .font(.system(size: compactFontSize, weight: .semibold).monospacedDigit())
                 .foregroundStyle(compactScoreColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -372,6 +379,21 @@ struct MarkInkView: View {
         return result.maxMark > 1
             ? "\(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))"
             : Format.mark(result.finalMark)
+    }
+
+    /// Buttons and number as large as the box allows — big enough to hit, small
+    /// enough that the pair still fits side by side.
+    private var compactButtonSide: CGFloat {
+        let height = boxSize.height > 0 ? boxSize.height : 64
+        let width = boxSize.width > 0 ? boxSize.width : 120
+        let byHeight = min(max(height * 0.46, 26), 38)
+        let byWidth = max((width - 8) / 2, 20)
+        return min(byHeight, byWidth)
+    }
+
+    private var compactFontSize: CGFloat {
+        let height = boxSize.height > 0 ? boxSize.height : 64
+        return min(max(height * 0.33, 16), 28)
     }
 
     private var compactScoreColor: Color {
@@ -434,15 +456,18 @@ struct MarkInkView: View {
     @ViewBuilder
     private var quickButtons: some View {
         if showsQuickAccept, let onQuickAccept {
-            HStack(spacing: compact ? 4 : 8) {
+            HStack(spacing: compact ? 6 : 8) {
                 // Quick accept on the paper. Rejecting is a considered
                 // decision, so it lives in the accept/reject card (where the
                 // AI's reasoning is visible too).
                 Button(action: onQuickAccept) {
                     Image(systemName: "checkmark")
-                        .font(.system(size: compact ? 11 : 15, weight: .black))
+                        .font(.system(size: compact ? compactButtonSide * 0.42 : 15, weight: .black))
                         .foregroundStyle(MAColor.onPrimary)
-                        .frame(width: compact ? 26 : 36, height: compact ? 26 : 36)
+                        .frame(
+                            width: compact ? compactButtonSide : 36,
+                            height: compact ? compactButtonSide : 36
+                        )
                         .background(MAInk.pen, in: Circle())
                         .contentShape(Circle())
                 }
