@@ -313,6 +313,9 @@ struct MarkInkView: View {
                 // The box takes the Pencil's strokes, not taps: nothing here
                 // is hit-testable, so handwriting reaches Scribble underneath.
                 .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(compactAccessibilityLabel)
+                .accessibilityIdentifier(identifier)
         } else if isSuggested {
             suggestedInk
         } else {
@@ -345,6 +348,16 @@ struct MarkInkView: View {
     private var compactFontSize: CGFloat {
         let height = boxSize.height > 0 ? boxSize.height : 64
         return min(max(height * 0.33, 16), 28)
+    }
+
+    private var compactAccessibilityLabel: String {
+        if isSuggested {
+            return "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
+        }
+        if result.state == .rejected && !result.markedByHand {
+            return "Awaiting your mark for \(result.questionRef)"
+        }
+        return "Confirmed \(result.questionRef), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
     }
 
     private var compactScoreColor: Color {

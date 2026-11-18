@@ -229,17 +229,27 @@ struct PageCompositeView: View {
     /// Right margin when the page's printed lines leave room there, left
     /// otherwise.
     private var margin: ScoreBox.Margin {
-        ScoreBox.preferredMargin(blocks: pageBlocks)
+        ScoreBox.preferredMargin(
+            blocks: pageBlocks,
+            pageAspect: page.height / max(page.width, 1)
+        )
     }
 
-    /// One red box per mark, in the page's chosen margin. They are allocated
-    /// together so neighbouring boxes never overlap, and sit as close to
-    /// their own answer as that allows. These mirror what the feed draws: ink
-    /// written in one settles that question, ink anywhere else does not.
+    /// One square box per mark, in the page's chosen margin. They are
+    /// allocated together so neighbouring boxes never overlap, and sit as
+    /// close to their own answer as that allows. These mirror what the feed
+    /// draws: ink written in one settles that question, ink anywhere else
+    /// does not.
     private var scoreBoxes: [ScoreBox] {
-        ScoreBox.placements(
+        let size = ScoreBox.sizeForMargin(
+            blocks: pageBlocks,
+            margin: margin,
+            pageAspect: page.height / max(page.width, 1)
+        )
+        return ScoreBox.placements(
             for: pageResults.map { ($0.questionRef, $0.anchorY) },
-            margin: margin
+            margin: margin,
+            size: size
         )
     }
 

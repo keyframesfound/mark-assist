@@ -62,7 +62,8 @@ struct AnswerCropView: View {
             blocks: pageBlocks,
             band: band,
             preferRight: true,
-            anchorRange: scoreAnchorRange
+            anchorRange: scoreAnchorRange,
+            pageAspect: pageAspect
         )
     }
 
@@ -103,17 +104,18 @@ struct AnswerCropView: View {
         // box settles that question; ink anywhere else in the crop is
         // annotation. The margin is chosen per page: right where the page
         // leaves room there, left when it does not.
-        let boxWidth = ScoreBox.widthForMargin(
+        let boxSize = ScoreBox.sizeForMargin(
             blocks: pageBlocks,
             band: band,
             margin: margin,
-            anchorRange: scoreAnchorRange
+            anchorRange: scoreAnchorRange,
+            pageAspect: pageAspect
         )
         let scoreBoxes = ScoreBox.placements(
             for: results.map { (questionRef: $0.questionRef, anchorY: $0.anchorY) },
             band: band,
             margin: margin,
-            width: boxWidth
+            size: boxSize
         )
         func result(_ ref: String) -> QuestionResult? {
             results.first { $0.questionRef == ref }

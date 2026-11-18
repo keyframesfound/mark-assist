@@ -11,9 +11,49 @@ final class ScoreBoxTests: XCTestCase {
         let box = ScoreBox.placement(for: "2(a)", anchorY: 0.5)
 
         XCTAssertEqual(box.rect.maxX, 1 - ScoreBox.leadingInset, accuracy: 0.0001)
-        XCTAssertEqual(box.rect.width, ScoreBox.width, accuracy: 0.0001)
+        XCTAssertEqual(
+            box.rect.width,
+            ScoreBox.width(forPageAspect: ScoreBox.referenceAspect),
+            accuracy: 0.0001
+        )
         XCTAssertEqual(box.rect.height, ScoreBox.height, accuracy: 0.0001)
         XCTAssertEqual(box.questionRef, "2(a)")
+    }
+
+    func testTheBoxIsSquareOnThePage() {
+        // Fractions alone can't say "square": width is a fraction of the
+        // page's width and height of its height. The on-paper box must have
+        // equal sides for both A4 and US Letter.
+        for aspect in [1.4142, 1.2941] as [CGFloat] {
+            let box = ScoreBox.placement(
+                for: "2(a)",
+                anchorY: 0.5,
+                size: ScoreBox.sizeForMargin(
+                    blocks: [],
+                    margin: .right,
+                    pageAspect: aspect
+                )
+            )
+            let onPaperWidth = box.rect.width * 1000
+            let onPaperHeight = box.rect.height * 1000 * aspect
+            XCTAssertEqual(onPaperWidth, onPaperHeight, accuracy: 0.5)
+            XCTAssertEqual(box.rect.height, ScoreBox.height, accuracy: 0.0001)
+        }
+    }
+
+    func testANarrowMarginShrinksTheSquareRatherThanSquashingIt() {
+        // Printed lines leave only 0.05 of the page width. The box gets
+        // smaller, but it stays square.
+        let blocks = [line(0.2, 0.75, y: 0.4)]
+        let size = ScoreBox.sizeForMargin(
+            blocks: blocks,
+            margin: .right,
+            pageAspect: 1.4142
+        )
+
+        XCTAssertLessThan(size.width, ScoreBox.width(forPageAspect: 1.4142))
+        XCTAssertEqual(size.width, size.height * 1.4142, accuracy: 0.0001)
+        XCTAssertGreaterThanOrEqual(size.height, ScoreBox.minSide)
     }
 
     func testTheBoxMovesLeftWhenThePageLeavesNoRoomOnTheRight() {
@@ -98,7 +138,7 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertTrue(box.contains(CGPoint(x: box.rect.midX, y: box.rect.midY)))
         // On the border, half a digit outside: still this question's score.
         XCTAssertTrue(box.contains(CGPoint(
-            x: box.rect.minX - ScoreBox.width * 0.1,
+            x: box.rect.minX - box.rect.width * 0.1,
             y: box.rect.midY
         )))
     }
@@ -123,9 +163,9 @@ final class ScoreBoxTests: XCTestCase {
 
         // A "2" whose centre sits just outside the left border.
         let overhanging = CGRect(
-            x: box.rect.minX - ScoreBox.width * 0.3,
+            x: box.rect.minX - box.rect.width * 0.3,
             y: box.rect.midY - 0.02,
-            width: ScoreBox.width * 0.45,
+            width: box.rect.width * 0.45,
             height: 0.04
         )
         XCTAssertTrue(box.intersects(overhanging))
@@ -192,6 +232,34 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(boxes.map(\.rect.minY).min() ?? 0, 0)
     }
 
+    func testAShortBandShrinksTheColumnWithoutOverlapping() {
+        // The feed grows a crop before this is needed, but a band that is
+        // still too short must not collapse boxes onto each other.
+        let band = CropBand(top: 0.20, bottom: 0.25)
+        let size = ScoreBox.sizeForMargin(blocks: [], margin: .right, pageAspect: 1.4142)
+        let boxes = ScoreBox.placements(
+            for: [("1(a)", 0.21), ("1(b)", 0.22), ("1(c)", 0.23)],
+            band: band,
+            size: size
+        )
+
+        XCTAssertEqual(boxes.count, 3)
+        for box in boxes {
+            XCTAssertGreaterThanOrEqual(box.rect.minY, band.top - 0.0001)
+            XCTAssertLessThanOrEqual(box.rect.maxY, band.bottom + 0.0001)
+            XCTAssertEqual(
+                box.rect.width / max(box.rect.height, 0.0001),
+                1.4142,
+                accuracy: 0.01,
+                "Shrinking must keep the box square"
+            )
+        }
+        let ordered = boxes.sorted { $0.rect.minY < $1.rect.minY }
+        for (first, second) in zip(ordered, ordered.dropFirst()) {
+            XCTAssertLessThanOrEqual(first.rect.maxY, second.rect.minY + 0.0001)
+        }
+    }
+
     func testAPagesWorthOfBoxesStayInsideThePaper() {
         // A busy page: ten questions, each closer than a box is tall.
         let anchors = stride(from: 0.12, through: 0.84, by: 0.08).map { Double($0) }
@@ -206,6 +274,42 @@ final class ScoreBoxTests: XCTestCase {
         for (first, second) in zip(boxes, boxes.dropFirst()) {
             XCTAssertLessThanOrEqual(first.rect.maxY, second.rect.minY + 0.0001)
         }
+    }
+
+    // MARK: Fast multi-box writing
+
+    /// Writing a number and moving straight to the next box used to leave the
+    /// second number with the first field — the first box kept focus, read
+    /// the new strokes as outside its bounds, and dropped them. Taking over
+    /// the second box must commit the first box's pending score and let go.
+    @MainActor
+    func testAQuickMoveToTheNextBoxCommitsTheFirstNumber() {
+        let first = ScribbleTextField()
+        let second = ScribbleTextField()
+        first.maxMark = 3
+        second.maxMark = 3
+        var firstScores: [Double] = []
+        var secondScores: [Double] = []
+        first.onScore = { firstScores.append($0) }
+        second.onScore = { secondScores.append($0) }
+
+        let interaction = UIScribbleInteraction(delegate: first)
+        first.scribbleInteraction(interaction, willBeginAt: .zero)
+        first.text = "1"
+        first.sendActions(for: .editingChanged)
+
+        second.scribbleInteraction(interaction, willBeginAt: .zero)
+
+        XCTAssertEqual(firstScores, [1], "The first box must settle before focus moves")
+        XCTAssertEqual(first.text, "", "The first box is cleared after its score is taken")
+        XCTAssertTrue(secondScores.isEmpty, "The second box must not inherit the first score")
+
+        second.text = "2"
+        second.sendActions(for: .editingChanged)
+        second.scribbleInteractionDidFinishWriting(interaction)
+
+        XCTAssertEqual(secondScores, [2], "The second box settles its own number")
+        XCTAssertEqual(firstScores, [1], "The first score is not repeated")
     }
 
     // MARK: Drawn question areas

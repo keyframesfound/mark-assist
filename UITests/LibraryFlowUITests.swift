@@ -519,6 +519,9 @@ final class LibraryFlowUITests: XCTestCase {
         tool.tap()
         let choice = app.buttons["bookmarkMode-\(mode)"]
         if choice.waitForExistence(timeout: 3) {
+            XCTAssertTrue(choice.isHittable,
+                          "The highlight chooser must not hide behind the navigation bar")
+            shot(app, "zz-highlight-chooser-\(mode)")
             choice.tap()
         }
     }
@@ -1568,4 +1571,90 @@ final class LibraryFlowUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Rejected 2(a), 0 of 3'")).firstMatch
         XCTAssertTrue(zero.waitForExistence(timeout: 8), "With no ticks left the mark returns to zero")
     }
+
+    /// Crop-by-crop: three square marks down the right margin, each in its
+    /// own row. Writing into several boxes quickly is covered by
+    /// `ScoreBoxTests` — the feed's canvas is Pencil-only, so a test drag
+    /// cannot write there.
+    func testQuiz2CFeedUsesSquareRightSidedBoxes() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedQuiz2C"]
+        app.launch()
+        settleLaunch(app)
+
+        let folder = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-Quiz 2C").firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 40), "Quiz 2C should be seeded")
+        folder.tap()
+
+        let assignment = app.buttons["assignmentCard-Science Quiz 2C"]
+        XCTAssertTrue(assignment.waitForExistence(timeout: 20))
+        assignment.tap()
+
+        let entry = app.buttons["entry-question-A1"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20),
+                      "The first three-question crop should be an entry point")
+        entry.tap()
+
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'answerCard-A1-'"))
+            .firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        sleep(2)
+
+        let a1 = card.descendants(matching: .any).matching(identifier: "scoreBox-A1").firstMatch
+        let a2 = card.descendants(matching: .any).matching(identifier: "scoreBox-A2").firstMatch
+        let a3 = card.descendants(matching: .any).matching(identifier: "scoreBox-A3").firstMatch
+        XCTAssertTrue(a1.waitForExistence(timeout: 10))
+        XCTAssertTrue(a2.exists && a3.exists, "All three questions need their own box")
+
+        XCTAssertGreaterThan(a1.frame.midX, card.frame.midX,
+                             "Crop boxes belong in the right margin")
+        XCTAssertEqual(a1.frame.width, a1.frame.height, accuracy: 2,
+                       "The mark box should be square, not a wide bar")
+        XCTAssertLessThanOrEqual(a1.frame.maxY, a2.frame.minY + 0.5,
+                                 "The first two boxes must not overlap")
+        XCTAssertLessThanOrEqual(a2.frame.maxY, a3.frame.minY + 0.5,
+                                 "The last two boxes must not overlap")
+        shot(app, "zz-crop-right-boxes")
+    }
+
+    /// The rail sits under the navigation bar. Opening the highlight chooser
+    /// above it hid the Add / Edit rows behind the nav and made the button
+    /// look broken; it must open downwards, fully on screen.
+    func testHighlightChooserOpensBelowTheRail() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedQuiz2C"]
+        app.launch()
+        settleLaunch(app)
+
+        let folder = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-Quiz 2C").firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 40), "Quiz 2C should be seeded")
+        folder.tap()
+
+        let assignment = app.buttons["assignmentCard-Science Quiz 2C"]
+        XCTAssertTrue(assignment.waitForExistence(timeout: 20))
+        assignment.tap()
+
+        let entry = app.buttons["entry-question-A1"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+
+        let tool = app.buttons["bookmarkTool"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 20), "The rail should offer the highlight tool")
+        tool.tap()
+
+        let add = app.buttons["bookmarkMode-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5), "The Add / Edit chooser should open")
+        XCTAssertTrue(add.isHittable, "The chooser must not hide behind the navigation bar")
+        XCTAssertGreaterThan(add.frame.minY, tool.frame.maxY - 1,
+                             "The chooser should open below the rail, not above it")
+        shot(app, "zz-highlight-chooser")
+
+        add.tap()
+        XCTAssertTrue(app.buttons["bookmarkSubmode-add"].waitForExistence(timeout: 5),
+                      "Choosing Add should arm the highlight tool")
+    }
+
 }

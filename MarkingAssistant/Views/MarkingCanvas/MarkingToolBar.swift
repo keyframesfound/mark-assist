@@ -76,6 +76,13 @@ struct MarkingToolBar: View {
         .popover(item: $styleTool) { tool in
             toolOptions(tool)
         }
+        // The highlight chooser lives here for the same reason. Its arrow
+        // goes on top so the chooser opens *below* the rail: the rail sits at
+        // the top of the screen, and a chooser placed above it landed behind
+        // the navigation bar with its Add / Edit rows unreachable.
+        .popover(isPresented: $bookmarkChooserPresented, arrowEdge: .top) {
+            bookmarkChooser
+        }
         .offset(y: appeared ? 0 : -18)
         .opacity(appeared ? 1 : 0)
         .onAppear {
@@ -430,9 +437,6 @@ struct MarkingToolBar: View {
         }
         .accessibilityLabel(selected ? "Bookmark tool, selected" : "Bookmark tool")
         .accessibilityIdentifier("bookmarkTool")
-        .popover(isPresented: $bookmarkChooserPresented, arrowEdge: .bottom) {
-            bookmarkChooser
-        }
     }
 
     /// The two jobs the highlight tool does. Nothing on the page can be
