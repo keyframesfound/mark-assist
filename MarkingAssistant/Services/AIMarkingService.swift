@@ -508,6 +508,14 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         if jsonMode {
             body["response_format"] = ["type": "json_object"]
         }
+        // deepseek-flash reasons before it answers, and on a nine-image
+        // scheme read that reasoning ran past the 120s request timeout. The
+        // prompts already carry the JSON schema, so the thinking pass costs
+        // latency without buying accuracy. Other OpenAI-compatible providers
+        // reject unknown fields, so this stays DeepSeek-only.
+        if config.baseURL.contains("deepseek") {
+            body["thinking"] = ["type": "disabled"]
+        }
 
         guard let url = URL(string: config.baseURL + "/chat/completions") else {
             throw ProviderError.badURL
@@ -524,7 +532,16 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let data = try await send(request, attempts: attempts)
+        let started = Date()
+        ImportLog.write("AI request: \(config.modelName), \(images.count) image(s), maxTokens \(maxTokens)")
+        let data: Data
+        do {
+            data = try await send(request, attempts: attempts)
+            ImportLog.write("AI response in \(Int(Date().timeIntervalSince(started)))s, \(data.count) bytes")
+        } catch {
+            ImportLog.write("AI failed after \(Int(Date().timeIntervalSince(started)))s: \(error)")
+            throw error
+        }
 
         struct Completion: Decodable {
             struct Choice: Decodable {

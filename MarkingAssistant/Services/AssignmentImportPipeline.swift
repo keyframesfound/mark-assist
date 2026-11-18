@@ -291,6 +291,10 @@ enum AssignmentImportPipeline {
         if case PipelineDeadlineExceeded.timedOut = error {
             return "Reading the marking scheme took too long. Tap Retry — or add a blank paper and scheme again."
         }
+        if let urlError = error as? URLError,
+           urlError.code == .timedOut || urlError.code == .cannotConnectToHost {
+            return "The AI provider didn't respond — it may be down. Tap Retry when it's back."
+        }
         return "Couldn't read the marking scheme: \(error.localizedDescription)"
     }
 
