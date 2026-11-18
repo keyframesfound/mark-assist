@@ -7,6 +7,11 @@ import UIKit
 final class GoogleDriveService {
     static let shared = GoogleDriveService()
     private let apiBase = "https://www.googleapis.com/drive/v3"
+    /// Writes go through Drive's upload host. The metadata host treats the
+    /// body as JSON, which is why a multipart upload there was answered with
+    /// "Invalid JSON payload received. Unable to parse number" at the first
+    /// `--` of the boundary.
+    private let uploadBase = "https://www.googleapis.com/upload/drive/v3"
 
     private let decoder = JSONDecoder()
     private let isoFormatter: ISO8601DateFormatter = {
@@ -43,10 +48,11 @@ final class GoogleDriveService {
         method: String = "GET",
         query: [String: String] = [:],
         body: Data? = nil,
-        contentType: String? = nil
+        contentType: String? = nil,
+        upload: Bool = false
     ) async throws -> URLRequest {
         let token = try await AuthService.shared.accessToken()
-        var components = URLComponents(string: apiBase + path)!
+        var components = URLComponents(string: (upload ? uploadBase : apiBase) + path)!
         if !query.isEmpty {
             components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         }
@@ -177,7 +183,8 @@ final class GoogleDriveService {
                     "fields": "id",
                 ],
                 body: data,
-                contentType: mimeType
+                contentType: mimeType,
+                upload: true
             )
             let (responseData, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
@@ -213,7 +220,8 @@ final class GoogleDriveService {
                 "fields": "id",
             ],
             body: body,
-            contentType: "multipart/related; boundary=\(boundary)"
+            contentType: "multipart/related; boundary=\(boundary)",
+            upload: true
         )
         let (responseData, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
