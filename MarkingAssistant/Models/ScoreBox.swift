@@ -104,12 +104,26 @@ struct ScoreBox: Equatable {
         }
         let order = questions.indices.sorted { questions[$0].anchorY < questions[$1].anchorY }
 
+        // A crop holding three questions can be shorter than three boxes and
+        // their gaps. Stacking them anyway collapsed every box onto the same
+        // row — three marks, two visible boxes, and the third hidden inside
+        // the second. The column shrinks its boxes to fit instead, and each
+        // box keeps its own row.
+        let available = max(bottomLimit - topLimit, height)
+        let needed = height * CGFloat(order.count) + gap * CGFloat(max(order.count - 1, 0))
+        let boxHeight: CGFloat = needed > available
+            ? max((available - gap * CGFloat(max(order.count - 1, 0))) / CGFloat(order.count), 0.024)
+            : height
+        for index in boxes.indices {
+            boxes[index].rect.size.height = boxHeight
+        }
+
         var previousBottom = topLimit - gap
         for index in order {
             var y = max(boxes[index].rect.minY, previousBottom + gap)
-            y = min(y, max(bottomLimit - height, topLimit))
+            y = min(y, max(bottomLimit - boxHeight, topLimit))
             boxes[index].rect.origin.y = y
-            previousBottom = y + height
+            previousBottom = y + boxHeight
         }
 
         // Nothing ran off the bottom: pull the whole column up by the overflow

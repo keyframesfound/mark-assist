@@ -373,12 +373,25 @@ struct QuestionFeedView: View {
     /// the old one-band-per-question card.
     private func answerSlices(for student: Submission, section: FeedSection) -> [AnswerSlice] {
         if let crop = section.crop {
-            return crop.orderedSegments.compactMap { segment in
+            let segments = crop.orderedSegments
+            // A result the AI filed on a page this crop does not cover still
+            // belongs to the crop — dropping it is how a three-question area
+            // showed two marks. Unplaced rows go on the first slice.
+            let coveredPages = Set(segments.map(\.pageIndex))
+            let orphanRefs = Set(section.refs.filter { ref in
+                guard let result = student.results.first(where: { $0.questionRef == ref })
+                else { return false }
+                return !coveredPages.contains(result.pageIndex)
+            })
+            return segments.compactMap { segment in
                 guard let page = student.pages.first(where: { $0.pageIndex == segment.pageIndex })
                 else { return nil }
                 let band = segment.band
-                let results = student.results.filter {
-                    section.refs.contains($0.questionRef) && $0.pageIndex == page.pageIndex
+                let isFirst = segment.pageIndex == segments.first?.pageIndex
+                let results = student.results.filter { result in
+                    guard section.refs.contains(result.questionRef) else { return false }
+                    if result.pageIndex == page.pageIndex { return true }
+                    return isFirst && orphanRefs.contains(result.questionRef)
                 }
                 let blocks = pageBlocks[pageKey(student, page.pageIndex)] ?? []
                 let bookmarks = student.bookmarks.filter {

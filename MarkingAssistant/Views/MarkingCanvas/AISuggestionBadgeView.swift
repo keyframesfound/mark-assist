@@ -184,51 +184,48 @@ struct AISuggestionBadgeView: View {
     /// that is actually empty — below the box, above it, or level with it in
     /// the margin — and never lands on another box.
     private func compactPoint() -> CGPoint? {
-        guard compact, !isExpanded, let scoreBoxRect else { return nil }
+        guard compact, !isExpanded else { return nil }
         let half = max(halfWidth, 34)
-        let heightHalf = max(contentHeight / 2, 18)
+        let heightHalf = max(contentHeight / 2, 20)
         let limit = visibleHeight > 0 ? visibleHeight : pageHeight
 
-        let boxTop = (CGFloat(scoreBoxRect.minY) - CGFloat(cropTop)) * pageHeight
-        let boxBottom = (CGFloat(scoreBoxRect.maxY) - CGFloat(cropTop)) * pageHeight
-        let boxLeft = CGFloat(scoreBoxRect.minX) * pageWidth
-        let boxRight = CGFloat(scoreBoxRect.maxX) * pageWidth
+        // The teacher writes the score at the end of the answer, not out in
+        // the far margin: that is where the eye goes back to check it.
+        let anchorX = CGFloat(result.anchorX) * pageWidth
+        let anchorY = (CGFloat(result.anchorY) - CGFloat(cropTop)) * pageHeight
+        var x = anchorX + half + 4
+        var y = anchorY
 
-        // Vertically clear of every other box on the page.
-        func clear(_ centre: CGFloat) -> Bool {
-            let bandTop = centre - heightHalf - 4
-            let bandBottom = centre + heightHalf + 4
-            return otherScoreBoxes.allSatisfy { other in
-                let top = (CGFloat(other.minY) - CGFloat(cropTop)) * pageHeight
-                let bottom = (CGFloat(other.maxY) - CGFloat(cropTop)) * pageHeight
-                return bandBottom <= top + 1 || bandTop >= bottom - 1
+        if let scoreBoxRect {
+            let boxTop = (CGFloat(scoreBoxRect.minY) - CGFloat(cropTop)) * pageHeight
+            let boxBottom = (CGFloat(scoreBoxRect.maxY) - CGFloat(cropTop)) * pageHeight
+            let boxLeft = CGFloat(scoreBoxRect.minX) * pageWidth
+            let boxRight = CGFloat(scoreBoxRect.maxX) * pageWidth
+
+            // Never on the box: stop short of the edge the box lives behind.
+            if margin == .right {
+                x = min(x, boxLeft - half - 6)
+            } else {
+                x = max(x, boxRight + half + 6)
+            }
+
+            // The answer runs into the box's column: take the free row just
+            // below it, or above when the crop ends there.
+            let overlapsX = x + half > boxLeft - 2 && x - half < boxRight + 2
+            if overlapsX, y + heightHalf > boxTop - 2, y - heightHalf < boxBottom + 2 {
+                let below = boxBottom + heightHalf + 6
+                let above = boxTop - heightHalf - 6
+                if below + heightHalf <= limit - 2 {
+                    y = below
+                } else if above - heightHalf >= 2 {
+                    y = above
+                }
             }
         }
 
-        // The mark's column: centred in the margin the boxes live in, so it
-        // sits in the blank strip rather than over the answer's last words.
-        let columnX: CGFloat = margin == .right
-            ? min(max((boxLeft + pageWidth) / 2, half + 4), pageWidth - half - 4)
-            : max(min((0 + boxRight) / 2, pageWidth - half - 4), half + 4)
-
-        let below = boxBottom + 6 + heightHalf
-        if below + heightHalf <= limit - 2, clear(below) {
-            return CGPoint(x: columnX, y: below)
-        }
-        let above = boxTop - 6 - heightHalf
-        if above - heightHalf >= 2, clear(above) {
-            return CGPoint(x: columnX, y: above)
-        }
-
-        // No vertical gap: sit level with the box, just outside it.
-        let level = min(
-            max((boxTop + boxBottom) / 2, heightHalf + 2),
-            max(limit - heightHalf - 2, heightHalf + 2)
-        )
-        let beside: CGFloat = margin == .right
-            ? max(boxLeft - half - 6, half + 4)
-            : min(boxRight + half + 6, pageWidth - half - 4)
-        return CGPoint(x: beside, y: level)
+        x = min(max(x, half + 6), pageWidth - half - 6)
+        y = min(max(y, heightHalf + 2), max(limit - heightHalf - 2, heightHalf + 2))
+        return CGPoint(x: x, y: y)
     }
 
     /// Leading-edge anchoring: the badge grows to the right of the answer so
@@ -403,9 +400,9 @@ struct MarkInkView: View {
                 // so opening the accept/reject card still works.
                 VStack(spacing: 2) {
                     quickButtons
-                    Text("\(Format.mark(result.aiMark))/\(Format.mark(result.maxMark))")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(MAInk.ai.opacity(0.8))
+                    Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
+                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(MAInk.ai.opacity(0.85))
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -481,7 +478,7 @@ struct MarkInkView: View {
                  : compact
                    ? "\(Format.mark(result.finalMark))/\(Format.mark(result.maxMark))"
                    : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
-                .font(compact ? .maScore(15) : .maScore(27))
+                .font(compact ? .maScore(20) : .maScore(27))
                 .monospacedDigit()
                 // No tick, no cross: the colour of the score says how it went —
                 // green at full marks, red with marks, grey at zero.
