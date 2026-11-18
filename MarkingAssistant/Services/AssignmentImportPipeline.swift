@@ -99,6 +99,14 @@ enum AssignmentImportPipeline {
             return
         }
 
+        // The rubric does not need the student papers, so it starts the
+        // moment both masters are in — while the class is still downloading.
+        // Waiting for thirty PDFs before asking the model to read a five-page
+        // scheme was minutes of the screen doing one thing at a time.
+        let rubricTask = Task { @MainActor in
+            await readRubric(assignment: assignment, in: context, reportsStatus: false)
+        }
+
         do {
             report("Downloading from Google Drive…")
             assignment.driveSubmissionsFolderId = spec.workFolderID
@@ -116,11 +124,17 @@ enum AssignmentImportPipeline {
                 }
             )
         } catch {
+            _ = await rubricTask.value
             finish(error, on: assignment)
             return
         }
 
-        await extractRubricAndStartMarking(assignment: assignment, in: context, progress: progress)
+        let rubricReady = await rubricTask.value
+        guard rubricReady else {
+            progress?("The rubric needs a retry before marking can start.")
+            return
+        }
+        await startMarkingWhenReady(assignment: assignment, in: context, progress: progress)
     }
 
     /// The always-automatic rubric step: normalise the scheme into question
@@ -132,15 +146,33 @@ enum AssignmentImportPipeline {
         in context: ModelContext,
         progress: (@MainActor (String) -> Void)? = nil
     ) async {
+        let ready = await readRubric(assignment: assignment, in: context)
+        guard ready else { return }
+        await startMarkingWhenReady(assignment: assignment, in: context, progress: progress)
+    }
+
+    /// Reads the scheme into question specs. Returns whether marking has a
+    /// usable rubric afterwards.
+    ///
+    /// `reportsStatus` is off when the import is downloading at the same time:
+    /// the progress bar belongs to the papers then, and the rubric's own
+    /// `schemeStatus` already says "reading" on screen.
+    @discardableResult
+    static func readRubric(
+        assignment: Assignment,
+        in context: ModelContext,
+        reportsStatus: Bool = true
+    ) async -> Bool {
         guard let blankRelative = assignment.blankPaperRelativePath,
-              let schemeRelative = assignment.schemeRelativePath else { return }
+              let schemeRelative = assignment.schemeRelativePath else { return false }
 
         assignment.schemeStatus = .extracting
-        AssignmentPipelineMonitor.shared.set(
-            stage: "Reading the marking scheme…",
-            for: assignment.id
-        )
-        progress?("Reading the marking scheme…")
+        if reportsStatus {
+            AssignmentPipelineMonitor.shared.set(
+                stage: "Reading the marking scheme…",
+                for: assignment.id
+            )
+        }
         do {
             let provider = MarkingProviderFactory.make()
             let blank = MarkingPayload.pagePayloads(relativeDir: blankRelative, pageCount: assignment.blankPaperPageCount)
@@ -156,32 +188,37 @@ enum AssignmentImportPipeline {
             assignment.schemeStatus = .ready
             assignment.lastPipelineError = nil
             MAHaptic.fire(.success)
-            // The queue monitor owns the screen from here.
-            AssignmentPipelineMonitor.shared.clear(assignment.id)
-
-            // Question-by-question marking needs the teacher's own crops
-            // first. The rubric is ready; the queue waits for the areas.
-            if assignment.markingMode == .perQuestion, !assignment.hasCompleteCropLayout {
-                progress?("Draw the question areas to start marking.")
-                return
-            }
-
-            progress?("Marking student work…")
-            await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
+            if reportsStatus { AssignmentPipelineMonitor.shared.clear(assignment.id) }
+            return true
         } catch {
-            AssignmentPipelineMonitor.shared.clear(assignment.id)
+            if reportsStatus { AssignmentPipelineMonitor.shared.clear(assignment.id) }
             // A rubric the teacher already accepted is still a rubric. Losing
             // the scheme read must not block marking when there is one.
             if !assignment.questionSpecs.isEmpty {
                 assignment.schemeStatus = .ready
                 assignment.lastPipelineError = "Couldn't re-read the marking scheme. Keeping the \(assignment.questionSpecs.count) questions you had."
-                await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
-                return
+                return true
             }
             assignment.schemeStatus = .draft
             assignment.lastPipelineError = Self.rubricFailureMessage(for: error)
             MAHaptic.fire(.error)
+            return false
         }
+    }
+
+    /// Starts the queue once the rubric is in — but not before the teacher has
+    /// drawn the areas question-by-question mode marks by.
+    static func startMarkingWhenReady(
+        assignment: Assignment,
+        in context: ModelContext,
+        progress: (@MainActor (String) -> Void)? = nil
+    ) async {
+        if assignment.markingMode == .perQuestion, !assignment.hasCompleteCropLayout {
+            progress?("Draw the question areas to start marking.")
+            return
+        }
+        progress?("Marking student work…")
+        await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
     }
 
     /// How long the scheme read may run before the screen moves on.

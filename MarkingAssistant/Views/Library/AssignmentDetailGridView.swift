@@ -313,10 +313,15 @@ struct AssignmentDetailGridView: View {
 
     private var bannerSubtitle: String {
         if let status = pipelineStatus {
+            let reading = assignment.schemeStatus == .extracting
             if status.isDeterminate {
-                return "\(status.done) of \(status.total) papers downloaded — the rubric starts by itself when they are all here."
+                return reading
+                    ? "\(status.done) of \(status.total) papers downloaded — the marking scheme is being read at the same time."
+                    : "\(status.done) of \(status.total) papers downloaded — the rubric starts by itself when they are all here."
             }
-            return "Working through the papers. The rubric starts by itself; nothing to tap."
+            return reading
+                ? "Downloading the papers and reading the marking scheme at the same time."
+                : "Working through the papers. The rubric starts by itself; nothing to tap."
         }
         if isSyncing {
             return "Checking the folder for new and changed papers…"
