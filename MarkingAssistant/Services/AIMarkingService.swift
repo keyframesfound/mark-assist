@@ -206,7 +206,12 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 system: system,
                 user: user,
                 images: blankPages + schemePages,
-                maxTokens: 32768
+                maxTokens: 32768,
+                // The rubric read is the import's gate. Retrying a dead or
+                // slow provider four times made it look stuck for ten
+                // minutes; one honest failure is faster to act on, and the
+                // pipeline's own deadline still protects the screen.
+                attempts: 1
             )
             return try decode(SchemeExtraction.self, from: content)
         } catch ProviderError.badJSON {
@@ -214,7 +219,8 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 system: system,
                 user: user,
                 images: blankPages + schemePages,
-                maxTokens: 32768
+                maxTokens: 32768,
+                attempts: 1
             )
             return try decode(SchemeExtraction.self, from: content)
         }
@@ -437,13 +443,28 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         cachedPrefix: String = "",
         user: String,
         images: [PagePayload],
-        maxTokens: Int
+        maxTokens: Int,
+        attempts: Int = ProviderRetryPolicy.maxAttempts
     ) async throws -> String {
         do {
-            return try await perform(system: system, cachedPrefix: cachedPrefix, user: user, images: images, maxTokens: maxTokens)
+            return try await perform(
+                system: system,
+                cachedPrefix: cachedPrefix,
+                user: user,
+                images: images,
+                maxTokens: maxTokens,
+                attempts: attempts
+            )
         } catch ProviderError.imageRejected {
             // Text-only retry: same payload without images (plan §5.2).
-            return try await perform(system: system, cachedPrefix: cachedPrefix, user: user, images: [], maxTokens: maxTokens)
+            return try await perform(
+                system: system,
+                cachedPrefix: cachedPrefix,
+                user: user,
+                images: [],
+                maxTokens: maxTokens,
+                attempts: attempts
+            )
         }
     }
 
@@ -453,7 +474,8 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         user: String,
         images: [PagePayload],
         maxTokens: Int,
-        jsonMode: Bool = true
+        jsonMode: Bool = true,
+        attempts: Int = ProviderRetryPolicy.maxAttempts
     ) async throws -> String {
         var messages: [Message] = [.init(role: "system", content: [.init(type: "text", text: system)])]
         if !cachedPrefix.isEmpty {
@@ -502,7 +524,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let data = try await send(request)
+        let data = try await send(request, attempts: attempts)
 
         struct Completion: Decodable {
             struct Choice: Decodable {
@@ -523,7 +545,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
     /// Without this, a burst of papers that trips a rate limit marks every one
     /// of them failed permanently. Image-heavy requests also time out on a
     /// slow link, which is equally temporary.
-    private func send(_ request: URLRequest) async throws -> Data {
+    private func send(_ request: URLRequest, attempts: Int) async throws -> Data {
         var attempt = 1
         while true {
             do {
@@ -534,7 +556,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 let detail = String(data: data, encoding: .utf8)?.prefix(300) ?? ""
                 throw ProviderError.http(status: http.statusCode, detail: String(detail))
             } catch {
-                guard shouldRetry(error, attempt: attempt) else { throw error }
+                guard shouldRetry(error, attempt: attempt, maxAttempts: attempts) else { throw error }
                 let pause = ProviderRetryPolicy.delay(
                     forAttempt: attempt,
                     jitter: Double.random(in: 0...0.35)
@@ -545,8 +567,8 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         }
     }
 
-    private func shouldRetry(_ error: Error, attempt: Int) -> Bool {
-        guard attempt < ProviderRetryPolicy.maxAttempts else { return false }
+    private func shouldRetry(_ error: Error, attempt: Int, maxAttempts: Int) -> Bool {
+        guard attempt < maxAttempts else { return false }
         guard let provider = error as? ProviderError else {
             return ProviderRetryPolicy.isRetryable(urlError: error)
         }

@@ -259,6 +259,7 @@ final class GoogleDriveService {
         }
         var summary = SyncSummary()
         let files = try await listChildren(of: folderID, mimeType: "application/pdf")
+        NSLog("DRIVE sync: %d file(s) in folder", files.count)
 
         // Master documents never count towards the papers being downloaded.
         let studentFiles = files.filter { file in
@@ -297,9 +298,10 @@ final class GoogleDriveService {
                 // Changed → re-download and re-queue.
                 do {
                     let data = try await downloadFile(id: file.id)
-                    try storeSubmissionData(data, for: existing, driveFile: file, assignment: assignment, isUpdate: true)
+                    try await storeSubmissionData(data, for: existing, driveFile: file, assignment: assignment, isUpdate: true)
                     summary.updated += 1
                 } catch {
+                    NSLog("DRIVE update failed %@: %@", file.name, String(describing: error))
                     existing.status = .failed
                     existing.errorMessage = error.localizedDescription
                     summary.failed += 1
@@ -317,9 +319,10 @@ final class GoogleDriveService {
                 context.insert(submission)
                 do {
                     let data = try await downloadFile(id: file.id)
-                    try storeSubmissionData(data, for: submission, driveFile: file, assignment: assignment, isUpdate: false)
+                    try await storeSubmissionData(data, for: submission, driveFile: file, assignment: assignment, isUpdate: false)
                     summary.downloaded += 1
                 } catch {
+                    NSLog("DRIVE download failed %@: %@", file.name, String(describing: error))
                     submission.status = .failed
                     submission.errorMessage = error.localizedDescription
                     summary.failed += 1
@@ -340,7 +343,7 @@ final class GoogleDriveService {
         driveFile: DriveFile,
         assignment: Assignment,
         isUpdate: Bool
-    ) throws {
+    ) async throws {
         let dir = FileStorageManager.shared.assignmentDirectory(assignment.id)
             .appendingPathComponent("submissions/\(submission.id.uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -359,24 +362,54 @@ final class GoogleDriveService {
         }
         // One page at a time: render, store, record, release. A class import
         // no longer holds every page image in memory.
+        //
+        // Rendering used to run on the main actor, which froze the import
+        // screen for minutes on a full class and starved the rubric read that
+        // is meant to run beside it. JPEG + disk work happens off the main
+        // actor; only creating the page records comes back here.
+        struct RenderedPage: Sendable {
+            let index: Int
+            let relative: String
+            let width: Double
+            let height: Double
+        }
         let pageCount = PDFProcessingService.shared.pageCount(of: pdfURL)
-        for index in 0..<pageCount {
-            guard let image = PDFProcessingService.shared.rasterizePage(
-                of: pdfURL,
-                index: index,
-                longEdge: PDFProcessingService.storedLongEdge
-            ) else { continue }
-            let relative = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
-            try PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+        let assignmentID = assignment.id.uuidString
+        let submissionID = submission.id.uuidString
+        let rendered = await Task.detached(priority: .utility) { () -> [RenderedPage] in
+            var made: [RenderedPage] = []
+            for index in 0..<pageCount {
+                guard let image = PDFProcessingService.shared.rasterizePage(
+                    of: pdfURL,
+                    index: index,
+                    longEdge: PDFProcessingService.storedLongEdge
+                ) else { continue }
+                let relative = "Assignments/\(assignmentID)/submissions/\(submissionID)/page_\(index).jpg"
+                do {
+                    try PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+                } catch {
+                    continue
+                }
+                made.append(RenderedPage(
+                    index: index,
+                    relative: relative,
+                    width: Double(image.size.width),
+                    height: Double(image.size.height)
+                ))
+            }
+            return made
+        }.value
+        for item in rendered {
             let page = SubmissionPage(
-                pageIndex: index,
-                imageRelativePath: relative,
-                width: Double(image.size.width),
-                height: Double(image.size.height)
+                pageIndex: item.index,
+                imageRelativePath: item.relative,
+                width: item.width,
+                height: item.height
             )
             page.submission = submission
             submission.pages.append(page)
         }
+        NSLog("DRIVE stored %@: %d page(s)", submission.studentName, rendered.count)
 
         // Reset AI state and re-queue (plan: reset unconfirmed results).
         submission.totalAIMark = 0

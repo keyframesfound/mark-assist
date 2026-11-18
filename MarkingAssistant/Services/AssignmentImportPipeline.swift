@@ -47,6 +47,21 @@ enum PipelineDeadlineExceeded: Error, LocalizedError {
     }
 }
 
+/// Makes sure a deadline race resumes its continuation once, whichever of the
+/// work and the timer gets there first.
+private final class DeadlineGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !claimed else { return false }
+        claimed = true
+        return true
+    }
+}
+
 /// The Drive-first import pipeline (teacher's flow): link a work folder, pick
 /// the marking scheme + blank version from Drive, then everything imports and
 /// marking starts by itself — rubric extraction runs automatically with no
@@ -70,6 +85,7 @@ enum AssignmentImportPipeline {
         progress: (@MainActor (String) -> Void)? = nil
     ) async {
         let report: (String) -> Void = { message in
+            NSLog("IMPORT stage: %@", message)
             progress?(message)
             AssignmentPipelineMonitor.shared.set(stage: message, for: assignment.id)
         }
@@ -175,8 +191,17 @@ enum AssignmentImportPipeline {
         }
         do {
             let provider = MarkingProviderFactory.make()
-            let blank = MarkingPayload.pagePayloads(relativeDir: blankRelative, pageCount: assignment.blankPaperPageCount)
-            let scheme = MarkingPayload.pagePayloads(relativeDir: schemeRelative, pageCount: nil)
+            // Reading and base64-encoding up to 30 page images is real work;
+            // on the main actor it starved the download progress and made the
+            // screen look frozen while both stages were actually running.
+            let blankPageCount = assignment.blankPaperPageCount
+            let (blank, scheme) = await Task.detached(priority: .userInitiated) {
+                (
+                    MarkingPayload.pagePayloads(relativeDir: blankRelative, pageCount: blankPageCount),
+                    MarkingPayload.pagePayloads(relativeDir: schemeRelative, pageCount: nil)
+                )
+            }.value
+            NSLog("RUBRIC payload ready: %d blank page(s), %d scheme page(s)", blank.count, scheme.count)
             // A scheme read is one request, but a slow link can leave it
             // waiting for many minutes. Past the deadline the screen has to
             // move: either on with the rubric it already has, or to a Retry.
@@ -184,6 +209,7 @@ enum AssignmentImportPipeline {
                 try await provider.normaliseScheme(blankPages: blank, schemePages: scheme)
             }
 
+            NSLog("RUBRIC read: %d question(s)", extraction.questions.count)
             replaceSpecs(with: extraction, on: assignment, in: context)
             assignment.schemeStatus = .ready
             assignment.lastPipelineError = nil
@@ -191,6 +217,7 @@ enum AssignmentImportPipeline {
             if reportsStatus { AssignmentPipelineMonitor.shared.clear(assignment.id) }
             return true
         } catch {
+            NSLog("RUBRIC failed: %@", String(describing: error))
             if reportsStatus { AssignmentPipelineMonitor.shared.clear(assignment.id) }
             // A rubric the teacher already accepted is still a rubric. Losing
             // the scheme read must not block marking when there is one.
@@ -238,17 +265,32 @@ enum AssignmentImportPipeline {
         seconds: Double,
         _ operation: @escaping () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw PipelineDeadlineExceeded.timedOut
+        // A task group waits for every child before it returns, so a provider
+        // request that ignored cancellation could hold the screen long past
+        // the deadline. This race resumes exactly once and returns at the
+        // deadline whatever the request is still doing.
+        let gate = DeadlineGate()
+        let work = Task { try await operation() }
+        return try await withCheckedThrowingContinuation { continuation in
+            let timer = Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                guard gate.claim() else { return }
+                work.cancel()
+                NSLog("IMPORT deadline hit after %.0fs", seconds)
+                continuation.resume(throwing: PipelineDeadlineExceeded.timedOut)
             }
-            defer { group.cancelAll() }
-            guard let result = try await group.next() else {
-                throw PipelineDeadlineExceeded.timedOut
+            Task {
+                do {
+                    let value = try await work.value
+                    guard gate.claim() else { return }
+                    timer.cancel()
+                    continuation.resume(returning: value)
+                } catch {
+                    guard gate.claim() else { return }
+                    timer.cancel()
+                    continuation.resume(throwing: error)
+                }
             }
-            return result
         }
     }
 
@@ -341,6 +383,7 @@ enum AssignmentImportPipeline {
     }
 
     private static func finish(_ error: Error, on assignment: Assignment) {
+        NSLog("IMPORT failed: %@", String(describing: error))
         assignment.lastPipelineError = error.localizedDescription
         MAHaptic.fire(.error)
     }
