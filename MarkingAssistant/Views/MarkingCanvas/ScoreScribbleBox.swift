@@ -17,9 +17,6 @@ struct ScoreScribbleBox: View {
     var isActive: Bool = true
     /// Points to slide the box up when the page is shown through a crop.
     var pageOffsetY: CGFloat = 0
-    /// Strip at the bottom of the box kept free of the text field, because the
-    /// accept/reject buttons live there. Writing still works above it.
-    var reservedBottom: CGFloat = 0
     let pageWidth: CGFloat
     let pageHeight: CGFloat
     let onScore: (Double) -> Void
@@ -31,14 +28,6 @@ struct ScoreScribbleBox: View {
 
     private var frame: CGRect {
         box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
-    }
-
-    /// The field's own rect: full box, less any strip the buttons own.
-    private var fieldFrame: CGRect {
-        var rect = frame
-        guard reservedBottom > 0 else { return rect }
-        rect.size.height = max(frame.height - reservedBottom, frame.height * 0.38)
-        return rect
     }
 
     /// Scribble is only worth mounting when the person actually writes with a
@@ -57,8 +46,8 @@ struct ScoreScribbleBox: View {
                 onScore: onScore,
                 onStroke: { lines in onStroke(normalized(lines)) }
             )
-                .frame(width: fieldFrame.width, height: fieldFrame.height)
-                .position(x: fieldFrame.midX, y: fieldFrame.midY + pageOffsetY)
+                .frame(width: frame.width, height: frame.height)
+                .position(x: frame.midX, y: frame.midY + pageOffsetY)
                 // The mark itself is the accessible value; the field is an
                 // input surface, not something to read out.
                 .accessibilityHidden(true)

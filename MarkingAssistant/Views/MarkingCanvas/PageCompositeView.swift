@@ -75,7 +75,10 @@ struct PageCompositeView: View {
                         conflictMark: pageResults
                             .first { $0.questionRef == box.questionRef }?
                             .aiMarkConflict,
-                        isActive: !controller.isPanMode && !controller.isBookmarkToolActive
+                        isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
+                        isWritten: pageResults
+                            .first { $0.questionRef == box.questionRef }?
+                            .markedByNumber == true
                     )
                 }
 
@@ -138,11 +141,6 @@ struct PageCompositeView: View {
                         ScoreScribbleBox(
                             box: box,
                             maxMark: maxMark(for: box.questionRef),
-                            reservedBottom: pageResults
-                                .first { $0.questionRef == box.questionRef }?
-                                .markedByNumber == false
-                                ? CGFloat(box.rect.height) * height * 0.5
-                                : 0,
                             pageWidth: width,
                             pageHeight: height,
                             onScore: { value in

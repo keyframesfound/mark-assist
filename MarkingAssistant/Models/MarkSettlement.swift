@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Ticks and crosses are drafting: they stay on the page as ink and never
 /// change a mark. The score comes from a number written in the question's
-/// score box, or from the accept/reject buttons on it.
+/// score box — writing it is the only way a box is settled.
 enum MarkSettlement {
     enum Outcome: Equatable {
         case marked(Double)

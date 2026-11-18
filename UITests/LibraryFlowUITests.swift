@@ -1351,40 +1351,18 @@ final class LibraryFlowUITests: XCTestCase {
         )
         shot(app, "15b-feed-next-question")
 
-        // The second quick button rejects the AI's suggestion — it is not a
-        // duplicate accept.
+        // The score box is the only control: the AI's number is printed in it
+        // (red) and writing a number there settles the mark. There are no
+        // quick accept/reject buttons left to tap.
         let leeBadge = app.descendants(matching: .any)
             .matching(identifier: "aiSuggestion-1(c)-Lee Ka Ho").firstMatch
         scrollMarkIntoReach(app, element: leeBadge)
-        XCTAssertTrue(leeBadge.waitForExistence(timeout: 10))
-        let quickReject = app.buttons["quickReject-1(c)-Lee Ka Ho"]
-        XCTAssertTrue(quickReject.waitForExistence(timeout: 6),
-                      "Reject should sit beside Accept on the mark itself")
-        XCTAssertTrue(app.buttons["quickAccept-1(c)-Lee Ka Ho"].exists,
-                      "The accept button stays available")
-        quickReject.tap()
-        XCTAssertTrue(quickReject.waitForNonExistence(timeout: 6),
-                      "Rejecting settles the suggestion and hides the quick buttons")
-        XCTAssertTrue(
-            app.descendants(matching: .any)
-                .matching(identifier: "aiSuggestion-1(c)-Lee Ka Ho").firstMatch.exists,
-            "The mark stays on the crop, now waiting for the teacher's ink"
-        )
-
-        // A mark opens its decision card above the crop, not inside it.
-        let badge = app.descendants(matching: .any)
-            .matching(identifier: "aiSuggestion-1(c)-Wong Siu Ling").firstMatch
-        scrollMarkIntoReach(app, element: badge)
-        XCTAssertTrue(badge.waitForExistence(timeout: 10))
-        XCTAssertTrue(badge.isHittable, "The mark has to be on screen before it can be tapped")
-        badge.tap()
-        let accept = app.buttons["acceptDecision-1(c)"]
-        XCTAssertTrue(accept.waitForExistence(timeout: 8),
-                      "Tapping a mark should float the accept/reject card")
-        shot(app, "15c-feed-decision-card")
-        accept.tap()
-        XCTAssertTrue(accept.waitForNonExistence(timeout: 6),
-                      "Accepting closes the card")
+        XCTAssertTrue(leeBadge.waitForExistence(timeout: 10),
+                      "The AI's proposed score stays visible in its score box")
+        XCTAssertFalse(app.buttons["quickAccept-1(c)-Lee Ka Ho"].exists,
+                       "The quick accept button is gone")
+        XCTAssertFalse(app.buttons["quickReject-1(c)-Lee Ka Ho"].exists,
+                       "The quick reject button is gone")
 
         // The sidebar is a queue for the section on screen.
         app.buttons["referenceToggle"].tap()

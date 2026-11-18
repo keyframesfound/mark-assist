@@ -17,6 +17,9 @@ struct ScoreBoxGuide: View {
     var conflictMark: Double? = nil
     /// True while a pen is in hand: the box brightens to become a target.
     var isActive: Bool = false
+    /// The teacher has written the score themselves. The box goes green to say
+    /// the mark is theirs; red means it is still only the AI's proposal.
+    var isWritten: Bool = false
     /// Points to slide the box up when the page is shown through a crop —
     /// the feed's cards start at the band's top, not the page's.
     var pageOffsetY: CGFloat = 0
@@ -26,7 +29,8 @@ struct ScoreBoxGuide: View {
     }
 
     private var ink: Color {
-        conflictMark == nil ? MAInk.pen : MAColor.warning
+        if conflictMark != nil { return MAColor.warning }
+        return isWritten ? MAInk.full : MAInk.pen
     }
 
     private var stroke: Color {

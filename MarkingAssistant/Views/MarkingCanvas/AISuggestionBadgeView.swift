@@ -62,27 +62,20 @@ struct AISuggestionBadgeView: View {
     var body: some View {
         Group {
             if compact {
-                // The whole mark lives inside the score box. It must not take
-                // the Pencil's strokes: only the two buttons are hit-testable,
-                // so handwriting still reaches Scribble underneath.
+                // The box holds the score, nothing else. Writing in it is the
+                // only way to settle it, so there are no buttons to take the
+                // Pencil's strokes.
                 MarkInkView(
                     result: result,
-                    showsQuickAccept: true,
                     compact: true,
                     boxSize: boxFrame?.size ?? .zero,
-                    identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
-                    onQuickAccept: confirm,
-                    onQuickReject: reject
+                    identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)"
                 )
             } else if externalDecision {
                 MarkInkView(
                     result: result,
-                    showsQuickAccept: true,
-                    compact: compact,
                     identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
-                    onTap: requestDecision,
-                    onQuickAccept: confirm,
-                    onQuickReject: reject
+                    onTap: requestDecision
                 )
             } else if isSuggested {
                 if isExpanded {
@@ -90,12 +83,8 @@ struct AISuggestionBadgeView: View {
                 } else {
                     MarkInkView(
                         result: result,
-                        showsQuickAccept: true,
-                        compact: compact,
                         identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
-                        onTap: handleTap,
-                        onQuickAccept: confirm,
-                        onQuickReject: reject
+                        onTap: handleTap
                     )
                 }
             } else if isExpanded {
@@ -103,8 +92,6 @@ struct AISuggestionBadgeView: View {
             } else {
                 MarkInkView(
                     result: result,
-                    showsQuickAccept: false,
-                    compact: compact,
                     identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)",
                     onTap: handleSettledTap
                 )
@@ -304,41 +291,28 @@ struct AISuggestionBadgeView: View {
 /// caller decides where it sits and what a tap means.
 struct MarkInkView: View {
     @Bindable var result: QuestionResult
-    var showsQuickAccept: Bool = false
-    /// Stacked and wordless: the score sits above the two buttons so the
-    /// whole mark fits the margin instead of reaching into the answer.
+    /// The score box this mark is drawn in: compact marks live inside it, so
+    /// the number is sized to the box and printed in its middle.
     var compact: Bool = false
     /// The score box this mark is drawn in, in points. Compact marks scale
-    /// their number and buttons to it so both stay inside the box.
+    /// their number to it.
     var boxSize: CGSize = .zero
     var identifier: String
     var onTap: ((CGPoint) -> Void)? = nil
-    var onQuickAccept: (() -> Void)? = nil
-    var onQuickReject: (() -> Void)? = nil
 
     private var isSuggested: Bool { result.state == .suggested }
 
-    /// The quick buttons share the badge's suffix so a UI test can tell one
-    /// student's pair from another's on the class-wide feed.
-    private func quickIdentifier(_ action: String) -> String {
-        identifier.replacingOccurrences(of: "aiSuggestion-", with: "\(action)-")
-    }
-
     var body: some View {
         if compact {
-            VStack(spacing: 2) {
-                compactScore
-                // A written number is the teacher's decision; buttons on top
-                // of it could overwrite it by accident.
-                if !result.markedByNumber {
-                    quickButtons
-                }
-            }
-            .padding(.horizontal, 2)
-            .padding(.vertical, 2)
-            // Bottom-aligned: the buttons sit in the strip the writing field
-            // leaves free, not in the middle of the box.
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            compactScore
+                .padding(.horizontal, 2)
+                .padding(.vertical, 2)
+                // Dead centre of the box: the number has to line up with the
+                // space the teacher writes in.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The box takes the Pencil's strokes, not taps: nothing here
+                // is hit-testable, so handwriting reaches Scribble underneath.
+                .allowsHitTesting(false)
         } else if isSuggested {
             suggestedInk
         } else {
@@ -368,29 +342,19 @@ struct MarkInkView: View {
         return Format.mark(result.finalMark)
     }
 
-    /// Buttons and number as large as the box allows — big enough to hit, small
-    /// enough that the pair still fits side by side.
-    private var compactButtonSide: CGFloat {
-        let height = boxSize.height > 0 ? boxSize.height : 64
-        let width = boxSize.width > 0 ? boxSize.width : 120
-        let byHeight = min(max(height * 0.46, 26), 38)
-        let byWidth = max((width - 8) / 2, 20)
-        return min(byHeight, byWidth)
-    }
-
     private var compactFontSize: CGFloat {
         let height = boxSize.height > 0 ? boxSize.height : 64
         return min(max(height * 0.33, 16), 28)
     }
 
     private var compactScoreColor: Color {
-        if isSuggested { return MAInk.ai.opacity(0.85) }
-        if result.state == .rejected && !result.markedByHand { return MAColor.outline }
-        return MAInk.score(result.finalMark, of: result.maxMark)
+        // Red is the AI's proposal; green is the teacher's own score. The
+        // box outline uses the same pair, so the two always agree.
+        result.markedByNumber ? MAInk.full : MAInk.pen.opacity(0.8)
     }
 
     private var suggestedInk: some View {
-        let score = Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
+        Text("\(Format.mark(result.aiMark)) / \(Format.mark(result.maxMark))")
             .font(compact ? .maScore(18) : .maScore(27))
             .monospacedDigit()
             // The AI's proposal wears the score's own colour, faint — the
@@ -408,82 +372,6 @@ struct MarkInkView: View {
                 "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark)); tap to review"
             )
             .accessibilityIdentifier(identifier)
-
-        return Group {
-            if compact {
-                // Inside the box: the AI's number where the teacher's number
-                // will go, and the two decision buttons along the bottom.
-                VStack(spacing: 2) {
-                    Text(scoreLabel(result.aiMark, result.maxMark))
-                        .font(.system(size: 18, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(MAInk.ai.opacity(0.85))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    quickButtons
-                }
-                .padding(.horizontal, 2)
-                .padding(.vertical, 1)
-                .contentShape(Rectangle())
-                .simultaneousGesture(
-                    SpatialTapGesture(coordinateSpace: .global)
-                        .onEnded { value in onTap?(value.location) }
-                )
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Review \(result.questionRef), AI suggests \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))")
-                .accessibilityIdentifier(identifier)
-            } else {
-                HStack(spacing: 12) {
-                    score
-                    quickButtons
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var quickButtons: some View {
-        if showsQuickAccept, let onQuickAccept {
-            HStack(spacing: compact ? 6 : 8) {
-                // Quick accept on the paper. Rejecting is a considered
-                // decision, so it lives in the accept/reject card (where the
-                // AI's reasoning is visible too).
-                Button(action: onQuickAccept) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: compact ? compactButtonSide * 0.42 : 15, weight: .black))
-                        .foregroundStyle(MAColor.onPrimary)
-                        .frame(
-                            width: compact ? compactButtonSide : 36,
-                            height: compact ? compactButtonSide : 36
-                        )
-                        .background(MAInk.pen, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.pressable)
-                .accessibilityLabel(
-                    "Accept \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
-                )
-                .accessibilityIdentifier(quickIdentifier("quickAccept"))
-
-                if let onQuickReject {
-                    // The second button is the quick REJECT, not another
-                    // accept: one tap drops the suggestion and leaves the
-                    // question for the teacher's own ink.
-                    Button(action: onQuickReject) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: compact ? 11 : 14, weight: .bold))
-                            .foregroundStyle(MAColor.onErrorContainer)
-                            .frame(width: compact ? 30 : 36, height: compact ? 30 : 36)
-                            .background(MAColor.errorContainer, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.pressable)
-                    .accessibilityLabel(
-                        "Reject \(result.questionRef), stop the AI's \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
-                    )
-                    .accessibilityIdentifier(quickIdentifier("quickReject"))
-                }
-            }
-        }
     }
 
     /// One number, the way the paper writes it: just the mark. The maximum
@@ -501,41 +389,33 @@ struct MarkInkView: View {
         // in the score box. The box wins, but both numbers stay on screen.
         let conflict = result.aiMarkConflict
 
-        return Group {
-            if compact, result.markedByNumber {
-                // The teacher's own number is already ink in the box; printing
-                // it again would draw it twice.
-                Color.clear
-                    .contentShape(Rectangle())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(awaitingMark
-                         ? "–"
-                         : compact
-                           ? scoreLabel(result.finalMark, result.maxMark)
-                           : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
-                        .font(compact ? .maScore(20) : .maScore(27))
-                        .lineLimit(1)
-                        .minimumScaleFactor(compact ? 0.6 : 1)
-                        .monospacedDigit()
-                        // No tick, no cross: the colour of the score says how it went —
-                        // green at full marks, red with marks, grey at zero.
-                        .foregroundStyle(
-                            awaitingMark
-                                ? MAColor.outline
-                                : MAInk.score(result.finalMark, of: result.maxMark)
-                        )
-                        .opacity(confirmed ? 1 : 0.8)
-                        .rotationEffect(.degrees(confirmed && !compact ? -2 : 0))
+        return VStack(alignment: compact ? .center : .leading, spacing: 3) {
+            Text(awaitingMark
+                 ? "–"
+                 : compact
+                   ? scoreLabel(result.finalMark, result.maxMark)
+                   : "\(Format.mark(result.finalMark)) / \(Format.mark(result.maxMark))")
+                .font(compact ? .maScore(20) : .maScore(27))
+                .lineLimit(1)
+                .minimumScaleFactor(compact ? 0.6 : 1)
+                .monospacedDigit()
+                .multilineTextAlignment(.center)
+                // No tick, no cross: the colour of the score says how it went —
+                // green at full marks, red with marks, grey at zero.
+                .foregroundStyle(
+                    awaitingMark
+                        ? MAColor.outline
+                        : MAInk.score(result.finalMark, of: result.maxMark)
+                )
+                .opacity(confirmed ? 1 : 0.8)
+                .rotationEffect(.degrees(confirmed && !compact ? -2 : 0))
 
-                    if let conflict {
-                        conflictChip(conflict)
-                            .opacity(confirmed ? 1 : 0.85)
-                    }
-                }
+            if let conflict {
+                conflictChip(conflict)
+                    .opacity(confirmed ? 1 : 0.85)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: compact ? .infinity : nil)
         .padding(compact ? 2 : 10)
         .contentShape(Rectangle())
         // A settled mark stays tappable: reopening it offers the opposite

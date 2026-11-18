@@ -114,6 +114,7 @@ struct AnswerCropView: View {
                     pageHeight: pageHeight,
                     conflictMark: owner?.aiMarkConflict,
                     isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
+                    isWritten: owner?.markedByNumber == true,
                     pageOffsetY: -CGFloat(band.top) * pageHeight
                 )
             }
