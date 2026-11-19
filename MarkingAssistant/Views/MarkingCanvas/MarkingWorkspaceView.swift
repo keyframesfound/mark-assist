@@ -878,30 +878,14 @@ struct MarkingWorkspaceView: View {
     /// moves any mark that the model's answer box says is in the wrong place.
     private func refineAnchorsWithRegions(for submission: Submission, refs: [String]) async {
         guard !refs.isEmpty, !submission.results.isEmpty else { return }
-        // On-worksheet papers share one printed layout, so answer boxes are
-        // detected once per assignment page. Separate answer sheets have
-        // per-student geometry and keep the per-page cache.
-        let shared = assignment.layoutMode == .onWorksheet
-        let assignmentID = assignment.id
         var byPage: [Int: [String: QuestionRegion]] = [:]
         for page in submission.pages {
-            let regions: [String: QuestionRegion]?
-            if shared {
-                regions = await PageRegionStore.shared.assignmentRegions(
-                    assignmentID: assignmentID,
-                    pageIndex: page.pageIndex,
-                    imageRelativePath: page.imageRelativePath,
-                    refs: refs
-                )
-            } else {
-                regions = await PageRegionStore.shared.regions(
-                    pageID: page.id,
-                    pageIndex: page.pageIndex,
-                    imageRelativePath: page.imageRelativePath,
-                    refs: refs
-                )
-            }
-            if let regions {
+            if let regions = await PageRegionStore.shared.regions(
+                pageID: page.id,
+                pageIndex: page.pageIndex,
+                imageRelativePath: page.imageRelativePath,
+                refs: refs
+            ) {
                 byPage[page.pageIndex] = regions
             }
         }

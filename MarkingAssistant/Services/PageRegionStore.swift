@@ -11,10 +11,6 @@ actor PageRegionStore {
 
     private var cache: [UUID: QuestionRegionSet] = [:]
     private var inFlight: [UUID: Task<QuestionRegionSet?, Never>] = [:]
-    /// Layout boxes shared across every student of an on-worksheet
-    /// assignment, keyed "<assignmentUUID>#<pageIndex>".
-    private var sharedCache: [String: QuestionRegionSet] = [:]
-    private var sharedInFlight: [String: Task<QuestionRegionSet?, Never>] = [:]
 
     /// Cached regions for a page, or nil when this page has not been detected
     /// yet (an empty dictionary means "detected, no questions on this page").
@@ -90,105 +86,6 @@ actor PageRegionStore {
             try? encoded.write(to: fileURL, options: .atomic)
         }
         return dictionary(from: detected, refs: refs)
-    }
-
-    // MARK: - Assignment-scoped layout cache (on-worksheet mode)
-
-    /// Cached boxes for one *layout* page, shared by every student of an
-    /// on-worksheet assignment. On-worksheet papers print the same question and
-    /// answer geometry, so detection is memoised per assignment page instead of
-    /// being repeated for every student's copy of it.
-    func cachedAssignmentRegions(
-        assignmentID: UUID,
-        pageIndex: Int,
-        refs: [String]
-    ) -> [String: QuestionRegion]? {
-        let key = Self.assignmentKey(assignmentID, pageIndex)
-        if let existing = dictionary(from: sharedCache[key], refs: refs) {
-            return existing
-        }
-        let signature = QuestionRegionSet.signature(for: refs)
-        guard let data = try? Data(contentsOf: Self.assignmentRegionsFile(assignmentID, pageIndex)),
-              let stored = try? JSONDecoder().decode(QuestionRegionSet.self, from: data),
-              stored.version == QuestionRegionSet.currentVersion,
-              stored.refsSignature == signature
-        else { return nil }
-        sharedCache[key] = stored
-        return dictionary(from: stored, refs: refs)
-    }
-
-    /// Regions for one layout page, detecting and caching them once per
-    /// assignment. The first caller's page image is the sample; every other
-    /// student on the same assignment page reuses the result.
-    func assignmentRegions(
-        assignmentID: UUID,
-        pageIndex: Int,
-        imageRelativePath: String,
-        refs: [String]
-    ) async -> [String: QuestionRegion]? {
-        if let existing = cachedAssignmentRegions(
-            assignmentID: assignmentID,
-            pageIndex: pageIndex,
-            refs: refs
-        ) {
-            return existing
-        }
-
-        let key = Self.assignmentKey(assignmentID, pageIndex)
-        let imageURL = FileStorageManager.shared.resolve(imageRelativePath)
-
-        // UI tests and mock runs must never spend tokens or wait on a network.
-        let arguments = ProcessInfo.processInfo.arguments
-        guard !arguments.contains("-mockMarking"),
-              !arguments.contains("-uiTesting"),
-              let data = try? Data(contentsOf: imageURL)
-        else { return nil }
-
-        if let existing = sharedInFlight[key] {
-            let set = await existing.value
-            return dictionary(from: set, refs: refs)
-        }
-
-        let ocrURL = imageURL.deletingLastPathComponent()
-            .appendingPathComponent("ocr_page_\(pageIndex).json")
-        let ocr = (try? JSONDecoder().decode(
-            OCRPageResult.self,
-            from: (try? Data(contentsOf: ocrURL)) ?? Data()
-        ))
-        let payload = PagePayload(
-            pageIndex: pageIndex,
-            jpegBase64: data.base64EncodedString(),
-            ocrFullText: ocr?.fullText ?? "",
-            ocrBlocks: ocr?.blocks ?? []
-        )
-
-        let task = Task<QuestionRegionSet?, Never> {
-            let provider = OpenAICompatibleProvider(config: .current())
-            return try? await provider.detectQuestionRegions(
-                page: payload,
-                pageIndex: pageIndex,
-                questionRefs: refs
-            )
-        }
-        sharedInFlight[key] = task
-        let detected = await task.value
-        sharedInFlight[key] = nil
-
-        guard let detected else { return nil }
-        sharedCache[key] = detected
-        if let encoded = try? JSONEncoder().encode(detected) {
-            try? encoded.write(to: Self.assignmentRegionsFile(assignmentID, pageIndex), options: .atomic)
-        }
-        return dictionary(from: detected, refs: refs)
-    }
-
-    private static func assignmentKey(_ assignmentID: UUID, _ pageIndex: Int) -> String {
-        "\(assignmentID.uuidString)#\(pageIndex)"
-    }
-
-    private static func assignmentRegionsFile(_ assignmentID: UUID, _ pageIndex: Int) -> URL {
-        FileStorageManager.shared.assignmentDirectory(assignmentID)
-            .appendingPathComponent("regions_shared_page_\(pageIndex).json")
     }
 
     private func dictionary(

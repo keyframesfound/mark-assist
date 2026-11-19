@@ -731,29 +731,14 @@ struct QuestionFeedView: View {
     ) async -> [String: [String: QuestionRegion]] {
         var result: [String: [String: QuestionRegion]] = [:]
         var pending: [(key: String, pageID: UUID, pageIndex: Int, image: String)] = []
-        // On-worksheet papers share one printed layout, so detection is cached
-        // per assignment page. Separate answer sheets have per-student geometry
-        // and keep the per-page cache.
-        let shared = assignment.layoutMode == .onWorksheet
-        let assignmentID = assignment.id
 
         for student in students {
             for page in student.pages {
                 let key = pageKey(student, page.pageIndex)
-                let regions: [String: QuestionRegion]?
-                if shared {
-                    regions = await PageRegionStore.shared.cachedAssignmentRegions(
-                        assignmentID: assignmentID,
-                        pageIndex: page.pageIndex,
-                        refs: refs
-                    )
-                } else {
-                    regions = await PageRegionStore.shared.cachedRegions(
-                        pageID: page.id,
-                        refs: refs
-                    )
-                }
-                if let regions {
+                if let regions = await PageRegionStore.shared.cachedRegions(
+                    pageID: page.id,
+                    refs: refs
+                ) {
                     result[key] = regions
                 } else if !onlyCached {
                     pending.append((key, page.id, page.pageIndex, page.imageRelativePath))
@@ -772,22 +757,12 @@ struct QuestionFeedView: View {
             await withTaskGroup(of: (String, [String: QuestionRegion]?).self) { group in
                 for item in batch {
                     group.addTask {
-                        let regions: [String: QuestionRegion]?
-                        if shared {
-                            regions = await PageRegionStore.shared.assignmentRegions(
-                                assignmentID: assignmentID,
-                                pageIndex: item.pageIndex,
-                                imageRelativePath: item.image,
-                                refs: refs
-                            )
-                        } else {
-                            regions = await PageRegionStore.shared.regions(
-                                pageID: item.pageID,
-                                pageIndex: item.pageIndex,
-                                imageRelativePath: item.image,
-                                refs: refs
-                            )
-                        }
+                        let regions = await PageRegionStore.shared.regions(
+                            pageID: item.pageID,
+                            pageIndex: item.pageIndex,
+                            imageRelativePath: item.image,
+                            refs: refs
+                        )
                         return (item.key, regions)
                     }
                 }
