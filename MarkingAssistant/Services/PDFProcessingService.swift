@@ -65,10 +65,18 @@ final class PDFProcessingService {
     /// this instead of `rasterizePages` so a class's pages are never all in
     /// memory at once.
     func rasterizePage(of url: URL, index: Int, longEdge: CGFloat) -> UIImage? {
-        guard
-            let document = PDFDocument(url: url),
-            let page = document.page(at: index)
-        else { return nil }
+        guard let document = PDFDocument(url: url) else { return nil }
+        return rasterizePage(in: document, index: index, longEdge: longEdge)
+    }
+
+    /// Renders one page of an already-open document.
+    ///
+    /// A streaming pass opens the PDF once and reuses the document: `PDFDocument`
+    /// re-reads the cross-reference table on every init, and import was paying
+    /// that once per page. The page itself is still rasterised exactly once
+    /// here — this only removes the repeated parse.
+    func rasterizePage(in document: PDFDocument, index: Int, longEdge: CGFloat) -> UIImage? {
+        guard let page = document.page(at: index) else { return nil }
         let bounds = page.bounds(for: .mediaBox)
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let scale = longEdge / max(bounds.width, bounds.height)
@@ -136,6 +144,56 @@ final class PDFProcessingService {
             else { return nil }
             let image = UIImage(cgImage: thumbnail)
             self.cache(image, forKey: key)
+            return image
+        }.value
+    }
+
+    /// Display-sized page bitmaps, keyed by relative path and size bucket.
+    ///
+    /// Kept out of `imageCache` on purpose: a grid of 120 cards needs 120 small
+    /// images, and letting them compete with the full pages for the 256 MB cap
+    /// would evict the pages the canvas is scrolling through. A 150 pt card is
+    /// ~40 KB decoded, so this cap holds every card in a large class.
+    private let thumbnailCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
+
+    /// Thumbnail sizes are rounded UP to this step so a 40 pt and a 44 pt card
+    /// share one decode instead of evicting each other.
+    private static let thumbnailBucketStep: CGFloat = 100
+
+    private static func thumbnailBucket(for maxPixelSize: CGFloat) -> CGFloat {
+        max(thumbnailBucketStep, (maxPixelSize / thumbnailBucketStep).rounded(.up) * thumbnailBucketStep)
+    }
+
+    /// A page decoded straight to display size — for grids and cards.
+    /// `maxPixelSize` is the long edge in PIXELS (points × display scale).
+    ///
+    /// A request at or above the stored page size is a full-page request in
+    /// disguise, so it goes through `pageImage` and shares that cache.
+    nonisolated func thumbnail(relativePath: String, maxPixelSize: CGFloat) async -> UIImage? {
+        guard maxPixelSize < Self.storedLongEdge else {
+            return await pageImage(relativePath: relativePath, maxPixelSize: maxPixelSize)
+        }
+        let bucket = Self.thumbnailBucket(for: maxPixelSize)
+        let key = "\(relativePath)@\(Int(bucket))" as NSString
+        if let cached = thumbnailCache.object(forKey: key) { return cached }
+        let url = FileStorageManager.shared.resolve(relativePath)
+        return await Task.detached(priority: .userInitiated) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: bucket,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            guard
+                let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            else { return nil }
+            let image = UIImage(cgImage: thumbnail)
+            let cost = Int(image.size.width * image.size.height * 4)
+            self.thumbnailCache.setObject(image, forKey: key, cost: cost)
             return image
         }.value
     }

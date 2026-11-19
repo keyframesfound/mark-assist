@@ -74,6 +74,8 @@ struct DocumentsHomeView: View {
     }
 
     var body: some View {
+        // One sort per pass: the header count and both layouts read this array.
+        let work = recentWork
         Group {
             if classFolders.isEmpty && assignments.isEmpty {
                 EmptyStateView(
@@ -94,7 +96,7 @@ struct DocumentsHomeView: View {
                                     // The shelf scrolls edge-to-edge; its inner
                                     // padding aligns cards with the page margins.
                                     ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(alignment: .top, spacing: 18) {
+                                        LazyHStack(alignment: .top, spacing: 18) {
                                             ForEach(Array(classFolders.enumerated()), id: \.element.id) { index, folder in
                                                 folderGridItem(folder)
                                                     .staggeredAppear(index: index)
@@ -115,14 +117,14 @@ struct DocumentsHomeView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 12) {
-                            sectionHeader("Recent Work", count: recentWork.count)
+                            sectionHeader("Recent Work", count: work.count)
                                 .padding(.horizontal, 28)
                             if layout == .grid {
                                 LazyVGrid(
                                     columns: [GridItem(.adaptive(minimum: 168, maximum: 184), spacing: 22)],
                                     spacing: 28
                                 ) {
-                                    ForEach(Array(recentWork.enumerated()), id: \.element.id) { index, assignment in
+                                    ForEach(Array(work.enumerated()), id: \.element.id) { index, assignment in
                                         assignmentCell(assignment)
                                             .staggeredAppear(index: index)
                                     }
@@ -130,7 +132,7 @@ struct DocumentsHomeView: View {
                                 .padding(.horizontal, 28)
                             } else {
                                 LazyVStack(spacing: 10) {
-                                    ForEach(recentWork) { assignment in
+                                    ForEach(work) { assignment in
                                         assignmentListRow(assignment)
                                     }
                                 }
@@ -355,11 +357,8 @@ struct DocumentsHomeView: View {
     }
 
     private func assignmentGlyph(_ assignment: Assignment) -> some View {
-        PaperGlyphView(
-            image: AssignmentThumbnails.firstPage(for: assignment),
-            width: 144
-        )
-        .frame(maxWidth: .infinity)
+        AssignmentPageGlyph(assignment: assignment, width: 144)
+            .frame(maxWidth: .infinity)
     }
 
     // MARK: List rows
@@ -445,10 +444,7 @@ struct DocumentsHomeView: View {
 
     private func assignmentRowContent(_ assignment: Assignment) -> some View {
         HStack(spacing: 12) {
-            PaperGlyphView(
-                image: AssignmentThumbnails.firstPage(for: assignment),
-                width: 34
-            )
+            AssignmentPageGlyph(assignment: assignment, width: 34)
             DocumentTitleBlock(title: assignment.title, subtitle: assignment.cardSubtitle)
             Spacer(minLength: 8)
         }
@@ -566,8 +562,10 @@ struct FavoritesView: View {
     }
 
     var body: some View {
+        // One filter per pass: the empty check and the grid read the same array.
+        let starred = favorites
         Group {
-            if favorites.isEmpty {
+            if starred.isEmpty {
                 EmptyStateView(
                     symbol: "star",
                     title: "No Favorites",
@@ -579,15 +577,12 @@ struct FavoritesView: View {
                         columns: [GridItem(.adaptive(minimum: 168, maximum: 184), spacing: 22)],
                         spacing: 28
                     ) {
-                        ForEach(favorites) { assignment in
+                        ForEach(starred) { assignment in
                             VStack(alignment: .leading, spacing: 12) {
                                 NavigationLink {
                                     AssignmentDetailGridView(assignment: assignment)
                                 } label: {
-                                    PaperGlyphView(
-                                        image: AssignmentThumbnails.firstPage(for: assignment),
-                                        width: 144
-                                    )
+                                    AssignmentPageGlyph(assignment: assignment, width: 144)
                                     .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.pressable)
@@ -641,13 +636,19 @@ struct FavoritesView: View {
 
 // MARK: - Cards
 
+/// Card subtitles stamp the newest paper's date for every class card on every
+/// pass. The style is built once, not once per card.
+private enum LibraryCardDate {
+    static let style = Date.FormatStyle.dateTime.day().month().year()
+}
+
 /// Caption lines under the library cards. The card artwork is its own view so
 /// it can be the navigation target while the caption stays a menu button.
 extension ClassFolder {
     var cardSubtitle: String {
         let count = assignments.count
-        let date = assignments.map(\.createdAt).max().map {
-            $0.formatted(.dateTime.day().month().year())
+        let date = assignments.lazy.map(\.createdAt).max().map {
+            $0.formatted(LibraryCardDate.style)
         } ?? "—"
         return "\(count) item\(count == 1 ? "" : "s") · \(date)"
     }
@@ -665,19 +666,75 @@ extension Assignment {
 /// student page. Synchronous — `PDFProcessingService` caches page images.
 enum AssignmentThumbnails {
     static func firstPage(for assignment: Assignment) -> UIImage? {
-        if let blankRelative = assignment.blankPaperRelativePath {
-            let pagePath = blankRelative.replacingOccurrences(of: "blank_paper.pdf", with: "page_0.jpg")
-            if let image = PDFProcessingService.shared.loadPageImage(relativePath: pagePath) {
-                return image
-            }
-        }
-        let sorted = assignment.submissions.sorted { $0.studentName < $1.studentName }
-        for submission in sorted {
-            if let page = submission.pages.sorted(by: { $0.pageIndex < $1.pageIndex }).first,
-               let image = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath) {
+        for relative in firstPageCandidates(for: assignment) {
+            if let image = PDFProcessingService.shared.loadPageImage(relativePath: relative) {
                 return image
             }
         }
         return nil
+    }
+
+    /// The card image at display size, decoded off the main thread. A cache hit
+    /// returns immediately; a miss costs one small ImageIO decode instead of a
+    /// full 1600 px page.
+    /// Changes when the assignment's first renderable page changes — the key a
+    /// card's load task should depend on. Cheap: no IO, no decode.
+    static func firstPageKey(for assignment: Assignment) -> String {
+        let pages = assignment.submissions.reduce(0) { $0 + $1.pages.count }
+        return "\(assignment.id.uuidString)-\(pages)-\(assignment.blankPaperRelativePath ?? "")"
+    }
+
+    static func firstPage(for assignment: Assignment, maxPixelSize: CGFloat) async -> UIImage? {        for relative in firstPageCandidates(for: assignment) {
+            if let image = await PDFProcessingService.shared.thumbnail(
+                relativePath: relative,
+                maxPixelSize: maxPixelSize
+            ) {
+                return image
+            }
+        }
+        return nil
+    }
+
+    /// Blank paper first, then each student's first page in name order — the
+    /// order the card has always picked from.
+    private static func firstPageCandidates(for assignment: Assignment) -> [String] {
+        var paths: [String] = []
+        if let blankRelative = assignment.blankPaperRelativePath {
+            paths.append(blankRelative.replacingOccurrences(of: "blank_paper.pdf", with: "page_0.jpg"))
+        }
+        for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {
+            if let page = submission.pages.sorted(by: { $0.pageIndex < $1.pageIndex }).first {
+                paths.append(page.imageRelativePath)
+            }
+        }
+        return paths
+    }
+}
+
+/// A library card's page image, decoded at the size the glyph actually draws.
+///
+/// The card used to decode the full page JPEG on the main thread while the
+/// shelf laid out. This asks for a thumbnail instead and shows the same ruled
+/// placeholder a paper with no rendered page always showed.
+private struct AssignmentPageGlyph: View {
+    let assignment: Assignment
+    /// Width of the front sheet in points; the height follows at 3:4.
+    let width: CGFloat
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        PaperGlyphView(image: image, width: width)
+            // Keyed on the page set, not just the assignment: a paper being
+            // imported gains its first page after this view exists, and an id
+            // that never changes would leave the card showing its placeholder
+            // until relaunch.
+            .task(id: AssignmentThumbnails.firstPageKey(for: assignment)) {
+                image = await AssignmentThumbnails.firstPage(
+                    for: assignment,
+                    // The sheet is 3:4, so its long edge is the height.
+                    maxPixelSize: width * 4 / 3 * UIScreen.main.scale
+                )
+            }
     }
 }

@@ -9,30 +9,86 @@ import SwiftData
 /// read back. The file can be copied off the device while the app is running,
 /// so a stall can be diagnosed without reproducing it under the debugger.
 enum ImportLog {
-    private static let lock = NSLock()
-    private static let formatter = ISO8601DateFormatter()
+    private static let buffer = ImportLogBuffer()
 
+    /// Appends one line. Cheap enough for the main actor: the line goes into an
+    /// in-memory buffer and a serial background queue does the file work, so a
+    /// log write never opens, stats or seeks a handle on the caller's thread.
     static func write(_ message: String) {
+        buffer.append(message)
+    }
+}
+
+/// Drains `ImportLog` lines to `Documents/import.log` off the calling thread.
+///
+/// Opening, seeking and writing a `FileHandle` per line measured ~200 µs, and
+/// the import pipeline writes several lines per student page from the main
+/// actor. Writers now only take a lock long enough to append to a string; the
+/// queue below flushes in batches of `maxBatch` lines or after
+/// `flushInterval`, preserving write order.
+private final class ImportLogBuffer: @unchecked Sendable {
+    private static let maxBatch = 32
+    private static let flushInterval: TimeInterval = 0.25
+    private static let maxFileBytes = 500_000
+
+    private let lock = NSLock()
+    private let formatter = ISO8601DateFormatter()
+    private let queue = DispatchQueue(label: "app.markassist.import-log", qos: .utility)
+    private var pending = ""
+    private var pendingLines = 0
+    private var flushScheduled = false
+
+    func append(_ message: String) {
         let line = "[\(formatter.string(from: Date()))] \(message)\n"
         print("MA-IMPORT \(line)", terminator: "")
+
+        lock.lock()
+        pending += line
+        pendingLines += 1
+        let batchFull = pendingLines >= Self.maxBatch
+        let needsTimer = !batchFull && !flushScheduled
+        if needsTimer { flushScheduled = true }
+        lock.unlock()
+
+        if batchFull {
+            queue.async { self.drain() }
+        } else if needsTimer {
+            queue.asyncAfter(deadline: .now() + Self.flushInterval) { self.drain() }
+        }
+    }
+
+    /// Takes everything buffered so far. Serial queue, so batches never
+    /// interleave — the on-disk order is the append order.
+    private func drain() {
+        lock.lock()
+        let chunk = pending
+        pending = ""
+        pendingLines = 0
+        flushScheduled = false
+        lock.unlock()
+        guard !chunk.isEmpty else { return }
+        write(chunk)
+    }
+
+    private func write(_ chunk: String) {
         guard let documents = FileManager.default.urls(
             for: .documentDirectory,
             in: .userDomainMask
         ).first else { return }
         let url = documents.appendingPathComponent("import.log")
+        let data = Data(chunk.utf8)
 
-        lock.lock()
-        defer { lock.unlock() }
         if let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int,
-           size > 500_000 {
+           size > Self.maxFileBytes {
             try? FileManager.default.removeItem(at: url)
         }
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: Data(line.utf8))
+            try? handle.write(contentsOf: data)
         } else {
-            try? Data(line.utf8).write(to: url)
+            // First line, or the file was just rotated away.
+            try? data.write(to: url)
         }
     }
 }

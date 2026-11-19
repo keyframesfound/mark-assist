@@ -169,6 +169,38 @@ import CPU, and a shorter window where import competes with the UI.
 
 ---
 
+## 5. Second pass — main-thread IO, polling and full-size decodes
+
+Measured the same way (Debug, iPad Pro 11" M4 sim).
+
+| Probe | Before | After |
+|---|---|---|
+| `ImportLog.write-line` — one log line from main-actor import code | **198 µs** | **15 µs** (buffered, flushed off-main) |
+| `FileStorageManager.totalSizeBytes` (120 files) — paid on Settings open | **15.4 ms** on main | detached; caller only awaits |
+| `PDFProcessing.downscale-2400to1600` | 8.1 ms | unchanged — only used by the two master docs, per §3.4 correction |
+
+Also in this pass:
+
+- **Export** (`ExportService.exportAll` / `uploadAllToDrive`): models are snapshotted into `Sendable` value types on the main actor, then rasterising, PDF writing, zipping and CRC32 run in `Task.detached`. The duplicate CSV build was removed. Status flips back on the main actor for the IDs actually written.
+- **Ink** (`CanvasToolController`): the per-broadcast `PKDrawing.dataRepresentation()` equality check is gone. Canvases now exchange a cheap signature (stroke count, total points, tail bounds) inside the existing `.pageInkChanged` payload; the full encode happens once, off-main, on the debounced save.
+- **Toolbar** (`MarkingToolBar`): the 0.5 s `Timer.publish` poll for undo/redo state is replaced by `NSUndoManagerDidUndoChange` / `DidRedoChange` / `DidCloseUndoGroup`, a canvas-identity change notification, and the existing ink-settled notification.
+- **Page layers**: the question-mode student label used `.ultraThinMaterial` — a backdrop blur inside a zooming scroll view, one per page — now a solid fill.
+- **Library**: class shelf is `LazyHStack`; `recentWork`, `favorites`, `submissions`, `bookmarkRows` and `Date.FormatStyle` are computed once per pass instead of per card/row/read.
+- **Thumbnails**: grids, bookmark rows, master-doc cards and the shelf now decode via `PDFProcessingService.thumbnail(relativePath:maxPixelSize:)` — ImageIO straight to display size, bucketed to 100 px, own 64 MB cache. Previously every 34–144 pt card decoded a full 1600 px page (~5.3 ms each, 120 of them for a class of thirty).
+- **OCR**: the streaming pass opens one `PDFDocument` per paper instead of one per page (120 parses → 30 for a class of thirty).
+
+### Corrected: import does not rasterise every page three times
+
+`PageRegionStore` aside, the call graph shows: master documents render once at OCR resolution and downsample to stored size; student papers render **twice** (stored size for the page image, then OCR resolution). `rasterizePages` — the "thumbnail pass" named in the earlier audit — is never called by import.
+
+The one removable student render is `GoogleDriveService.storeSubmissionData`: it renders at stored size and then the OCR pass renders the same page again. Folding it into `handlePage` would halve import PDF renders, but that path has no automated coverage, so it is left as a deliberate change with its own verification.
+
+### Still open
+
+`ClassGridView.swift:81` and `CropSetupView.swift:757` keep the synchronous full-page decode (one is a full-size display path; the other is a small grid that should get the same treatment), and the render window (§3.1) remains the largest single win available.
+
+---
+
 ## 4. Verify on the actual iPad
 
 The simulator cannot show you hitches, only CPU. On the device, Release build:

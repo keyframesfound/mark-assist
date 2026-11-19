@@ -15,7 +15,13 @@ enum Format {
     }
 
     /// "14 Nov 2026" for card subtitles.
+    ///
+    /// The style is built once: `Date.FormatStyle` construction is not free and
+    /// this is called per card, per row, per body pass.
+    private static let cardDateStyle = Date.FormatStyle.dateTime
+        .day().month(.abbreviated).year()
+
     static func date(_ date: Date) -> String {
-        date.formatted(.dateTime.day().month(.abbreviated).year())
+        date.formatted(cardDateStyle)
     }
 }

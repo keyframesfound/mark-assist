@@ -1,6 +1,25 @@
 import PencilKit
 import SwiftUI
 
+/// Ink diagnostics for the marking canvas, off unless the app is launched with
+/// `-inkLog` and absent from release builds entirely. These lines sit on the
+/// stroke path — one per settled mark, per repair, per recognised number — so
+/// an unconditional `NSLog` meant formatting strings on the main thread while
+/// the pen was down.
+enum MarkingLog {
+    #if DEBUG
+    private static let isEnabled = ProcessInfo.processInfo.arguments.contains("-inkLog")
+    #endif
+
+    /// The message is only built when the flag is on.
+    static func debug(_ message: @autoclosure () -> String) {
+        #if DEBUG
+        guard isEnabled else { return }
+        NSLog("%@", message())
+        #endif
+    }
+}
+
 /// One ink's colour and nib. Each pen and the highlighter carry their own, and
 /// tapping a tool that is already in hand opens them.
 struct InkStyle: Equatable {
@@ -152,7 +171,18 @@ final class CanvasToolController: ObservableObject {
     /// the last-registered canvas left earlier pages un-inkable.
     private let canvases = NSHashTable<AnyObject>.weakObjects()
     /// The canvas undo/redo targets (most recently updated page).
-    weak var canvas: PKCanvasView?
+    weak var canvas: PKCanvasView? {
+        didSet {
+            // The rail's undo buttons follow this canvas, which a page turn
+            // and a student switch both change — the page chip alone cannot
+            // see the latter. Posted on the next turn so the update lands
+            // after the SwiftUI pass that handed the canvas over.
+            guard canvas !== oldValue else { return }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .markingCanvasChanged, object: nil)
+            }
+        }
+    }
     /// Paper commands wired up by the zoom scroller (page pager, zoom chips,
     /// scroll-to-question / scroll-to-bookmark).
     weak var pageCommands: PageCommands?
@@ -278,6 +308,9 @@ final class CanvasToolController: ObservableObject {
 /// re-applying its own echo.
 extension Notification.Name {
     static let pageInkChanged = Notification.Name("pageInkChanged")
+    /// A different canvas is now the undo/redo target — a page turn, or a
+    /// fresh student opening on the page already on screen.
+    static let markingCanvasChanged = Notification.Name("markingCanvasChanged")
 }
 
 /// PencilKit canvas layered over one page image. Persists strokes (debounced),
@@ -509,13 +542,14 @@ struct CanvasPageView: UIViewRepresentable {
         private func scheduleSave(of canvasView: PKCanvasView) {
             saveWorkItem?.cancel()
             let drawing = canvasView.drawing
+            let signature = InkSignature(drawing)
             let save = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 Self.encodeQueue.async { [weak self] in
                     let data = drawing.dataRepresentation()
                     DispatchQueue.main.async {
                         guard let self else { return }
-                        self.broadcastInk(data)
+                        self.broadcastInk(data, signature: signature)
                         self.onDrawingChanged(data)
                     }
                 }
@@ -548,6 +582,34 @@ struct CanvasPageView: UIViewRepresentable {
 
         // MARK: Cross-canvas ink
 
+        /// What "the same drawing" means, cheaply: how many strokes it holds,
+        /// how many points they carry, and how big the newest one is. A real
+        /// edit always moves one of those — a stroke lands, grows, is undone
+        /// or erased — and reading them costs a handful of property reads,
+        /// where the old check serialised the whole page to bytes on every
+        /// ink broadcast just to decide whether there was anything to apply.
+        private final class InkSignature: NSObject {
+            private let strokes: Int
+            private let points: Int
+            private let tailBounds: CGRect
+
+            init(_ drawing: PKDrawing) {
+                let all = drawing.strokes
+                strokes = all.count
+                points = all.reduce(0) { $0 + $1.path.count }
+                tailBounds = all.last?.renderBounds ?? .null
+            }
+
+            override func isEqual(_ object: Any?) -> Bool {
+                guard let other = object as? InkSignature else { return false }
+                return strokes == other.strokes
+                    && points == other.points
+                    && tailBounds == other.tailBounds
+            }
+
+            override var hash: Int { strokes &* 31 &+ points }
+        }
+
         /// The feed can show the same page in several question crops. A stroke
         /// drawn in one belongs to the page, so every other live crop of that
         /// page has to redraw too.
@@ -563,30 +625,45 @@ struct CanvasPageView: UIViewRepresentable {
                       !self.isInking,
                       let source = note.userInfo?["source"] as? UUID,
                       source != self.inkToken,
-                      let data = note.userInfo?["data"] as? Data,
-                      data != canvas.drawing.dataRepresentation()
+                      let data = note.userInfo?["data"] as? Data
                 else { return }
-                self.replaceDrawing(with: data, in: canvas)
+                // A canvas broadcasts the signature of the exact drawing it
+                // encoded, so most of these never touch the bytes at all.
+                // Scribble commits post a bare `data`; they are decoded here
+                // only because they have to be applied anyway.
+                if let signature = note.userInfo?["signature"] as? InkSignature {
+                    guard signature != InkSignature(canvas.drawing) else { return }
+                    self.replaceDrawing(with: data, in: canvas)
+                    return
+                }
+                guard let drawing = try? PKDrawing(data: data),
+                      InkSignature(drawing) != InkSignature(canvas.drawing)
+                else { return }
+                self.replaceDrawing(with: drawing, in: canvas)
             }
         }
 
-        private func broadcastInk(_ data: Data) {
+        private func broadcastInk(_ data: Data, signature: InkSignature) {
             guard let pageID else { return }
             NotificationCenter.default.post(
                 name: .pageInkChanged,
                 object: pageID,
-                userInfo: ["data": data, "source": inkToken]
+                userInfo: ["data": data, "source": inkToken, "signature": signature]
             )
         }
 
         func replaceDrawing(with data: Data?, in canvas: PKCanvasView) {
+            let drawing = data.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+            replaceDrawing(with: drawing, in: canvas)
+        }
+
+        func replaceDrawing(with drawing: PKDrawing, in canvas: PKCanvasView) {
             saveWorkItem?.cancel()
             gestureWorkItem?.cancel()
             numberWorkItem?.cancel()
             harvestWorkItem?.cancel()
             pendingStrokes.removeAll()
             numberStrokes.removeAll()
-            let drawing = data.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
             canvas.drawing = drawing
             previousStrokeCount = drawing.strokes.count
             settledStrokeCount = drawing.strokes.count
@@ -613,7 +690,7 @@ struct CanvasPageView: UIViewRepresentable {
                         y: min(max($0.y / max(bounds.height, 1), 0), 1)
                     )
                 }
-                NSLog("MARK-REPAIR ticks=%d emptied=%d", centres.count, emptiedBoxes.count)
+                MarkingLog.debug("MARK-REPAIR ticks=\(centres.count) emptied=\(emptiedBoxes.count)")
                 onTickInkChanged(centres, emptiedBoxes)
             }
             repairWorkItem = work
@@ -805,7 +882,7 @@ struct CanvasPageView: UIViewRepresentable {
                 y: min(max(center.y / max(bounds.height, 1), 0), 1)
             )
             onMarkGesture(verdict, normalized, bounds)
-            NSLog("MARK-DECISION verdict=%@ at=%.2f,%.2f", String(describing: verdict), normalized.x, normalized.y)
+            MarkingLog.debug("MARK-DECISION verdict=\(verdict) at=\(normalized.x),\(normalized.y)")
         }
 
         private func scheduleGestureEvaluation(penLifted: Bool, attempt: Int = 0) {
@@ -859,16 +936,15 @@ struct CanvasPageView: UIViewRepresentable {
                 let bounds = canvas.bounds.size
                 numberStrokes.removeAll()
                 guard !groups.isEmpty else { return }
-                NSLog("MARK-NUMBER-EVAL groups=%d", groups.count)
+                MarkingLog.debug("MARK-NUMBER-EVAL groups=\(groups.count)")
                 Task { [weak self] in
                     for (box, strokes) in groups {
                         let read = await WrittenMarkRecognizer.recognize(strokes)
-                        NSLog("MARK-NUMBER-RESULT %@ %@", box.questionRef,
-                              read.map { "\($0.mark)" } ?? "nil")
+                        MarkingLog.debug("MARK-NUMBER-RESULT \(box.questionRef) \(read.map { "\($0.mark)" } ?? "nil")")
                         guard let candidate = read else { continue }
                         await MainActor.run { [weak self] in
                             guard let self else { return }
-                            NSLog("MARK-WRITTEN %@ value=%.0f", box.questionRef, candidate.mark)
+                            MarkingLog.debug("MARK-WRITTEN \(box.questionRef) value=\(candidate.mark)")
                             self.onWrittenMark(
                                 candidate.mark,
                                 CGPoint(x: box.rect.midX, y: box.rect.midY),

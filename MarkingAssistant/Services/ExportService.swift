@@ -162,62 +162,127 @@ enum ExportService {
 
     // MARK: Bundle export
 
+    /// One student's render, snapped out of SwiftData so the rasterising can
+    /// happen off the main actor.
+    private struct BundleJob: Sendable {
+        let submissionID: UUID
+        let studentName: String
+        let job: MarkedPDFJob
+    }
+
+    private struct BundleOutcome: Sendable {
+        let pdfCount: Int
+        let exportedIDs: Set<UUID>
+    }
+
     /// Writes the CSV + one marked PDF per decided submission into a temp
     /// directory, zips everything, and returns the shareable URLs.
+    ///
+    /// Snapshots the models on the main actor, then rasterises, writes and
+    /// CRC32s the archive in a detached task — one call used to do all of that
+    /// on the main thread, freezing the screen for as long as it took.
     @MainActor
-    static func exportAll(for assignment: Assignment) throws -> (csvURL: URL, zipURL: URL, pdfCount: Int) {
+    static func exportAll(for assignment: Assignment) async throws -> (csvURL: URL, zipURL: URL, pdfCount: Int) {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("Export-\(assignment.id.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        let csvName = CSVExportService.fileName(for: assignment)
+        let csvURL = tempRoot.appendingPathComponent(csvName)
+        let zipURL = tempRoot.appendingPathComponent("\(assignment.title).zip")
 
-        // CSV.
-        let csvURL = tempRoot.appendingPathComponent(CSVExportService.fileName(for: assignment))
-        try CSVExportService.csvData(for: assignment).write(to: csvURL, options: .atomic)
-
-        // Marked PDFs.
-        var entries: [ZipWriter.Entry] = [ZipWriter.Entry(name: CSVExportService.fileName(for: assignment), data: CSVExportService.csvData(for: assignment))]
-        var pdfCount = 0
+        // Models are read here and only here. CSV text and render jobs are
+        // plain values from this point on.
+        let csvData = CSVExportService.csvData(for: assignment)
+        var jobs: [BundleJob] = []
         for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {
             guard submission.results.contains(where: { $0.state == .confirmed }) else { continue }
-            guard let pdfData = renderMarkedPDF(for: submission, assignment: assignment) else { continue }
-            let name = "\(submission.studentName).pdf"
-            let url = tempRoot.appendingPathComponent(name)
-            try pdfData.write(to: url, options: .atomic)
-            entries.append(ZipWriter.Entry(name: name, data: pdfData))
+            guard let job = makeMarkedPDFJob(for: submission, assignment: assignment) else { continue }
+            jobs.append(BundleJob(submissionID: submission.id, studentName: submission.studentName, job: job))
+        }
+
+        let outcome = try await Task.detached(priority: .userInitiated) {
+            try writeBundle(
+                csvData: csvData,
+                csvName: csvName,
+                csvURL: csvURL,
+                zipURL: zipURL,
+                tempRoot: tempRoot,
+                jobs: jobs
+            )
+        }.value
+
+        for submission in assignment.submissions where outcome.exportedIDs.contains(submission.id) {
             if submission.status == .reviewed {
                 submission.status = .exported
             }
-            pdfCount += 1
         }
 
-        let zipURL = tempRoot.appendingPathComponent("\(assignment.title).zip")
-        try ZipWriter.archive(entries: entries).write(to: zipURL, options: .atomic)
+        return (csvURL, zipURL, outcome.pdfCount)
+    }
 
-        return (csvURL, zipURL, pdfCount)
+    /// The file half of `exportAll`: no SwiftData, safe off the main thread.
+    private static func writeBundle(
+        csvData: Data,
+        csvName: String,
+        csvURL: URL,
+        zipURL: URL,
+        tempRoot: URL,
+        jobs: [BundleJob]
+    ) throws -> BundleOutcome {
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        try csvData.write(to: csvURL, options: .atomic)
+
+        var entries: [ZipWriter.Entry] = [ZipWriter.Entry(name: csvName, data: csvData)]
+        var exported: Set<UUID> = []
+        for item in jobs {
+            guard let pdfData = renderMarkedPDF(item.job) else { continue }
+            let name = "\(item.studentName).pdf"
+            try pdfData.write(to: tempRoot.appendingPathComponent(name), options: .atomic)
+            entries.append(ZipWriter.Entry(name: name, data: pdfData))
+            exported.insert(item.submissionID)
+        }
+
+        try ZipWriter.archive(entries: entries).write(to: zipURL, options: .atomic)
+        return BundleOutcome(pdfCount: exported.count, exportedIDs: exported)
     }
 
     /// Writes marked PDFs + CSV back to the linked Drive folder's `Marked/`.
     /// Each student's PDF is replaced in place after the first upload, so the
     /// folder always holds one file per student.
+    ///
+    /// Renders are snapshotted up front and rasterised off the main actor; the
+    /// uploads themselves stay here, since they write model state back.
     @MainActor
     static func uploadAllToDrive(for assignment: Assignment) async throws -> Int {
         var uploaded = 0
         let csvData = CSVExportService.csvData(for: assignment)
+        let csvName = CSVExportService.fileName(for: assignment)
+        let folderID = assignment.driveSubmissionsFolderId ?? "root"
+
+        var jobs: [BundleJob] = []
+        for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {
+            guard submission.results.contains(where: { $0.state == .confirmed }) else { continue }
+            guard let job = makeMarkedPDFJob(for: submission, assignment: assignment) else { continue }
+            jobs.append(BundleJob(submissionID: submission.id, studentName: submission.studentName, job: job))
+        }
+
         try await GoogleDriveService.shared.upload(
             data: csvData,
-            name: CSVExportService.fileName(for: assignment),
+            name: csvName,
             mimeType: "text/csv",
-            to: assignment.driveSubmissionsFolderId ?? "root",
+            to: folderID,
             replaceFileID: nil
         )
         uploaded += 1
 
-        for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {
-            guard submission.results.contains(where: { $0.state == .confirmed }) else { continue }
-            guard let pdfData = renderMarkedPDF(for: submission, assignment: assignment) else { continue }
+        for item in jobs {
+            let pdfData = await Task.detached(priority: .userInitiated) {
+                renderMarkedPDF(item.job)
+            }.value
+            guard let pdfData else { continue }
+            guard let submission = assignment.submissions.first(where: { $0.id == item.submissionID }) else { continue }
             let fileID = try await GoogleDriveService.shared.uploadMarkedPDF(
                 data: pdfData,
-                studentName: submission.studentName,
+                studentName: item.studentName,
                 assignment: assignment,
                 replaceFileID: submission.driveMarkedFileId
             )

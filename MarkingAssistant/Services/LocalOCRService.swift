@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import UIKit
 @preconcurrency import Vision
 
@@ -97,11 +98,15 @@ final class LocalOCRService {
 
     /// OCRs a PDF one page at a time.
     ///
-    /// Each page is rendered at `ocrLongEdge` for recognition, then handed to
-    /// `handlePage` at storage size (when a handler is supplied). Only that one
-    /// page is alive at any moment — a 30-script import no longer holds the
-    /// whole class in memory, and the extra recognition pixels are discarded
-    /// before the next page starts.
+    /// Each page is rendered at `ocrLongEdge` for recognition, and that one
+    /// render is the source of both jobs: Vision reads it, and `handlePage`
+    /// (when supplied) gets the same bitmap scaled to storage size via
+    /// `downscaled` — the PDF page is never rasterised a second time. The
+    /// document is opened once for the whole paper rather than once per page.
+    ///
+    /// Only that one page is alive at any moment — a 30-script import no longer
+    /// holds the whole class in memory, and the extra recognition pixels are
+    /// discarded before the next page starts.
     ///
     /// Returns the OCR results so the caller can persist them once at the end.
     @discardableResult
@@ -112,11 +117,12 @@ final class LocalOCRService {
         storedLongEdge: CGFloat = PDFProcessingService.storedLongEdge,
         handlePage: ((Int, UIImage, OCRPageResult) throws -> Void)? = nil
     ) async throws -> [OCRPageResult] {
+        guard let document = PDFDocument(url: url) else { return [] }
         var results: [OCRPageResult] = []
         for index in 0..<pageCount {
             let started = CFAbsoluteTimeGetCurrent()
             guard let page = PDFProcessingService.shared.rasterizePage(
-                of: url,
+                in: document,
                 index: index,
                 longEdge: ocrLongEdge
             ) else { continue }

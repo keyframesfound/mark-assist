@@ -53,8 +53,22 @@ final class FileStorageManager {
     }
 
     func totalSizeBytes() -> Int64 {
+        Self.sizeOfTree(assignmentsRoot)
+    }
+
+    /// The same walk off the main actor. Settings shows the storage row on
+    /// first layout, and enumerating and `stat`ing a term's worth of page
+    /// images on the main actor was a visible hitch.
+    func totalSizeBytesAsync() async -> Int64 {
+        let root = assignmentsRoot
+        return await Task.detached(priority: .utility) {
+            Self.sizeOfTree(root)
+        }.value
+    }
+
+    private static func sizeOfTree(_ root: URL) -> Int64 {
         guard let enumerator = FileManager.default.enumerator(
-            at: assignmentsRoot,
+            at: root,
             includingPropertiesForKeys: [.fileSizeKey]
         ) else { return 0 }
         var total: Int64 = 0
@@ -64,9 +78,5 @@ final class FileStorageManager {
             }
         }
         return total
-    }
-
-    func formattedTotalSize() -> String {
-        ByteCountFormatter.string(fromByteCount: totalSizeBytes(), countStyle: .file)
     }
 }

@@ -82,8 +82,11 @@ struct AssignmentDetailGridView: View {
         queueMonitor.phase(for: assignment.id)
     }
 
-    /// Every review bookmark across the class, in reading order.
-    private var bookmarkRows: [(submission: Submission, bookmark: BookmarkRect)] {
+    /// Every review bookmark across the class, in reading order. Built once per
+    /// pass from the already-sorted submissions and threaded into the section.
+    private func bookmarkRows(
+        for submissions: [Submission]
+    ) -> [(submission: Submission, bookmark: BookmarkRect)] {
         var rows: [(Submission, BookmarkRect)] = []
         for submission in submissions {
             for bookmark in submission.bookmarks.sorted(by: {
@@ -132,7 +135,11 @@ struct AssignmentDetailGridView: View {
     }
 
     private var content: some View {
-        Group {
+        // One sort and one bookmark build per pass, threaded into the sections
+        // below instead of being recomputed by each of them.
+        let submissions = self.submissions
+        let bookmarkRows = self.bookmarkRows(for: submissions)
+        return Group {
             if assignment.submissions.isEmpty {
                 // A fresh assignment has no papers yet — but the pipeline may
                 // be downloading them. Keep the engine strip on screen so the
@@ -152,11 +159,11 @@ struct AssignmentDetailGridView: View {
                         controlStrip
                         masterDocsRow
                         rubricStrip
-                        markingEntrySection
+                        markingEntrySection(submissions)
                         if !bookmarkRows.isEmpty {
-                            bookmarkSection
+                            bookmarkSection(bookmarkRows)
                         }
-                        submissionGrid
+                        submissionGrid(submissions)
                     }
                     .padding(20)
                 }
@@ -845,7 +852,7 @@ struct AssignmentDetailGridView: View {
     /// paper for one student, or one question's answer from every student.
     /// The feed's cards jump straight to their section.
     @ViewBuilder
-    private var markingEntrySection: some View {
+    private func markingEntrySection(_ submissions: [Submission]) -> some View {
         if let first = submissions.first {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
@@ -865,7 +872,7 @@ struct AssignmentDetailGridView: View {
                         Button {
                             openWorkspace(first, entry: .wholePaper)
                         } label: {
-                            fullPaperEntryCard
+                            fullPaperEntryCard(studentCount: submissions.count)
                         }
                         .buttonStyle(.pressable)
                         .accessibilityIdentifier("entry-fullPaper")
@@ -891,7 +898,7 @@ struct AssignmentDetailGridView: View {
         }
     }
 
-    private var fullPaperEntryCard: some View {
+    private func fullPaperEntryCard(studentCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(systemName: "doc.on.doc")
@@ -907,7 +914,7 @@ struct AssignmentDetailGridView: View {
             Text("Full Paper")
                 .font(.maLabelMD)
                 .foregroundStyle(MAColor.onSurface)
-            Text("\(submissions.count) students · one paper at a time")
+            Text("\(studentCount) students · one paper at a time")
                 .font(.maCaption)
                 .foregroundStyle(MAColor.onSurfaceVariant)
                 .lineLimit(1)
@@ -967,7 +974,9 @@ struct AssignmentDetailGridView: View {
 
     // MARK: Review bookmarks
 
-    private var bookmarkSection: some View {
+    private func bookmarkSection(
+        _ bookmarkRows: [(submission: Submission, bookmark: BookmarkRect)]
+    ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "bookmark.fill")
@@ -1008,22 +1017,11 @@ struct AssignmentDetailGridView: View {
             )
         } label: {
             HStack(spacing: 12) {
-                Group {
-                    if let page = row.submission.pages.sorted(by: { $0.pageIndex < $1.pageIndex })
-                        .first(where: { $0.pageIndex == row.bookmark.pageIndex }),
-                        let image = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 34, height: 44)
-                    } else {
-                        Image(systemName: "photo")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 34, height: 44)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    }
-                }
+                BookmarkPageThumb(
+                    relativePath: row.submission.pages
+                        .first(where: { $0.pageIndex == row.bookmark.pageIndex })?
+                        .imageRelativePath
+                )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.submission.studentName)
                         .font(.maLabelMD)
@@ -1049,6 +1047,37 @@ struct AssignmentDetailGridView: View {
     }
 
     // MARK: Submissions
+
+    /// A bookmark row's page image, decoded at the 34×44 pt it draws.
+    private struct BookmarkPageThumb: View {
+        let relativePath: String?
+
+        @State private var image: UIImage?
+
+        var body: some View {
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 34, height: 44)
+                } else {
+                    Image(systemName: "photo")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 44)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+            }
+            .task(id: relativePath) {
+                guard let relativePath else { return }
+                image = await PDFProcessingService.shared.thumbnail(
+                    relativePath: relativePath,
+                    maxPixelSize: 44 * UIScreen.main.scale
+                )
+            }
+        }
+    }
 
     /// Queue filter pills from the guidelines (All / Needs Review / Marking / Queued).
     private enum SubmissionFilter: CaseIterable, Identifiable {
@@ -1083,12 +1112,11 @@ struct AssignmentDetailGridView: View {
 
     @State private var submissionFilter: SubmissionFilter = .all
 
-    private var filteredSubmissions: [Submission] {
-        submissionFilter == .all ? submissions : submissions.filter(submissionFilter.matches)
-    }
-
-    private var submissionGrid: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private func submissionGrid(_ submissions: [Submission]) -> some View {
+        let filtered = submissionFilter == .all
+            ? submissions
+            : submissions.filter(submissionFilter.matches)
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Text("Students")
                     .font(.maHeadlineSM)
@@ -1126,7 +1154,7 @@ struct AssignmentDetailGridView: View {
                 columns: [GridItem(.adaptive(minimum: 158, maximum: 172), spacing: 18)],
                 spacing: 24
             ) {
-                ForEach(filteredSubmissions) { submission in
+                ForEach(filtered) { submission in
                     Button {
                         openWorkspace(submission, entry: .wholePaper)
                     } label: {
@@ -1313,6 +1341,8 @@ struct MasterDocCard: View {
     var isBusy: Bool = false
     let action: () -> Void
 
+    @State private var thumbnail: UIImage?
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -1320,10 +1350,9 @@ struct MasterDocCard: View {
                     if isBusy {
                         AILoaderView(style: .dots)
                             .frame(width: 52, height: 66)
-                    } else if let thumbnailRelativePath,
-                              let image = PDFProcessingService.shared.loadPageImage(relativePath: thumbnailRelativePath) {
+                    } else if let thumbnail {
                         // Miniature of the same 3:4 paper stack as the cards.
-                        PaperGlyphView(image: image, width: 48)
+                        PaperGlyphView(image: thumbnail, width: 48)
                     } else {
                         Image(systemName: symbol)
                             .font(.system(size: 22, weight: .medium))
@@ -1361,6 +1390,14 @@ struct MasterDocCard: View {
             .shadow(color: MAShadow.tint.opacity(0.06), radius: 4, x: 0, y: 2)
         }
         .buttonStyle(.pressable)
+        .task(id: thumbnailRelativePath) {
+            guard !isBusy, let thumbnailRelativePath else { return }
+            thumbnail = await PDFProcessingService.shared.thumbnail(
+                relativePath: thumbnailRelativePath,
+                // PaperGlyphView(width: 48) draws a 48×64 pt sheet.
+                maxPixelSize: 64 * UIScreen.main.scale
+            )
+        }
     }
 
     private var statusText: String {
@@ -1377,6 +1414,8 @@ struct MasterDocCard: View {
 struct SubmissionCard: View {
     let submission: Submission
 
+    @State private var thumbnail: UIImage?
+
     private var maxTotal: Double {
         submission.assignment?.maxTotal ?? 0
     }
@@ -1384,6 +1423,21 @@ struct SubmissionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             pageThumbnail
+                // Decoded straight to card size: this grid shows one card per
+                // student, and a full 1600 px page decode per card is what made
+                // opening an assignment stall on a class of thirty.
+                // Keyed on the page set: a paper still importing gains its
+                // first page after this card exists.
+                .task(id: "\(submission.id)-\(submission.pages.count)") {
+                    guard let path = submission.pages
+                        .sorted(by: { $0.pageIndex < $1.pageIndex })
+                        .first?.imageRelativePath
+                    else { return }
+                    thumbnail = await PDFProcessingService.shared.thumbnail(
+                        relativePath: path,
+                        maxPixelSize: 128 * 4 / 3 * UIScreen.main.scale
+                    )
+                }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(submission.studentName)
@@ -1421,9 +1475,7 @@ struct SubmissionCard: View {
     /// its bottom corner — same file icon language as the library cards.
     private var pageThumbnail: some View {
         PaperGlyphView(
-            image: submission.pages.sorted(by: { $0.pageIndex < $1.pageIndex }).first.flatMap {
-                PDFProcessingService.shared.loadPageImage(relativePath: $0.imageRelativePath)
-            },
+            image: thumbnail,
             width: 128
         )
         .overlay(alignment: .bottomTrailing) {

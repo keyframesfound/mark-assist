@@ -565,7 +565,7 @@ enum DemoData {
                 predicate: #Predicate { $0.title == "HW 3 — Newton's Laws" }
             )
             if let newton = try? context.fetch(physicsFetch).first {
-                if let result = try? ExportService.exportAll(for: newton) {
+                if let result = try? await ExportService.exportAll(for: newton) {
                     NSLog("EXPORT-OK csv=%@ zip=%@ pdfs=%d", result.csvURL.path, result.zipURL.path, result.pdfCount)
                 }
             }

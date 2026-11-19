@@ -212,6 +212,49 @@ final class PerformanceProbeTests: XCTestCase {
         }
     }
 
+    // MARK: Disk and IO on the main thread
+
+    func testProbeImportLogLineWrite() {
+        // A log line currently opens/seeks/writes a FileHandle per call, from
+        // main-actor import code.
+        probe("ImportLog.write-line", iterations: 100) {
+            ImportLog.write("PERF probe line — import stage progress")
+        }
+    }
+
+    func testProbeTotalSizeBytes() throws {
+        // Settings enumerates and stats the whole Assignments tree on the main
+        // actor. Build a realistic tree, then measure one pass.
+        let manager = FileStorageManager.shared
+        let assignment = UUID()
+        let directory = manager.assignmentDirectory(assignment)
+        defer { manager.removeAssignment(assignment) }
+        for student in 0..<30 {
+            let folder = directory.appendingPathComponent("s\(student)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for page in 0..<4 {
+                let data = Data(repeating: 0x41, count: 4096)
+                try data.write(to: folder.appendingPathComponent("page_\(page).jpg"))
+            }
+        }
+        probe("FileStorageManager.totalSizeBytes-120files", iterations: 20) {
+            _ = manager.totalSizeBytes()
+        }
+        // The caller-side cost of `totalSizeBytesAsync()` is a suspension, not a
+        // measured interval: SettingsView awaits it from a `.task`, so the main
+        // actor is free while the detached walk runs. Timing it from a blocking
+        // test thread would measure the walk again and misreport it as a stall.
+    }
+
+    func testProbeImportDownscale() {
+        // Import rasterises at 2400 px for OCR, then downscales to 1600 for
+        // storage — a second full-size render per page.
+        let large = Self.rasterizedTestPage(longEdge: 2400)
+        probe("PDFProcessing.downscale-2400to1600", iterations: 20) {
+            _ = PDFProcessingService.shared.downscaled(large, longEdge: 1600)
+        }
+    }
+
     // MARK: Helpers
 
     /// A synthetic page at the stored resolution — printed-looking content so

@@ -36,7 +36,10 @@ struct SettingsView: View {
             }
         )
         .task {
-            storageSize = FileStorageManager.shared.formattedTotalSize()
+            // Walks and stats the whole Assignments tree — off the main actor,
+            // holding the placeholder until it lands.
+            let bytes = await FileStorageManager.shared.totalSizeBytesAsync()
+            storageSize = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         }
     }
 

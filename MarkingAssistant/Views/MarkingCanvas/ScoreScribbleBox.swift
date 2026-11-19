@@ -227,7 +227,7 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
             if !text.isEmpty { reset() }
             return
         }
-        NSLog("SCRIBBLE-SCORE text=%@ value=%.1f", text, candidate.mark)
+        MarkingLog.debug("SCRIBBLE-SCORE text=\(text) value=\(candidate.mark)")
         // Scribble consumed the hand-drawn glyph. Redraw the recognised
         // number as ink in the same box so the teacher's mark stays on the
         // paper, then hand the value over. No gesture recogniser sits beside

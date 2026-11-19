@@ -43,8 +43,6 @@ struct MarkingToolBar: View {
     /// The pen in hand whose colour and nib are being edited.
     @State private var styleTool: MarkingTool?
 
-    private let undoCheck = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
-
     /// Ink input is live only when neither scroll nor bookmark mode holds it.
     private var inkActive: Bool {
         !controller.isPanMode && !controller.isBookmarkToolActive
@@ -87,11 +85,33 @@ struct MarkingToolBar: View {
         .opacity(appeared ? 1 : 0)
         .onAppear {
             withAnimation(MASpring.default.animation) { appeared = true }
+            refreshUndoState()
         }
-        .onReceive(undoCheck) { _ in
-            guard let manager = controller.canvas?.undoManager else { return }
-            canUndo = manager.canUndo
-            canRedo = manager.canRedo
+        .onChange(of: visiblePage) { _, _ in
+            // A page turn hands the controller its new canvas during this same
+            // update; read once now and once after the transaction settles, so
+            // the rail can never show the page that just left.
+            refreshUndoState()
+            DispatchQueue.main.async { refreshUndoState() }
+        }
+        // Every event that can flip undo/redo: a stroke closing its undo group,
+        // an undo, a redo, and any ink settling on a page. This replaces a
+        // 0.5 s poll, which woke the run loop twice a second for as long as the
+        // marking screen was open.
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { _ in
+            refreshUndoState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { _ in
+            refreshUndoState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidCloseUndoGroup)) { _ in
+            refreshUndoState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pageInkChanged)) { _ in
+            refreshUndoState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .markingCanvasChanged)) { _ in
+            refreshUndoState()
         }
     }
 
@@ -592,6 +612,16 @@ struct MarkingToolBar: View {
     }
 
     // MARK: Undo
+
+    /// Reads undo availability from the canvas the buttons act on, and writes
+    /// it only when it changed — every write re-renders the rail.
+    private func refreshUndoState() {
+        let manager = controller.canvas?.undoManager
+        let undo = manager?.canUndo ?? false
+        let redo = manager?.canRedo ?? false
+        if canUndo != undo { canUndo = undo }
+        if canRedo != redo { canRedo = redo }
+    }
 
     private func undoCell(symbol: String, title: String, allowed: Bool, action: @escaping () -> Void) -> some View {
         cell(

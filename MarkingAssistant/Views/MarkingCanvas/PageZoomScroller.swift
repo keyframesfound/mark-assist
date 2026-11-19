@@ -120,7 +120,12 @@ struct PageStackView: View {
                             .foregroundStyle(MAColor.primary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            // A solid fill, not `.ultraThinMaterial`: a backdrop
+                            // blur inside a zooming scroll view re-samples
+                            // everything behind it on every zoom tick, and in
+                            // question mode there is one of these per page.
+                            // Over white paper the two are indistinguishable.
+                            .background(MAColor.surface.opacity(0.92), in: Capsule())
                             .overlay {
                                 Capsule().strokeBorder(MAColor.hairline, lineWidth: 0.5)
                             }
