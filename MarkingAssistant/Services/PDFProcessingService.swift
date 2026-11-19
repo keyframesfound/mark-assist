@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import PDFKit
 import UIKit
 
@@ -21,7 +22,16 @@ final class PDFProcessingService {
 
     private let maxLongEdge: CGFloat = storedLongEdge
 
-    private let imageCache = NSCache<NSString, UIImage>()
+    /// Decoded page bitmaps, keyed by relative path. `NSCache` is thread-safe,
+    /// which is the only reason this type needs no lock: it is touched from the
+    /// main thread by `loadPageImage` and from a decode task by `pageImage`.
+    private let imageCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        // A 1600 px page is ~10 MB decoded. Without a cap a long class pinned
+        // every page it had ever scrolled through in memory.
+        cache.totalCostLimit = 256 * 1024 * 1024
+        return cache
+    }()
 
     // MARK: - Inspection
 
@@ -100,8 +110,39 @@ final class PDFProcessingService {
         if let cached = imageCache.object(forKey: key) { return cached }
         let url = FileStorageManager.shared.resolve(relativePath)
         guard let image = UIImage(contentsOfFile: url.path) else { return nil }
-        imageCache.setObject(image, forKey: key)
+        cache(image, forKey: key)
         return image
+    }
+
+    /// Decodes a stored page off the main thread, so the canvas never stalls on
+    /// a JPEG decode the first time a page comes into view.
+    ///
+    /// A cache hit returns immediately. A miss decodes straight to a thumbnail
+    /// at most `maxPixelSize` on the long edge through ImageIO, which avoids
+    /// materialising the full-size bitmap on the way there.
+    nonisolated func pageImage(relativePath: String, maxPixelSize: CGFloat) async -> UIImage? {
+        let key = relativePath as NSString
+        if let cached = imageCache.object(forKey: key) { return cached }
+        let url = FileStorageManager.shared.resolve(relativePath)
+        return await Task.detached(priority: .userInitiated) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            guard
+                let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            else { return nil }
+            let image = UIImage(cgImage: thumbnail)
+            self.cache(image, forKey: key)
+            return image
+        }.value
+    }
+
+    private func cache(_ image: UIImage, forKey key: NSString) {
+        let cost = Int(image.size.width * image.size.height * 4)
+        imageCache.setObject(image, forKey: key, cost: cost)
     }
 
     // MARK: - Flattened export (used by the export pipeline)

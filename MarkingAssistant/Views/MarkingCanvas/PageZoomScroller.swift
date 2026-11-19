@@ -214,16 +214,30 @@ final class PageScrollContainerVC: UIViewController {
         applyInputMode()
     }
 
+    /// Cheap structural fingerprint of the hosted stack. Hashes every id and
+    /// label one by one — an integer fold, not five joined UUID strings — so
+    /// it stays offline-free on the main thread. Every input the hosted tree
+    /// can't observe on its own is folded in, so the re-host still fires when
+    /// any of them change; a collision here would silently skip a re-host, so
+    /// nothing is sampled — every page, result and bookmark id counts.
     private func contentSignature(_ content: PageStackView) -> String {
-        let pageIDs = content.pages.map(\.id.uuidString).joined(separator: ",")
-        let resultIDs = content.pages.flatMap { $0.results.map(\.id.uuidString) }.joined(separator: ",")
-        let bookmarkIDs = content.pages.flatMap { $0.bookmarks.map(\.id.uuidString) }.joined(separator: ",")
-        let labels = content.pages.map { $0.studentLabel ?? "" }.joined(separator: ",")
-        let flashes = content.pages.map { "\($0.flashMarkID?.uuidString ?? "")/\($0.flashToken)" }.joined(separator: ",")
-        let controllerID = ObjectIdentifier(content.controller).hashValue
+        var hasher = Hasher()
+        for page in content.pages {
+            hasher.combine(page.id)
+            hasher.combine(page.studentLabel)
+            hasher.combine(page.flashMarkID)
+            hasher.combine(page.flashToken)
+            for result in page.results { hasher.combine(result.id) }
+            for bookmark in page.bookmarks { hasher.combine(bookmark.id) }
+        }
         // Bookmark mode inserts/removes the capture layer over the pages —
         // a structural swap the hosted tree cannot observe on its own.
-        return "\(pageIDs)|\(resultIDs)|\(bookmarkIDs)|\(labels)|\(flashes)|\(controllerID)|\(content.bookmarkMode)|\(content.controller.bookmarkSubmode.rawValue)|\(content.bookmarkEpoch)"
+        hasher.combine(content.bookmarkMode)
+        hasher.combine(content.controller.bookmarkSubmode.rawValue)
+        hasher.combine(content.bookmarkEpoch)
+        let controllerID = ObjectIdentifier(content.controller).hashValue
+        hasher.combine(controllerID)
+        return "\(hasher.finalize())|\(controllerID)"
     }
 
     override func viewDidLayoutSubviews() {

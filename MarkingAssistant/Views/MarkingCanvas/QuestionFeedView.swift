@@ -64,7 +64,11 @@ struct QuestionFeedView: View {
     @State private var zoomedCard: String?
     /// Where every laid-out card sits in the viewport right now — a pinch asks
     /// this which answer is under the fingers.
-    @State private var cardFrames: [String: CGRect] = [:]
+    ///
+    /// Held in a reference box rather than in `@State`: the map moves on every
+    /// scroll tick, and publishing it re-evaluated the whole feed — every card
+    /// body, every slice — for geometry only the pinch lens ever reads.
+    @State private var cardFrames = CardFrameBox()
     /// The feed's List frame in the screen space the cards are measured in.
     @State private var listFrame: CGRect = .zero
 
@@ -72,10 +76,15 @@ struct QuestionFeedView: View {
     private static let viewportSpace = "questionFeedViewport"
 
     var body: some View {
+        // Derived once per pass: `sections` is rebuilt from the crops, and the
+        // decided counts are read by every header and every chip.
+        let sections = self.sections
+        let decisions = decidedCounts(for: sections)
+
         VStack(spacing: 0) {
-            chipRail
+            chipRail(sections, decisions: decisions)
             Divider().overlay(MAColor.hairline)
-            scroll
+            scroll(sections, decisions: decisions)
         }
         .coordinateSpace(name: Self.viewportSpace)
         .background(MAColor.surface)
@@ -91,7 +100,7 @@ struct QuestionFeedView: View {
 
     // MARK: Sections
 
-    private var scroll: some View {
+    private func scroll(_ sections: [FeedSection], decisions: [String: Int]) -> some View {
         ScrollViewReader { proxy in
             List {
                 ForEach(sections) { section in
@@ -108,7 +117,7 @@ struct QuestionFeedView: View {
                                 .listRowBackground(MAColor.surface)
                         }
                     } header: {
-                        sectionHeader(section)
+                        sectionHeader(section, decided: decisions[section.id] ?? 0)
                     }
                 }
             }
@@ -131,10 +140,10 @@ struct QuestionFeedView: View {
                 }
             }
             .onPreferenceChange(SectionOffsetKey.self) { offsets in
-                updateCurrentSection(from: offsets)
+                updateCurrentSection(from: offsets, sections: sections)
             }
             .onPreferenceChange(CardFrameKey.self) { frames in
-                cardFrames = frames
+                cardFrames.publish(frames)
             }
             .onChange(of: jump?.token) { _, _ in
                 performJump(proxy)
@@ -145,7 +154,7 @@ struct QuestionFeedView: View {
                 if next <= 1.001 {
                     zoomedCard = nil
                 } else if zoomedCard == nil {
-                    zoomedCard = cardKey(under: UnitPoint(x: 0.5, y: 0.5)) ?? leadingCardKey()
+                    zoomedCard = cardKey(under: UnitPoint(x: 0.5, y: 0.5)) ?? leadingCardKey(sections)
                 }
             }
             .onChange(of: currentRef) { _, _ in
@@ -160,20 +169,20 @@ struct QuestionFeedView: View {
             }
             // Two fingers magnify the answer under them; one finger keeps
             // scrolling.
-            .simultaneousGesture(feedPinch)
+            .simultaneousGesture(feedPinch(sections: sections))
         }
     }
 
     /// Pinch magnifies the card under the fingers, at the scale the toolbar
     /// chips share. Only that answer grows, so the feed above it does not run
     /// away from the hand doing the pinching.
-    private var feedPinch: some Gesture {
+    private func feedPinch(sections: [FeedSection]) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
                 if pinchBase == nil {
                     pinchBase = zoom
                     if zoom <= 1.001, zoomedCard == nil {
-                        zoomedCard = cardKey(under: value.startAnchor) ?? leadingCardKey()
+                        zoomedCard = cardKey(under: value.startAnchor) ?? leadingCardKey(sections)
                     }
                 }
                 let base = pinchBase ?? zoom
@@ -190,7 +199,7 @@ struct QuestionFeedView: View {
             }
     }
 
-    private func sectionHeader(_ section: FeedSection) -> some View {
+    private func sectionHeader(_ section: FeedSection, decided: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(section.label)
@@ -211,7 +220,7 @@ struct QuestionFeedView: View {
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
 
-                Text("\(decidedCount(for: section)) of \(students.count)")
+                Text("\(decided) of \(students.count)")
                     .font(.maLabelSM.monospacedDigit())
                     .foregroundStyle(MAColor.onSecondaryContainer)
                     .padding(.horizontal, 8)
@@ -245,7 +254,7 @@ struct QuestionFeedView: View {
     /// Only a header sitting at the top of the viewport counts: a header far
     /// above reports a large negative offset and must not pull the feed back
     /// to an earlier question while the lazy stack rebuilds.
-    private func updateCurrentSection(from offsets: [String: CGFloat]) {
+    private func updateCurrentSection(from offsets: [String: CGFloat], sections: [FeedSection]) {
         let pinned = offsets.filter { abs($0.value) <= 10 }
         guard !pinned.isEmpty else { return }
         let resolved = sections
@@ -257,19 +266,19 @@ struct QuestionFeedView: View {
 
     // MARK: Chip rail
 
-    private var chipRail: some View {
+    private func chipRail(_ sections: [FeedSection], decisions: [String: Int]) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(sections) { section in
-                        chip(section).id(section.id)
+                        chip(section, decided: decisions[section.id] ?? 0).id(section.id)
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 9)
             }
             .onChange(of: currentRef) { _, ref in
-                guard let section = section(containing: ref) else { return }
+                guard let section = section(containing: ref, in: sections) else { return }
                 withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
                     proxy.scrollTo(section.id, anchor: .center)
                 }
@@ -283,9 +292,8 @@ struct QuestionFeedView: View {
         .accessibilityIdentifier("questionChips")
     }
 
-    private func chip(_ section: FeedSection) -> some View {
+    private func chip(_ section: FeedSection, decided: Int) -> some View {
         let selected = currentRef.map { section.refs.contains($0) } ?? false
-        let decided = decidedCount(for: section)
         let complete = decided == students.count && !students.isEmpty
         return Button {
             requestJump(ref: section.refs.first ?? section.label, studentID: nil, markID: nil)
@@ -374,6 +382,12 @@ struct QuestionFeedView: View {
     /// over a page break contributes one slice per page. Without crops it is
     /// the old one-band-per-question card.
     private func answerSlices(for student: Submission, section: FeedSection) -> [AnswerSlice] {
+        // Built once per card pass: the scans below used to walk a student's
+        // results and pages again for every row and every segment.
+        let byRef = resultsByRef(student)
+        let pages = pagesByIndex(student)
+        let marksByPage = bookmarksByPage(student)
+
         if let crop = section.crop {
             let segments = crop.orderedSegments
             // A result the AI filed on a page this crop does not cover still
@@ -381,13 +395,11 @@ struct QuestionFeedView: View {
             // showed two marks. Unplaced rows go on the first slice.
             let coveredPages = Set(segments.map(\.pageIndex))
             let orphanRefs = Set(section.refs.filter { ref in
-                guard let result = student.results.first(where: { $0.questionRef == ref })
-                else { return false }
+                guard let result = byRef[ref] else { return false }
                 return !coveredPages.contains(result.pageIndex)
             })
             return segments.compactMap { segment in
-                guard let page = student.pages.first(where: { $0.pageIndex == segment.pageIndex })
-                else { return nil }
+                guard let page = pages[segment.pageIndex] else { return nil }
                 let isFirst = segment.pageIndex == segments.first?.pageIndex
                 let results = student.results.filter { result in
                     guard section.refs.contains(result.questionRef) else { return false }
@@ -400,9 +412,8 @@ struct QuestionFeedView: View {
                 // the boxes into each other.
                 let band = segment.band.expandedToFit(boxCount: results.count)
                 let blocks = pageBlocks[pageKey(student, page.pageIndex)] ?? []
-                let bookmarks = student.bookmarks.filter {
-                    $0.pageIndex == page.pageIndex
-                        && band.intersects(originY: $0.originY, rectHeight: $0.height)
+                let bookmarks = (marksByPage[page.pageIndex] ?? []).filter {
+                    band.intersects(originY: $0.originY, rectHeight: $0.height)
                 }
                 return AnswerSlice(
                     id: "\(page.id.uuidString)#\(Int(segment.y * 10_000))",
@@ -415,18 +426,17 @@ struct QuestionFeedView: View {
             }
         }
 
-        guard let spec = section.specs.first,
-              let page = page(for: student, spec: spec)
-        else { return [] }
+        guard let spec = section.specs.first else { return [] }
+        let index = byRef[spec.questionRef]?.pageIndex ?? spec.blankPageIndex
+        guard let page = pages[index] else { return [] }
         let band = bands[bandKey(student, spec)]
             ?? fallbackBand(for: student, spec: spec)
         let results = student.results.filter {
             $0.questionRef == spec.questionRef && $0.pageIndex == page.pageIndex
         }
         let blocks = pageBlocks[pageKey(student, page.pageIndex)] ?? []
-        let bookmarks = student.bookmarks.filter {
-            $0.pageIndex == page.pageIndex
-                && band.intersects(originY: $0.originY, rectHeight: $0.height)
+        let bookmarks = (marksByPage[page.pageIndex] ?? []).filter {
+            band.intersects(originY: $0.originY, rectHeight: $0.height)
         }
         return [
             AnswerSlice(
@@ -450,9 +460,23 @@ struct QuestionFeedView: View {
         let refs: [String]
         let specs: [QuestionSpec]
         let crop: QuestionCrop?
+        /// The marks those rows add up to. Computed once when the section is
+        /// built: every card in the section reads it.
+        let totalMark: Double
 
-        var totalMark: Double {
-            specs.reduce(0) { $0 + $1.maxMark }
+        init(
+            id: String,
+            label: String,
+            refs: [String],
+            specs: [QuestionSpec],
+            crop: QuestionCrop?
+        ) {
+            self.id = id
+            self.label = label
+            self.refs = refs
+            self.specs = specs
+            self.crop = crop
+            self.totalMark = specs.reduce(0) { $0 + $1.maxMark }
         }
     }
 
@@ -482,7 +506,7 @@ struct QuestionFeedView: View {
         }
     }
 
-    private func section(containing ref: String?) -> FeedSection? {
+    private func section(containing ref: String?, in sections: [FeedSection]) -> FeedSection? {
         guard let ref else { return sections.first }
         return sections.first { $0.refs.contains(ref) } ?? sections.first
     }
@@ -501,13 +525,17 @@ struct QuestionFeedView: View {
 
     /// Which answer sits under a point given as a fraction of the list.
     private func cardKey(under anchor: UnitPoint) -> String? {
+        // Take any map the write gate is holding: a pinch wants the frames as
+        // they are now, not as they were up to 100 ms ago.
+        cardFrames.settle()
+        let frames = cardFrames.frames
         let y = listFrame.minY + anchor.y * max(listFrame.height, 1)
-        if let hit = cardFrames.first(where: { $0.value.minY <= y && $0.value.maxY >= y }) {
+        if let hit = frames.first(where: { $0.value.minY <= y && $0.value.maxY >= y }) {
             return hit.key
         }
         // Between two cards (a section header, the gap under the rail): the
         // nearest answer is still the one the teacher meant.
-        return cardFrames.min {
+        return frames.min {
             abs($0.value.midY - y) < abs($1.value.midY - y)
         }?.key
     }
@@ -515,8 +543,8 @@ struct QuestionFeedView: View {
     /// The card to magnify when geometry hasn't caught up — the first answer
     /// of the section on screen. A chip tap that lands before the feed has
     /// measured itself still zooms something the teacher can see.
-    private func leadingCardKey() -> String? {
-        guard let section = section(containing: currentRef),
+    private func leadingCardKey(_ sections: [FeedSection]) -> String? {
+        guard let section = section(containing: currentRef, in: sections),
               let student = students.first
         else { return nil }
         return cardKey(student, section)
@@ -592,15 +620,52 @@ struct QuestionFeedView: View {
         "\(student.id.uuidString)|\(spec.questionRef)"
     }
 
+    /// The first result filed against each rubric row — the `first(where:)`
+    /// scans this replaces, as a row is filed at most once.
+    private func resultsByRef(_ student: Submission) -> [String: QuestionResult] {
+        Dictionary(
+            student.results.map { ($0.questionRef, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    private func pagesByIndex(_ student: Submission) -> [Int: SubmissionPage] {
+        Dictionary(
+            student.pages.map { ($0.pageIndex, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    private func bookmarksByPage(_ student: Submission) -> [Int: [BookmarkRect]] {
+        Dictionary(
+            student.bookmarks.map { ($0.pageIndex, [$0]) },
+            uniquingKeysWith: { existing, next in existing + next }
+        )
+    }
+
     /// A student counts as done on a section only when every row it covers is
     /// decided — a crop of three questions is not finished with one tick.
-    private func decidedCount(for section: FeedSection) -> Int {
-        students.reduce(0) { total, student in
-            let done = section.refs.allSatisfy { ref in
-                student.results.first { $0.questionRef == ref }?.hasDecidedMark == true
-            }
-            return total + (done ? 1 : 0)
+    ///
+    /// Built once per body pass and read by every header and chip, rather than
+    /// walked again for each of them.
+    private func decidedCounts(for sections: [FeedSection]) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(sections.count)
+        for section in sections {
+            counts[section.id] = 0
         }
+        for student in students {
+            let byRef = resultsByRef(student)
+            for section in sections {
+                let done = section.refs.allSatisfy { ref in
+                    byRef[ref]?.hasDecidedMark == true
+                }
+                if done {
+                    counts[section.id, default: 0] += 1
+                }
+            }
+        }
+        return counts
     }
 
     // MARK: Jumping + preparation
@@ -624,7 +689,7 @@ struct QuestionFeedView: View {
         // re-renders the feed, and doing that in the same update can drop the
         // scroll request. The target is the section's `ForEach` identity —
         // the only ids a lazy stack can scroll to before it builds them.
-        if let section = section(containing: jump.ref) {
+        if let section = section(containing: jump.ref, in: sections) {
             // Land on the named student's answer when there is one, not just
             // on the section: with full-height crops the card a sidebar row
             // points at can sit well below the fold.
@@ -921,6 +986,43 @@ private struct FeedFrameKey: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
         if next.width > 0, next.height > 0 { value = next }
+    }
+}
+
+/// Every laid-out answer card, positioned in the viewport. Read by the pinch
+/// lens to find the answer under the fingers.
+///
+/// Deliberately not view state: the map changes on every scroll tick, and
+/// publishing it re-evaluated every card body for geometry only a pinch reads.
+/// Writes are de-duplicated and gated to ~10 Hz — plenty for a lens.
+private final class CardFrameBox {
+    private(set) var frames: [String: CGRect] = [:]
+    /// A map the gate held back, so a pinch can still take the frames as they
+    /// are now instead of as they were up to 100 ms ago.
+    private var pending: [String: CGRect]?
+    private var lastWrite: CFAbsoluteTime = 0
+
+    private static let interval: CFAbsoluteTime = 0.1
+
+    func publish(_ incoming: [String: CGRect]) {
+        guard incoming != frames else { return }
+        guard CFAbsoluteTimeGetCurrent() - lastWrite >= Self.interval else {
+            pending = incoming
+            return
+        }
+        take(incoming)
+    }
+
+    /// Adopt the freshest map the gate is holding, if any.
+    func settle() {
+        guard let pending else { return }
+        take(pending)
+    }
+
+    private func take(_ next: [String: CGRect]) {
+        frames = next
+        pending = nil
+        lastWrite = CFAbsoluteTimeGetCurrent()
     }
 }
 

@@ -33,6 +33,8 @@ struct PageCompositeView: View {
     let pageBookmarks: [BookmarkRect]
     /// OCR lines for this page; they pick the margin with room.
     @State private var pageBlocks: [OCRTextBlock] = []
+    /// The page bitmap, decoded off the main thread and swapped in when ready.
+    @State private var pageImage: UIImage?
     /// A mark to flash after a sidebar jump.
     var flashMarkID: UUID?
     var flashToken: Int = 0
@@ -54,33 +56,42 @@ struct PageCompositeView: View {
         GeometryReader { geo in
             let width = geo.size.width
             let height = geo.size.height
+            // Computed once per pass. `scoreBoxes` re-derives the margin and
+            // re-places every box, and it used to run on each of the dozen
+            // accesses below; the per-box result lookups used to be linear
+            // scans of `pageResults`. Same boxes, same first-match semantics.
+            let boxes = scoreBoxes
+            let marginForPage = margin
+            let resultsByRef = Dictionary(
+                pageResults.map { ($0.questionRef, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
             ZStack(alignment: .topLeading) {
-                if let image = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath) {
-                    Image(uiImage: image)
+                if let pageImage {
+                    Image(uiImage: pageImage)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
                 } else {
+                    // Same layout box as the image: the outer `.aspectRatio`
+                    // already fixes the page's shape.
                     Rectangle().fill(MAColor.surfaceContainer)
                 }
 
                 // The score boxes sit on the paper, under the ink: they read
                 // as part of the sheet, and a score written over one is still
                 // the topmost thing on the page.
-                ForEach(scoreBoxes.indices, id: \.self) { index in
-                    let box = scoreBoxes[index]
+                ForEach(boxes.indices, id: \.self) { index in
+                    let box = boxes[index]
+                    let result = resultsByRef[box.questionRef]
                     ScoreBoxGuide(
                         box: box,
-                        maxMark: maxMark(for: box.questionRef),
+                        maxMark: maxMark(for: box.questionRef, in: resultsByRef),
                         pageWidth: width,
                         pageHeight: height,
-                        conflictMark: pageResults
-                            .first { $0.questionRef == box.questionRef }?
-                            .aiMarkConflict,
+                        conflictMark: result?.aiMarkConflict,
                         isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
-                        isWritten: pageResults
-                            .first { $0.questionRef == box.questionRef }?
-                            .markedByNumber == true
+                        isWritten: result?.markedByNumber == true
                     )
                 }
 
@@ -104,7 +115,7 @@ struct PageCompositeView: View {
                             // The box holding the ink owns the score; only ink
                             // written away from every box falls back to the
                             // nearest row.
-                            let ref = scoreBoxes.first {
+                            let ref = boxes.first {
                                 $0.rect.contains(normalized)
                             }?.questionRef
                                 ?? MarkTargeting.target(atY: normalized.y, results: pageResults)?
@@ -115,7 +126,7 @@ struct PageCompositeView: View {
                         onTickInkChanged: { _, emptiedBoxes in
                             repairWrittenScores(emptiedBoxes: emptiedBoxes)
                         },
-                        scoreBoxes: scoreBoxes
+                        scoreBoxes: boxes
                     )
                     // The canvas lives in the page image's own coordinate space
                     // (1 pt = 1 px), so strokes mean the same thing on the paper,
@@ -135,11 +146,9 @@ struct PageCompositeView: View {
                 // It sits under the field, so handwriting still reaches the
                 // field when it exists.
                 if showsScoreBoxTaps {
-                    ForEach(scoreBoxes.indices, id: \.self) { index in
-                        let box = scoreBoxes[index]
-                        if let owner = pageResults.first(where: {
-                            $0.questionRef == box.questionRef
-                        }) {
+                    ForEach(boxes.indices, id: \.self) { index in
+                        let box = boxes[index]
+                        if let owner = resultsByRef[box.questionRef] {
                             ScoreBoxTapTarget(
                                 box: box,
                                 pageWidth: width,
@@ -155,11 +164,9 @@ struct PageCompositeView: View {
                 // instant the pen lifts. Ink anywhere else stays ink and goes
                 // to the stroke reader, which is the fallback.
                 if scoreBoxesInteractive {
-                    ForEach(scoreBoxes.indices, id: \.self) { index in
-                        let box = scoreBoxes[index]
-                        if let owner = pageResults.first(where: {
-                            $0.questionRef == box.questionRef
-                        }) {
+                    ForEach(boxes.indices, id: \.self) { index in
+                        let box = boxes[index]
+                        if let owner = resultsByRef[box.questionRef] {
                             ScoreScribbleBox(
                                 box: box,
                                 maxMark: owner.maxMark,
@@ -184,8 +191,8 @@ struct PageCompositeView: View {
                         pageHeight: height,
                         onStateChange: notifyStateChange,
                         compact: true,
-                        margin: margin,
-                        scoreBoxRect: scoreBoxes
+                        margin: marginForPage,
+                        scoreBoxRect: boxes
                             .first { $0.questionRef == result.questionRef }?
                             .rect,
                     )
@@ -222,6 +229,12 @@ struct PageCompositeView: View {
             }
             .frame(width: width, height: height)
             .clipped()
+            .task(id: page.imageRelativePath) {
+                pageImage = await PDFProcessingService.shared.pageImage(
+                    relativePath: page.imageRelativePath,
+                    maxPixelSize: PDFProcessingService.storedLongEdge
+                )
+            }
         }
         .aspectRatio(page.width / max(page.height, 1), contentMode: .fit)
         .background(MAColor.surfaceLowest)
@@ -298,8 +311,8 @@ struct PageCompositeView: View {
         )
     }
 
-    private func maxMark(for questionRef: String) -> Double {
-        pageResults.first { $0.questionRef == questionRef }?.maxMark ?? 0
+    private func maxMark(for questionRef: String, in results: [String: QuestionResult]) -> Double {
+        results[questionRef]?.maxMark ?? 0
     }
 
     // MARK: Bookmarks

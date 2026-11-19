@@ -148,6 +148,12 @@ final class Assignment {
     /// which is what question-by-question mode blocks on.
     var cropLayoutData: Data?
 
+    /// Decode cache for `crops`, keyed on the exact bytes in
+    /// `cropLayoutData`. Every writer goes through that stored property, so a
+    /// byte compare is enough to know when the cache is stale.
+    @Transient private var cachedCrops: [QuestionCrop]?
+    @Transient private var cachedCropsSource: Data?
+
     var layoutMode: LayoutMode {
         get { LayoutMode(rawValue: layoutModeRaw) ?? .onWorksheet }
         set { layoutModeRaw = newValue.rawValue }
@@ -167,10 +173,17 @@ final class Assignment {
 
     var crops: [QuestionCrop] {
         get {
+            if let cached = cachedCrops, cachedCropsSource == cropLayoutData {
+                return cached
+            }
             guard let data = cropLayoutData,
                   let decoded = try? JSONDecoder().decode([QuestionCrop].self, from: data)
-            else { return [] }
-            return decoded.sorted {
+            else {
+                cachedCrops = []
+                cachedCropsSource = cropLayoutData
+                return []
+            }
+            let sorted = decoded.sorted {
                 let lhs = $0.orderedSegments.first
                 let rhs = $1.orderedSegments.first
                 if (lhs?.pageIndex ?? 0) != (rhs?.pageIndex ?? 0) {
@@ -181,6 +194,9 @@ final class Assignment {
                 }
                 return $0.sortOrder < $1.sortOrder
             }
+            cachedCrops = sorted
+            cachedCropsSource = data
+            return sorted
         }
         set {
             cropLayoutData = try? JSONEncoder().encode(newValue)
@@ -212,7 +228,8 @@ final class Assignment {
     /// Rows no crop owns yet. Question-by-question marking waits for this to
     /// be empty.
     var uncoveredQuestionRefs: [String] {
-        let covered = Set(crops.flatMap(\.questionRefs))
+        let allCrops = crops
+        let covered = Set(allCrops.flatMap(\.questionRefs))
         return questionSpecs
             .sorted { $0.sortOrder < $1.sortOrder }
             .map(\.questionRef)
@@ -222,11 +239,12 @@ final class Assignment {
     /// True when every rubric row belongs to exactly one crop and every crop
     /// has at least one page slice.
     var hasCompleteCropLayout: Bool {
-        guard !questionSpecs.isEmpty, !crops.isEmpty else { return false }
-        guard crops.allSatisfy({ !$0.segments.isEmpty && !$0.questionRefs.isEmpty }) else {
+        let allCrops = crops
+        guard !questionSpecs.isEmpty, !allCrops.isEmpty else { return false }
+        guard allCrops.allSatisfy({ !$0.segments.isEmpty && !$0.questionRefs.isEmpty }) else {
             return false
         }
-        let refs = crops.flatMap(\.questionRefs)
+        let refs = allCrops.flatMap(\.questionRefs)
         let all = Set(questionSpecs.map(\.questionRef))
         return refs.count == all.count && Set(refs) == all
     }

@@ -1,3 +1,4 @@
+import Observation
 import PDFKit
 import PencilKit
 import SwiftData
@@ -62,8 +63,11 @@ struct MarkingWorkspaceView: View {
     @State private var flashedMarkID: UUID?
     @State private var flashToken = 0
     @State private var switchDirection: Edge = .trailing
-    @State private var visiblePage = 0
-    @State private var zoomPercent = 100
+    /// The scroll view reports its viewport at frame rate while pinching and
+    /// panning. That state lives in its own observable object so only the
+    /// rail — the one view that reads it — re-evaluates, instead of the whole
+    /// workspace (and with it the hosted page stack) on every tick.
+    @State private var viewport = PageViewportState()
     /// Feed magnification: the answer crops and their marks grow, the rest of
     /// the feed keeps its own scroll.
     @State private var feedZoom: CGFloat = 1
@@ -274,8 +278,8 @@ struct MarkingWorkspaceView: View {
         }
         .onChange(of: current.id) { _, _ in
             // A fresh student opens a fresh scroller.
-            visiblePage = 0
-            zoomPercent = 100
+            viewport.visiblePage = 0
+            viewport.zoomPercent = 100
             reanchorCurrent()
         }
         .onAppear {
@@ -631,8 +635,8 @@ struct MarkingWorkspaceView: View {
                         noteBookmark = bookmark
                     },
                     onShowReasoning: presentReasoning,
-                    onVisiblePage: { visiblePage = $0 },
-                    onZoomChange: { zoomPercent = $0 }
+                    onVisiblePage: { viewport.visiblePage = $0 },
+                    onZoomChange: { viewport.zoomPercent = $0 }
                 )
                 .ignoresSafeArea(edges: .bottom)
                 .id(current.id.uuidString)
@@ -652,35 +656,25 @@ struct MarkingWorkspaceView: View {
         // third of it, so the rail is capped and pinned leading: centred on
         // the screen it would sit under the drawer, half of it unreachable.
         HStack(spacing: 0) {
-            rail(available: available)
+            WorkspaceRail(
+                controller: controller,
+                viewport: viewport,
+                feedsQuestions: feedsQuestions,
+                pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
+                feedIndex: feedIndex,
+                feedZoom: $feedZoom,
+                availableWidth: available,
+                onGotoPage: { index in
+                    if feedsQuestions {
+                        jumpToFeedIndex(index)
+                    } else {
+                        controller.pageCommands?.scrollToPage(index)
+                    }
+                }
+            )
             Spacer(minLength: 0)
         }
         .padding(.vertical, 6)
-    }
-
-    private func rail(available: CGFloat) -> some View {
-        MarkingToolBar(
-            controller: controller,
-            pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
-            visiblePage: feedsQuestions ? feedIndex : visiblePage,
-            zoomPercent: feedsQuestions ? Int((feedZoom * 100).rounded()) : zoomPercent,
-            onGotoPage: { index in
-                if feedsQuestions {
-                    jumpToFeedIndex(index)
-                } else {
-                    controller.pageCommands?.scrollToPage(index)
-                }
-            },
-            onZoomIn: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = min(2.5, feedZoom * 1.25) } } : nil,
-            onZoomOut: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = max(1, feedZoom / 1.25) } } : nil,
-            // Highlights work in both modes now: in the feed, a highlight is
-            // drawn on the student's page under the crop it was drawn in.
-            bookmarksEnabled: true,
-            showsNavigation: true,
-            // The rail may only use the width the drawer leaves it.
-            availableWidth: available
-        )
-        .frame(maxWidth: available)
     }
 
     // MARK: Bookmarks
@@ -992,3 +986,50 @@ struct MarkingWorkspaceView: View {
     }
 
 }
+
+/// Live viewport of the paper scroller — updated from the scroll view's
+/// delegate at gesture rate. Kept out of the workspace's `@State` so a zoom
+/// tick or a page change invalidates only `WorkspaceRail`, never the
+/// workspace body (whose re-evaluation would recompute the review pages and
+/// rebuild the hosted page stack mid-pinch).
+@Observable final class PageViewportState {
+    var zoomPercent = 100
+    var visiblePage = 0
+}
+
+/// The floating tool rail, split out of the workspace so it alone observes
+/// `PageViewportState`. Reading the viewport here registers the dependency on
+/// this view only: the pager and zoom chip still update live while pinching
+/// or scrolling, and nothing above re-evaluates.
+private struct WorkspaceRail: View {
+    @ObservedObject var controller: CanvasToolController
+    let viewport: PageViewportState
+    let feedsQuestions: Bool
+    let pageCount: Int
+    /// The feed's section position and magnification stand in for the page
+    /// pager while the question feed is on screen.
+    let feedIndex: Int
+    @Binding var feedZoom: CGFloat
+    let availableWidth: CGFloat
+    let onGotoPage: (Int) -> Void
+
+    var body: some View {
+        MarkingToolBar(
+            controller: controller,
+            pageCount: pageCount,
+            visiblePage: feedsQuestions ? feedIndex : viewport.visiblePage,
+            zoomPercent: feedsQuestions ? Int((feedZoom * 100).rounded()) : viewport.zoomPercent,
+            onGotoPage: onGotoPage,
+            onZoomIn: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = min(2.5, feedZoom * 1.25) } } : nil,
+            onZoomOut: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = max(1, feedZoom / 1.25) } } : nil,
+            // Highlights work in both modes now: in the feed, a highlight is
+            // drawn on the student's page under the crop it was drawn in.
+            bookmarksEnabled: true,
+            showsNavigation: true,
+            // The rail may only use the width the drawer leaves it.
+            availableWidth: availableWidth
+        )
+        .frame(maxWidth: availableWidth)
+    }
+}
+

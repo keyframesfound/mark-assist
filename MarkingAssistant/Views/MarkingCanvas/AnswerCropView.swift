@@ -43,6 +43,10 @@ struct AnswerCropView: View {
     let onEditNoteBookmark: (BookmarkRect) -> Void
 
     @State private var dragStarts: [UUID: CGPoint] = [:]
+    /// Where a mark sits while it is being dragged. The model is only written
+    /// when the drag ends: a write per sample re-ran every view observing the
+    /// result — and the whole card's layout with it — at touch rate.
+    @State private var draftAnchors: [UUID: CGPoint] = [:]
 
     private var pageAspect: CGFloat {
         page.height / max(page.width, 1)
@@ -135,7 +139,9 @@ struct AnswerCropView: View {
             pageAspect: pageAspect
         )
         let scoreBoxes = ScoreBox.placements(
-            for: results.map { (questionRef: $0.questionRef, anchorY: $0.anchorY) },
+            // Boxes follow the drag's live anchor, so the mark stays in its
+            // box without touching the model.
+            for: results.map { (questionRef: $0.questionRef, anchorY: Double(anchor(for: $0).y)) },
             band: band,
             margin: margin,
             size: boxSize
@@ -261,8 +267,7 @@ struct AnswerCropView: View {
                         move(result, by: translation, pageWidth: width, pageHeight: pageHeight)
                     },
                     onDragEnded: {
-                        dragStarts[result.id] = nil
-                        onDragCommit()
+                        commitMove(result)
                     },
                     identifierSuffix: "-\(page.submission?.studentName ?? "")"
                 )
@@ -362,11 +367,28 @@ struct AnswerCropView: View {
         guard let start = dragStarts[result.id] else { return }
         let dx = translation.width / max(pageWidth, 1)
         let dy = translation.height / max(pageHeight, 1)
-        result.anchorX = min(max(start.x + Double(dx), 0.03), 0.97)
-        result.anchorY = min(
-            max(start.y + Double(dy), band.top + 0.004),
-            band.bottom - 0.004
+        draftAnchors[result.id] = CGPoint(
+            x: min(max(start.x + dx, 0.03), 0.97),
+            y: min(max(start.y + dy, band.top + 0.004), band.bottom - 0.004)
         )
+    }
+
+    /// The drag is over: write its final anchor exactly once, then report the
+    /// move. A gesture that never moved writes nothing.
+    private func commitMove(_ result: QuestionResult) {
+        if let draft = draftAnchors[result.id] {
+            result.anchorX = Double(draft.x)
+            result.anchorY = Double(draft.y)
+        }
+        draftAnchors[result.id] = nil
+        dragStarts[result.id] = nil
+        onDragCommit()
+    }
+
+    /// Where a mark is drawn: the drag's live anchor while it moves, the
+    /// model's anchor otherwise.
+    private func anchor(for result: QuestionResult) -> CGPoint {
+        draftAnchors[result.id] ?? CGPoint(x: result.anchorX, y: result.anchorY)
     }
 }
 

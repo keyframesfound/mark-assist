@@ -42,6 +42,10 @@ final class MarkingProfile {
     /// JSON-encoded `[ProfileReferenceFile]`.
     var referenceFilesJSON: String = "[]"
 
+    /// Decode cache for `referenceFiles`, keyed on the exact JSON string.
+    @Transient private var cachedReferenceFiles: [ProfileReferenceFile]?
+    @Transient private var cachedReferenceFilesSource: String?
+
     /// Assignments that currently use this profile. Deleting a profile leaves them without one.
     @Relationship(deleteRule: .nullify, inverse: \Assignment.profile)
     var assignments: [Assignment] = []
@@ -53,7 +57,16 @@ final class MarkingProfile {
 
     var referenceFiles: [ProfileReferenceFile] {
         get {
-            (try? JSONDecoder().decode([ProfileReferenceFile].self, from: Data(referenceFilesJSON.utf8))) ?? []
+            if let cached = cachedReferenceFiles, cachedReferenceFilesSource == referenceFilesJSON {
+                return cached
+            }
+            let decoded = (try? JSONDecoder().decode(
+                [ProfileReferenceFile].self,
+                from: Data(referenceFilesJSON.utf8)
+            )) ?? []
+            cachedReferenceFiles = decoded
+            cachedReferenceFilesSource = referenceFilesJSON
+            return decoded
         }
         set {
             referenceFilesJSON = (try? JSONEncoder().encode(newValue))

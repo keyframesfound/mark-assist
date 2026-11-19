@@ -21,6 +21,11 @@ struct BookmarkOverlayView: View {
     var onCommit: () -> Void = {}
 
     @State private var isSelected = false
+    /// The rect as the finger has it, while a drag is in flight. Writing the
+    /// model on every sample invalidated every view that reads the bookmark —
+    /// and with it the whole page's layout — once per touch event, so the
+    /// drag moves a local copy and commits it once on release.
+    @State private var draftRect: CGRect?
 
     private let minSize: CGFloat = 28
 
@@ -45,10 +50,16 @@ struct BookmarkOverlayView: View {
         .animation(MASpring.resolved(.snap, reduceMotion: reduceMotion), value: isSelected)
     }
 
+    /// What the overlay draws: the drag's live rect while it is moving, the
+    /// model's rect otherwise.
+    private var displayRect: CGRect {
+        draftRect ?? bookmark.rect
+    }
+
     private var displaySize: CGSize {
         CGSize(
-            width: max(CGFloat(bookmark.width) * pageWidth, minSize),
-            height: max(CGFloat(bookmark.height) * pageHeight, minSize)
+            width: max(displayRect.width * pageWidth, minSize),
+            height: max(displayRect.height * pageHeight, minSize)
         )
     }
 
@@ -56,8 +67,8 @@ struct BookmarkOverlayView: View {
     /// a below-minimum highlight still sits where its model says it does.
     private var displayOrigin: CGPoint {
         CGPoint(
-            x: CGFloat(bookmark.originX) * pageWidth,
-            y: CGFloat(bookmark.originY) * pageHeight
+            x: displayRect.minX * pageWidth,
+            y: displayRect.minY * pageHeight
         )
     }
 
@@ -73,7 +84,7 @@ struct BookmarkOverlayView: View {
                 BookmarkDragSurface(
                     currentRect: { bookmark.rect },
                     onChanged: { translation, origin in move(from: origin, by: translation) },
-                    onEnded: { onCommit() },
+                    onEnded: { commitDraft() },
                     onTap: {
                         isSelected.toggle()
                         MAHaptic.fire(.light)
@@ -158,7 +169,7 @@ struct BookmarkOverlayView: View {
                 BookmarkDragSurface(
                     currentRect: { bookmark.rect },
                     onChanged: { translation, origin in resize(from: origin, by: translation) },
-                    onEnded: { onCommit() },
+                    onEnded: { commitDraft() },
                     onTap: {}
                 )
                 .contentShape(Circle())
@@ -168,8 +179,10 @@ struct BookmarkOverlayView: View {
 
     // MARK: Drag maths
 
+    /// Movement is kept on the draft — the highlight follows the finger with
+    /// no model write, so nothing else on the page re-lays out mid-drag.
     private func move(from origin: CGRect, by translation: CGSize) {
-        bookmark.rect = normalized(
+        draftRect = normalized(
             CGRect(
                 x: origin.minX + translation.width / max(pageWidth, 1),
                 y: origin.minY + translation.height / max(pageHeight, 1),
@@ -182,7 +195,7 @@ struct BookmarkOverlayView: View {
     private func resize(from origin: CGRect, by translation: CGSize) {
         let minWidth = minSize / max(pageWidth, 1)
         let minHeight = minSize / max(pageHeight, 1)
-        bookmark.rect = normalized(
+        draftRect = normalized(
             CGRect(
                 x: origin.minX,
                 y: origin.minY,
@@ -190,6 +203,16 @@ struct BookmarkOverlayView: View {
                 height: max(origin.height + translation.height / max(pageHeight, 1), minHeight)
             )
         )
+    }
+
+    /// The drag is over: write its final rect exactly once, then hand off to
+    /// the owner's commit. A tap (no draft) just commits whatever is stored.
+    private func commitDraft() {
+        if let draftRect {
+            bookmark.rect = draftRect
+            self.draftRect = nil
+        }
+        onCommit()
     }
 
     /// Keep the whole rect on the page (normalized 0–1 with the min size).
