@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Read-only provider info, Google Drive sign-in, and local storage overview.
 /// The AI provider itself is shared school configuration baked into the app
@@ -7,15 +8,20 @@ struct SettingsView: View {
     @State private var storageSize: String = "…"
     @State private var isSigningIn = false
     @State private var signInError: String?
+    @State private var showScribbleSetup = false
 
     var body: some View {
         Form {
             aiSection
+            pencilSection
             googleSection
             storageSection
             aboutSection
         }
         .navigationTitle("Settings")
+        .fullScreenCover(isPresented: $showScribbleSetup) {
+            AppTutorialView()
+        }
         .drivePrompt(
             isPresented: Binding(
                 get: { signInError != nil },
@@ -121,6 +127,30 @@ struct SettingsView: View {
             Text("Google Drive")
         } footer: {
             Text("Drive sync downloads student PDFs named after each student and writes marked papers back to a Marked folder.")
+        }
+    }
+
+    /// Scribble is a system setting, so this row can only report what the
+    /// app can see — a paired Pencil — and offer the walkthrough. The live
+    /// test inside it is the only thing that proves the switch is on.
+    private var pencilSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                SettingsIcon(system: "pencil.tip", tint: MAColor.primary)
+                Text("Apple Pencil")
+                Spacer()
+                Text(UIScribbleInteraction.isPencilInputExpected ? "Paired" : "Not paired")
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                showScribbleSetup = true
+            } label: {
+                Label("Replay the tutorial", systemImage: "book.pages")
+            }
+        } header: {
+            Text("Guide")
+        } footer: {
+            Text("Five pages on the score box, the reasoning behind a mark, adding work from Drive, the cropping screen, and the Apple Pencil setting that makes handwriting read.")
         }
     }
 

@@ -63,12 +63,18 @@ struct AnswerCropView: View {
             && controller.selectedTool != .eraser
     }
 
-    /// A tap target is only needed when no Scribble field covers the box.
-    /// The eraser is deliberately excluded: its strokes belong to the page,
-    /// including a score already written in a box.
+    /// A tap target is only needed when the box is not a writing surface.
+    ///
+    /// It used to also mount whenever Scribble was unavailable, on the theory
+    /// that no field would be there to take the tap. That made the box dead on
+    /// a device without Scribble: with a pen in hand there is no field *and*
+    /// no canvas under the target, so every pencil stroke was swallowed by the
+    /// tap gesture — no ink, and a tap opened the reasoning drawer instead.
+    /// With a pen in hand the box belongs to the ink, whether that ink is read
+    /// by Scribble or by the stroke reader.
     private var showsScoreBoxTaps: Bool {
         guard controller.selectedTool != .eraser else { return false }
-        return !scoreBoxesInteractive || !ScoreScribbleBox.isScribbleAvailable
+        return !scoreBoxesInteractive
     }
 
     /// Right margin when the page's lines leave room for a box there, left
@@ -388,7 +394,7 @@ private struct CropImageView: View {
                 Rectangle()
                     .fill(MAColor.surfaceContainer)
                     .overlay {
-                        ProgressView().controlSize(.small)
+                        InkSettleDots(color: MAColor.primary, size: 6)
                     }
             }
         }

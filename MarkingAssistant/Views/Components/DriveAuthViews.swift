@@ -11,8 +11,10 @@ struct GoogleSignInButton: View {
             HStack(spacing: 10) {
                 ZStack {
                     if isLoading {
-                        ProgressView()
-                            .tint(MAColor.onPrimary)
+                        // 3 × 4pt dots + 2 × 2pt gaps = 16pt, inside the 18pt
+                        // slot the icon occupies — the dots must not spill
+                        // into the label's gap.
+                        InkSettleDots(color: MAColor.onPrimary, size: 4, spacing: 2)
                     } else {
                         Image(systemName: systemImage)
                             .font(.system(size: 16, weight: .semibold))

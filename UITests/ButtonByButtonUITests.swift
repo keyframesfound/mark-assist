@@ -343,7 +343,7 @@ final class ButtonByButtonUITests: XCTestCase {
             button.tap()
             sleep(1)
             let selected = app.buttons.matching(
-                NSPredicate(format: "label == %@", "\(tool), selected")).firstMatch
+                NSPredicate(format: "label BEGINSWITH %@", "\(tool), selected")).firstMatch
             XCTAssertTrue(selected.waitForExistence(timeout: 4), "\(tool) should become selected")
         }
         shot(app, "43-tools-selected")

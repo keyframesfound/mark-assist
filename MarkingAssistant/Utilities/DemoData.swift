@@ -572,3 +572,123 @@ enum DemoData {
         }
     }
 }
+
+// MARK: - Sample paper (shipping path)
+
+/// A sample paper a new teacher can import without a Google account.
+///
+/// The launch-argument seeders above exist for tests and vanish from a
+/// shipping build; this is the same content wired to a button. It builds one
+/// class, one assignment, the blank paper and marking scheme, and one student
+/// — rasterised and OCR'd — so every screen the tutorial describes has
+/// something real in it. Idempotent: calling it twice re-uses the class.
+extension DemoData {
+    static let sampleFolderName = "Sample class"
+    /// The throwaway class belongs to the tutorial, so it is identified by the
+    /// UUID we wrote when we made it — never by its display name. A teacher is
+    /// free to have a class called "Sample class"; a launch-time purge keyed on
+    /// that string would delete their term's work.
+    static let sampleFolderDefaultsKey = "tutorialSampleFolderID"
+
+    private static func storedSample(in context: ModelContext) -> ClassFolder? {
+        guard let raw = UserDefaults.standard.string(forKey: sampleFolderDefaultsKey),
+              let id = UUID(uuidString: raw) else { return nil }
+        let fetch = FetchDescriptor<ClassFolder>(predicate: #Predicate { $0.id == id })
+        return try? context.fetch(fetch).first
+    }
+
+    /// Deletes the tutorial's own class, if it is still around. Safe to call on
+    /// every launch: a clean finish removes it, and this catches the run that
+    /// was force-quit on page two.
+    @MainActor
+    static func discardSamplePaper(in context: ModelContext) {
+        guard let folder = storedSample(in: context) else {
+            UserDefaults.standard.removeObject(forKey: sampleFolderDefaultsKey)
+            return
+        }
+        for assignment in folder.assignments {
+            FileStorageManager.shared.removeAssignment(assignment.id)
+            context.delete(assignment)
+        }
+        context.delete(folder)
+        try? context.save()
+        UserDefaults.standard.removeObject(forKey: sampleFolderDefaultsKey)
+    }
+
+    @MainActor
+    static func makeSamplePaper(
+        in context: ModelContext,
+        performOCR: Bool = true
+    ) async -> ClassFolder? {
+        // Reuse only the exact class we made last time, never a lookalike.
+        if let existing = storedSample(in: context) { return existing }
+
+        let bundle = Bundle.main
+        guard let blankURL = bundle.url(forResource: "SampleBlankPaper", withExtension: "pdf"),
+              let schemeURL = bundle.url(forResource: "SampleMarkingScheme", withExtension: "pdf"),
+              let studentURL = bundle.url(forResource: "Chan Tai Man", withExtension: "pdf")
+        else { return nil }
+
+        let folder = ClassFolder(name: sampleFolderName, colorHex: "0288D1", sortOrder: -1)
+        context.insert(folder)
+        UserDefaults.standard.set(folder.id.uuidString, forKey: sampleFolderDefaultsKey)
+
+        let assignment = Assignment(title: "Sample paper — try marking", maxTotal: 10)
+        assignment.classFolder = folder
+        assignment.schemeStatus = .ready
+        folder.assignments.append(assignment)
+        context.insert(assignment)
+        try? context.save()
+
+        // Master documents first: the rubric, the blank paper and the crops
+        // are all read off these two, exactly as the Drive wizard would.
+        _ = try? await AssignmentDocumentLoader.importMasterDoc(
+            from: blankURL, kind: .blankPaper, assignment: assignment
+        )
+        _ = try? await AssignmentDocumentLoader.importMasterDoc(
+            from: schemeURL, kind: .scheme, assignment: assignment
+        )
+
+        let submission = Submission(
+            studentName: "Chan Tai Man",
+            originalFilename: "Chan Tai Man.pdf",
+            localPdfRelativePath: "",
+            status: .queued
+        )
+        submission.assignment = assignment
+        assignment.submissions.append(submission)
+
+        let submissionDir = FileStorageManager.shared.assignmentDirectory(assignment.id)
+            .appendingPathComponent("submissions/\(submission.id.uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: submissionDir, withIntermediateDirectories: true)
+        let destination = submissionDir.appendingPathComponent("original.pdf")
+        try? FileManager.default.copyItem(at: studentURL, to: destination)
+        submission.localPdfRelativePath =
+            "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/original.pdf"
+
+        let images = (try? PDFProcessingService.shared.rasterizePages(of: destination)) ?? []
+        for (index, image) in images.enumerated() {
+            let relative = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
+            try? PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+            let page = SubmissionPage(
+                pageIndex: index,
+                imageRelativePath: relative,
+                width: Double(image.size.width),
+                height: Double(image.size.height)
+            )
+            page.submission = submission
+            submission.pages.append(page)
+        }
+
+        // OCR is only for the queued paper a real import would produce. The
+        // tutorial rehearses cropping, so it skips it — seconds saved for a
+        // teacher who is still reading page one.
+        if performOCR {
+            let ocrResults = (try? await LocalOCRService.shared.recognizePages(images)) ?? []
+            try? LocalOCRService.shared.save(ocrResults, directory: submissionDir)
+        }
+
+        try? context.save()
+        return folder
+    }
+}

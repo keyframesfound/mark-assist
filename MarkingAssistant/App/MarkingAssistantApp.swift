@@ -8,6 +8,15 @@ struct MarkingAssistantApp: App {
     /// Sidebar profile switcher state — owned here so it survives section
     /// changes and is injected before any sheet needs it.
     @StateObject private var activeProfile = ActiveProfileStore()
+    /// Held until the first store read finishes, so the tick is seen drawing
+    /// rather than popping out mid-stroke.
+    @State private var launchDone = false
+
+    /// UI tests tap by identifier, and a full-bleed plate would swallow the
+    /// first taps. They skip the plate; the suite stays deterministic.
+    private var showsLaunchPlate: Bool {
+        !ProcessInfo.processInfo.arguments.contains("-uiTesting")
+    }
 
     init() {
         // UI tests that need a clean slate pass `-resetStore`: each test then
@@ -48,22 +57,58 @@ struct MarkingAssistantApp: App {
 
     var body: some Scene {
         WindowGroup {
-            LibrarySplitView()
-                // Keyboards only ever appear inside sheets; the main shell
-                // must not lift off the screen bottom when one shows.
-                .ignoresSafeArea(.keyboard)
-                .modelContainer(container)
-                .environmentObject(activeProfile)
-                // The 2026-11 design guidelines define a light-only warm-paper
-                // theme — lock the appearance so every token renders as specced.
-                .preferredColorScheme(.light)
-                .onOpenURL { url in
-                    _ = AuthService.shared.handleOpenURL(url)
+            ZStack {
+                LibrarySplitView()
+                    // Keyboards only ever appear inside sheets; the main shell
+                    // must not lift off the screen bottom when one shows.
+                    .ignoresSafeArea(.keyboard)
+                    .modelContainer(container)
+                    .environmentObject(activeProfile)
+                    // The plate is opaque, so the shell behind it must be
+                    // invisible to VoiceOver too — otherwise a swipe walks
+                    // straight into the empty library it exists to hide.
+                    .accessibilityHidden(!launchDone)
+                    .onOpenURL { url in
+                        _ = AuthService.shared.handleOpenURL(url)
+                    }
+                    .task {
+                        // The plate is the first frame: it replaces the blank
+                        // window before SwiftUI draws, and holds long enough
+                        // for the mark to finish drawing. It is not hiding a
+                        // long read — the demo seeders are no-ops in
+                        // production — so the floor is the length of the
+                        // sequence — the mark draws over 400 ms, then the
+                        // lockup holds — never padding on top of real work.
+                        let started = ContinuousClock.now
+                        // A tutorial that was force-quit on page two leaves its
+                        // throwaway class behind; this is the only place that
+                        // can catch it, because the tutorial's own cleanup only
+                        // runs on a clean dismissal.
+                        DemoData.discardSamplePaper(in: container.mainContext)
+                        DemoData.seedIfNeeded(container)
+                        let floor: Duration = showsLaunchPlate ? .milliseconds(680) : .zero
+                        let elapsed = ContinuousClock.now - started
+                        if elapsed < floor {
+                            try? await Task.sleep(for: floor - elapsed)
+                        }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            launchDone = true
+                        }
+                        // Sample docs rasterise and OCR, which can run for
+                        // seconds. That work belongs behind the live shelf,
+                        // never behind the launch plate.
+                        await DemoData.loadSampleDocsIfNeeded(container)
+                    }
+
+                if !launchDone && showsLaunchPlate {
+                    LaunchPlate()
+                        .transition(.opacity)
+                        .zIndex(1)
                 }
-                .task {
-                    DemoData.seedIfNeeded(container)
-                    await DemoData.loadSampleDocsIfNeeded(container)
-                }
+            }
+            // The 2026-11 design guidelines define a light-only warm-paper
+            // theme — lock the appearance so every token renders as specced.
+            .preferredColorScheme(.light)
         }
     }
 }

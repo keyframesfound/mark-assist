@@ -29,7 +29,6 @@ struct DecisionRequest: Identifiable {
 struct MarkingWorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
-    @EnvironmentObject private var shell: LibraryShellModel
 
     let assignment: Assignment
     let startSubmission: Submission
@@ -68,9 +67,6 @@ struct MarkingWorkspaceView: View {
     /// Feed magnification: the answer crops and their marks grow, the rest of
     /// the feed keeps its own scroll.
     @State private var feedZoom: CGFloat = 1
-    /// The workspace collapses the sidebar for full paper width (Goodnotes
-    /// behaviour) and restores it on the way back.
-    @State private var sidebarWasVisible = false
     /// Bumped whenever bookmarks change — relationship-array mutations don't
     /// reliably invalidate Observation, so the re-host is driven explicitly.
     @State private var bookmarkEpoch = 0
@@ -291,12 +287,6 @@ struct MarkingWorkspaceView: View {
                 feedRef = feedRef ?? sortedSpecs.first?.questionRef
             }
             if !feedsQuestions { reanchorCurrent() }
-            if shell.sidebarVisible {
-                // Collapse instantly — the paper must lay out once, at its
-                // final width, instead of rescaling halfway through the push.
-                shell.sidebarVisible = false
-                sidebarWasVisible = true
-            }
             if let focusPage {
                 // Land on the bookmarked page once the scroller has laid out.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -306,10 +296,6 @@ struct MarkingWorkspaceView: View {
         }
         .onDisappear {
             MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
-            if sidebarWasVisible {
-                shell.sidebarVisible = true
-                sidebarWasVisible = false
-            }
         }
     }
 
@@ -898,14 +884,30 @@ struct MarkingWorkspaceView: View {
     /// moves any mark that the model's answer box says is in the wrong place.
     private func refineAnchorsWithRegions(for submission: Submission, refs: [String]) async {
         guard !refs.isEmpty, !submission.results.isEmpty else { return }
+        // On-worksheet papers share one printed layout, so answer boxes are
+        // detected once per assignment page. Separate answer sheets have
+        // per-student geometry and keep the per-page cache.
+        let shared = assignment.layoutMode == .onWorksheet
+        let assignmentID = assignment.id
         var byPage: [Int: [String: QuestionRegion]] = [:]
         for page in submission.pages {
-            if let regions = await PageRegionStore.shared.regions(
-                pageID: page.id,
-                pageIndex: page.pageIndex,
-                imageRelativePath: page.imageRelativePath,
-                refs: refs
-            ) {
+            let regions: [String: QuestionRegion]?
+            if shared {
+                regions = await PageRegionStore.shared.assignmentRegions(
+                    assignmentID: assignmentID,
+                    pageIndex: page.pageIndex,
+                    imageRelativePath: page.imageRelativePath,
+                    refs: refs
+                )
+            } else {
+                regions = await PageRegionStore.shared.regions(
+                    pageID: page.id,
+                    pageIndex: page.pageIndex,
+                    imageRelativePath: page.imageRelativePath,
+                    refs: refs
+                )
+            }
+            if let regions {
                 byPage[page.pageIndex] = regions
             }
         }

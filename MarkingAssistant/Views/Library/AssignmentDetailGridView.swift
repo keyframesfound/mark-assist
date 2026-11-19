@@ -8,6 +8,22 @@ extension Notification.Name {
     static let assignmentWillBeDeleted = Notification.Name("AssignmentWillBeDeleted")
 }
 
+/// A full-screen marking canvas waiting to be presented.
+///
+/// The workspace is a cover, not a navigation push. Pushing it inside the
+/// library split view removed the sidebar from the HStack mid-transition, so
+/// the paper laid out once at the narrow width and rescaled when the column
+/// widened (the blank canvas that "moved itself" on open), and the sidebar
+/// only came back after the pop animation had already finished (the panel
+/// appearing suddenly on exit). A cover leaves the library — sidebar and all —
+/// exactly as it was underneath.
+struct WorkspaceLaunch: Identifiable {
+    let id = UUID()
+    let submission: Submission
+    var focusPage: Int?
+    var entry: WorkspaceEntry
+}
+
 /// Assignment detail: marking control + Drive refresh, master documents,
 /// review bookmarks, and the student submission grid. The paper-pipeline
 /// stages (import → rubric → marking) surface through the queue monitor.
@@ -43,6 +59,8 @@ struct AssignmentDetailGridView: View {
     @State private var autoAdvanceStarted = false
     @State private var shareItems: [Any]?
     @State private var isExporting = false
+    /// The paper the teacher tapped. Set → the marking canvas covers the window.
+    @State private var workspaceLaunch: WorkspaceLaunch?
     /// Bumped on bookmark store changes — relationship-array mutations from
     /// the workspace don't invalidate this view's Observation, so the Review
     /// Bookmarks list (and card count capsules) would otherwise go stale.
@@ -93,6 +111,24 @@ struct AssignmentDetailGridView: View {
                 leaving = true
             }
         }
+        .fullScreenCover(item: $workspaceLaunch) { launch in
+            WorkspaceCover(assignment: assignment, launch: launch)
+        }
+    }
+
+    /// One way into the canvas: the cover does the presenting, so every entry
+    /// point behaves the same and the library never reflows.
+    private func openWorkspace(
+        _ submission: Submission,
+        entry: WorkspaceEntry,
+        focusPage: Int? = nil
+    ) {
+        MAHaptic.fire(.light)
+        workspaceLaunch = WorkspaceLaunch(
+            submission: submission,
+            focusPage: focusPage,
+            entry: entry
+        )
     }
 
     private var content: some View {
@@ -252,10 +288,17 @@ struct AssignmentDetailGridView: View {
             if let (done, total) = progressValue, total > 0 {
                 progressBar(done: done, total: total)
             } else if isPreparing {
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(MAColor.secondaryFixed)
-                    .accessibilityLabel("Preparing the assignment")
+                // Unmeasurable work: a rule with a segment travelling along it,
+                // never a bar that pretends to know how far along it is.
+                Group {
+                    RuleSweep(
+                        color: MAColor.onPrimary.opacity(0.9),
+                        trackColor: MAColor.onPrimary.opacity(0.18),
+                        thickness: 2
+                    )
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Preparing the assignment")
             } else if let syncSummary {
                 Text(syncSummary)
                     .font(.maCaption)
@@ -440,9 +483,7 @@ struct AssignmentDetailGridView: View {
             // itself the moment the papers are in. Nothing here for the
             // teacher to press, and nothing to press twice.
             HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(MAColor.onPrimaryContainer)
+                InkSettleDots(color: MAColor.onPrimaryContainer, size: 5)
                 Text(preparingLabel)
                     .font(.maLabelMD)
                     .lineLimit(1)
@@ -624,8 +665,7 @@ struct AssignmentDetailGridView: View {
             Task { await runRefresh() }
         } label: {
             if isSyncing {
-                ProgressView()
-                    .controlSize(.small)
+                InkSettleDots(color: MAColor.primary, size: 5)
             } else {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 15, weight: .semibold))
@@ -822,12 +862,8 @@ struct AssignmentDetailGridView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
-                        NavigationLink {
-                            MarkingWorkspaceView(
-                                assignment: assignment,
-                                startSubmission: first,
-                                entry: .wholePaper
-                            )
+                        Button {
+                            openWorkspace(first, entry: .wholePaper)
                         } label: {
                             fullPaperEntryCard
                         }
@@ -835,10 +871,9 @@ struct AssignmentDetailGridView: View {
                         .accessibilityIdentifier("entry-fullPaper")
 
                         ForEach(markingEntries) { entry in
-                            NavigationLink {
-                                MarkingWorkspaceView(
-                                    assignment: assignment,
-                                    startSubmission: first,
+                            Button {
+                                openWorkspace(
+                                    first,
                                     entry: .questionFeed(
                                         questionRef: entry.refs.first ?? entry.label
                                     )
@@ -965,12 +1000,11 @@ struct AssignmentDetailGridView: View {
     }
 
     private func bookmarkRow(_ row: (submission: Submission, bookmark: BookmarkRect)) -> some View {
-        NavigationLink {
-            MarkingWorkspaceView(
-                assignment: assignment,
-                startSubmission: row.submission,
-                focusPage: row.bookmark.pageIndex,
-                entry: .wholePaper
+        Button {
+            openWorkspace(
+                row.submission,
+                entry: .wholePaper,
+                focusPage: row.bookmark.pageIndex
             )
         } label: {
             HStack(spacing: 12) {
@@ -1093,12 +1127,8 @@ struct AssignmentDetailGridView: View {
                 spacing: 24
             ) {
                 ForEach(filteredSubmissions) { submission in
-                    NavigationLink {
-                        MarkingWorkspaceView(
-                            assignment: assignment,
-                            startSubmission: submission,
-                            entry: .wholePaper
-                        )
+                    Button {
+                        openWorkspace(submission, entry: .wholePaper)
                     } label: {
                         SubmissionCard(submission: submission)
                     }
@@ -1411,5 +1441,42 @@ struct SubmissionCard: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Marking workspace cover
+
+/// The marking canvas, presented full screen over the library.
+///
+/// It keeps its own navigation stack so the compact top bar (student switcher,
+/// review pill, reference toggle) is unchanged; only the back chevron is ours,
+/// because a cover has no stack to pop.
+private struct WorkspaceCover: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let assignment: Assignment
+    let launch: WorkspaceLaunch
+
+    var body: some View {
+        NavigationStack {
+            MarkingWorkspaceView(
+                assignment: assignment,
+                startSubmission: launch.submission,
+                focusPage: launch.focusPage,
+                entry: launch.entry
+            )
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.body.weight(.semibold))
+                    }
+                    .accessibilityLabel("Back")
+                    .accessibilityIdentifier("workspaceBack")
+                }
+            }
+        }
     }
 }

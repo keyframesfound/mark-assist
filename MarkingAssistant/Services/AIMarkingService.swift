@@ -256,11 +256,13 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         \(rubricJSON)
         """
 
+        // The page image carries everything the marker needs; the OCR
+        // coordinate map is a legacy text-only fallback that duplicates it.
+        // Anchors are repaired on-device and refined by the vision boxes, so
+        // dropping it here removes duplicate input without losing placement.
         let studentPayload = """
         STUDENT: \(studentName)
         LAYOUT MODE: \(layoutMode) — \(layoutMode == "on_worksheet" ? "students wrote answers on the worksheet itself" : "students used separate answer sheets").
-        STUDENT PAGE OCR COORDINATE MAP:
-        \(MarkingPayload.ocrMap(for: studentPages))
 
         Mark every rubric question against the student's work.
         """

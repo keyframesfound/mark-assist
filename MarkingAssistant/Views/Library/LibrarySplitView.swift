@@ -100,6 +100,12 @@ struct LibrarySplitView: View {
     /// The selected pill glides between sidebar rows.
     @Namespace private var sidebarPill
 
+    /// Scribble is a system setting the app cannot turn on for anyone. The
+    /// first launch explains it once, and the live test on its last page is
+    /// what actually tells the teacher whether it is on.
+    @AppStorage("tutorialSeen") private var tutorialSeen = false
+    @State private var showScribbleSetup = false
+
     var body: some View {
         HStack(spacing: 14) {
             if shell.sidebarVisible {
@@ -117,6 +123,21 @@ struct LibrarySplitView: View {
         // toggles wrap themselves in `withAnimation` instead.
         .sheet(isPresented: $newClassPresented) {
             NewClassSheet()
+        }
+        // Full screen, not a form sheet: the pages carry figures that a
+        // centred iPad sheet clips.
+        .fullScreenCover(isPresented: $showScribbleSetup) {
+            AppTutorialView()
+        }
+        .task {
+            // After the launch plate, never over it — and never in a UI test,
+            // where a sheet arriving on its own would eat the first tap.
+            guard !tutorialSeen,
+                  !ProcessInfo.processInfo.arguments.contains("-uiTesting")
+            else { return }
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !tutorialSeen else { return }
+            showScribbleSetup = true
         }
         // A native alert, not a hand-rolled card: it is queued behind the menu
         // that raised it, so it fades in cleanly instead of inheriting the

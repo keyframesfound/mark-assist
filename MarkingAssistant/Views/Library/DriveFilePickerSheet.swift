@@ -77,11 +77,11 @@ struct DriveFilePickerSheet: View {
         List {
             Section {
                 if isLoading {
-                    HStack {
-                        ProgressView()
-                        Text("Loading files…")
-                            .foregroundStyle(.secondary)
-                    }
+                    // Same silhouette as the rows that replace it, so the list
+                    // keeps its height instead of jumping when files arrive.
+                    RuledPageSkeleton(rows: 5, label: "Loading files")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .loadingGate()
                 } else if entries.isEmpty {
                     ContentUnavailableView(
                         "No PDFs here",

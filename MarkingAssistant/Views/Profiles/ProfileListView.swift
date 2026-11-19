@@ -169,7 +169,7 @@ struct MarkingProfileEditorView: View {
                 } label: {
                     HStack(spacing: 8) {
                         if isAnalysingReferences {
-                            ProgressView().controlSize(.small)
+                            InkSettleDots(color: MAColor.primary, size: 5)
                         } else {
                             Image(systemName: "sparkles")
                         }

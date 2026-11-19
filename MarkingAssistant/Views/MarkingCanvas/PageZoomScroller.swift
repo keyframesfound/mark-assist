@@ -151,12 +151,10 @@ final class PageScrollContainerVC: UIViewController {
     private var lastReportedPage = -1
     private var lastReportedZoom = -1
     /// The hosted stack is invisible until its first correct layout, so the
-    /// paper never flashes at the wrong size/offset while opening.
+    /// paper never flashes at the wrong size/offset while opening. The
+    /// workspace itself is a cover at its final width now, so the first
+    /// layout is the only one — reveal on it.
     private var hasRevealedContent = false
-    /// Reveal is debounced: the sidebar collapse (or a rotation) changes the
-    /// viewport a beat after the first layout, and revealing in between makes
-    /// the pages visibly rescale and re-centre.
-    private var revealWorkItem: DispatchWorkItem?
 
     override func loadView() {
         scrollView = UIScrollView()
@@ -263,9 +261,9 @@ final class PageScrollContainerVC: UIViewController {
         reportState()
 
         // Reveal only after the frame, content size and centering insets are
-        // all in place — and only once the width has stopped changing, so the
-        // paper never rescales on screen while opening.
-        scheduleRevealIfNeeded()
+        // all in place — and in the same layout pass, so the paper is already
+        // on the page when the workspace appears.
+        revealContentIfNeeded()
     }
 
     /// Height of the page stack at a given width, from the page aspect ratios
@@ -283,25 +281,12 @@ final class PageScrollContainerVC: UIViewController {
         return CGSize(width: width, height: height.rounded(.up))
     }
 
-    /// Debounced first paint: every layout pass pushes the reveal out, so the
-    /// pages appear once, already at their final size.
-    private func scheduleRevealIfNeeded() {
-        guard !hasRevealedContent else { return }
-        revealWorkItem?.cancel()
-        let item = DispatchWorkItem { [weak self] in
-            self?.revealContent()
-        }
-        revealWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: item)
-    }
-
-    private func revealContent() {
+    /// First paint only — the paper arrives composed with the workspace
+    /// instead of popping in after an empty canvas.
+    private func revealContentIfNeeded() {
         guard !hasRevealedContent, let hosting else { return }
         hasRevealedContent = true
-        revealWorkItem?.cancel()
-        UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut]) {
-            hosting.view.alpha = 1
-        }
+        hosting.view.alpha = 1
     }
 
     /// Keep the zoomed content centered over any empty space.

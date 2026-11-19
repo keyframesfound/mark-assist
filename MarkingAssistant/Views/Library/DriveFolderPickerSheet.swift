@@ -112,11 +112,11 @@ struct DriveFolderPickerSheet: View {
 
             Section {
                 if isLoading {
-                    HStack {
-                        ProgressView()
-                        Text("Loading folders…")
-                            .foregroundStyle(.secondary)
-                    }
+                    // Same silhouette as the rows that replace it, so the list
+                    // keeps its height instead of jumping when folders arrive.
+                    RuledPageSkeleton(rows: 5, label: "Loading folders")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .loadingGate()
                 } else if folders.isEmpty && pdfs.isEmpty {
                     ContentUnavailableView(
                         "Nothing here",
