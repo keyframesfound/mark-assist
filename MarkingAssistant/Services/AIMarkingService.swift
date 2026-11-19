@@ -256,13 +256,11 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         \(rubricJSON)
         """
 
-        // The page image carries everything the marker needs; the OCR
-        // coordinate map is a legacy text-only fallback that duplicates it.
-        // Anchors are repaired on-device and refined by the vision boxes, so
-        // dropping it here removes duplicate input without losing placement.
         let studentPayload = """
         STUDENT: \(studentName)
         LAYOUT MODE: \(layoutMode) — \(layoutMode == "on_worksheet" ? "students wrote answers on the worksheet itself" : "students used separate answer sheets").
+        STUDENT PAGE OCR COORDINATE MAP:
+        \(MarkingPayload.ocrMap(for: studentPages))
 
         Mark every rubric question against the student's work.
         """
@@ -457,16 +455,8 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 maxTokens: maxTokens,
                 attempts: attempts
             )
-        } catch ProviderError.imageRejected where Self.describesPagesInText(user) {
+        } catch ProviderError.imageRejected {
             // Text-only retry: same payload without images (plan §5.2).
-            //
-            // Only when the prompt still carries the page in text. The marking
-            // prompt no longer duplicates its page as an OCR coordinate map, so
-            // its images are its only account of the student's work — retrying
-            // it without them asks the model to mark a page it cannot see, and
-            // it answers anyway: plausible wrong marks instead of a failed
-            // paper. Every 400 lands here, not just "this model has no vision",
-            // so the guard is on the payload, not on the provider.
             return try await perform(
                 system: system,
                 cachedPrefix: cachedPrefix,
@@ -476,16 +466,6 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 attempts: attempts
             )
         }
-    }
-
-    /// Whether a prompt still describes its pages in text — the only thing that
-    /// makes a text-only retry honest.
-    ///
-    /// Rubric extraction and region detection include the Apple Vision
-    /// coordinate map, so they survive the loss of their images. The marking
-    /// prompt does not, and must fail instead of guessing.
-    static func describesPagesInText(_ user: String) -> Bool {
-        user.range(of: "ocr coordinate map", options: .caseInsensitive) != nil
     }
 
     private func perform(

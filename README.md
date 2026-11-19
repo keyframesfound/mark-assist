@@ -164,9 +164,7 @@ enum SchoolAIProvider {
 
 Any OpenAI-compatible endpoint works. Pages are sent as base64 JPEG images **plus** the
 Apple Vision OCR coordinate map, so text-only models still work; HTTP 400 image rejection
-retries text-only — but only for the requests whose prompt still carries the page as text
-(rubric extraction, region detection). The marking prompt's images are its only account of
-the student's work, so it fails loudly instead of marking a page it cannot see.
+automatically retries text-only.
 
 > Since the key ships inside the app binary, prefer a provider/budget that can be rotated,
 > and avoid distributing the build outside the school.
