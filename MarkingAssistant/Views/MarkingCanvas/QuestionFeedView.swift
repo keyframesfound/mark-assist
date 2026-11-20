@@ -33,7 +33,6 @@ struct QuestionFeedView: View {
     let onMarkMoved: (Submission) -> Void
     /// Fresh ink in a crop — saved and re-exported on the paper's slow clock.
     var onInkChanged: (Submission) -> Void = { _ in }
-    let onRequestDecision: (QuestionResult, CGRect) -> Void
     /// A score box was tapped — open this mark's reasoning in the sidebar.
     var onShowReasoning: (QuestionResult) -> Void = { _ in }
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
@@ -103,7 +102,11 @@ struct QuestionFeedView: View {
     private func scroll(_ sections: [FeedSection], decisions: [String: Int]) -> some View {
         ScrollViewReader { proxy in
             List {
-                ForEach(sections) { section in
+                // One question at a time. The teacher moves between sections
+                // with the toolbar's Prev/Next and the chip rail; there is no
+                // continuous scroll across the whole class any more, so only
+                // this section's cards exist and only this section is prepared.
+                ForEach(currentSection.map { [$0] } ?? []) { section in
                     Section {
                         ForEach(students) { student in
                             card(for: student, section: section)
@@ -138,9 +141,6 @@ struct QuestionFeedView: View {
                     listFrame = frame
                     reanchorIfWidthChanged(frame.width, proxy)
                 }
-            }
-            .onPreferenceChange(SectionOffsetKey.self) { offsets in
-                updateCurrentSection(from: offsets, sections: sections)
             }
             .onPreferenceChange(CardFrameKey.self) { frames in
                 cardFrames.publish(frames)
@@ -237,14 +237,6 @@ struct QuestionFeedView: View {
                 .fill(MAColor.hairline)
                 .frame(height: 0.5)
         }
-        .background {
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: SectionOffsetKey.self,
-                    value: [section.id: proxy.frame(in: .named(Self.feedSpace)).minY]
-                )
-            }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("questionSection-\(section.refs.first ?? section.label)")
     }
@@ -254,14 +246,14 @@ struct QuestionFeedView: View {
     /// Only a header sitting at the top of the viewport counts: a header far
     /// above reports a large negative offset and must not pull the feed back
     /// to an earlier question while the lazy stack rebuilds.
-    private func updateCurrentSection(from offsets: [String: CGFloat], sections: [FeedSection]) {
-        let pinned = offsets.filter { abs($0.value) <= 10 }
-        guard !pinned.isEmpty else { return }
-        let resolved = sections
-            .last { pinned[$0.id] != nil }?
-            .refs.first ?? sections.first?.refs.first
-        guard let resolved, resolved != currentRef else { return }
-        currentRef = resolved
+    /// The section on screen: the one whose refs contain the current ref.
+    private var currentSection: FeedSection? {
+        let all = sections
+        guard !all.isEmpty else { return nil }
+        guard let ref = currentRef,
+              let match = all.first(where: { $0.refs.contains(ref) })
+        else { return all.first }
+        return match
     }
 
     // MARK: Chip rail
@@ -354,8 +346,6 @@ struct QuestionFeedView: View {
                     section: section
                 )
             },
-            onStateChange: { onStateChange(student) },
-            onRequestDecision: onRequestDecision,
             onShowReasoning: onShowReasoning,
             onDragCommit: { onMarkMoved(student) },
             onCreateBookmark: { pageIndex, rect in
@@ -706,21 +696,28 @@ struct QuestionFeedView: View {
         }
     }
 
+    /// Re-prepare whenever the class or the question on screen changes. The
+    /// section is part of the key: paging to the next question prepares that
+    /// question only.
     private var prepareKey: String {
-        "\(students.count)|\(specs.map(\.questionRef).joined(separator: ","))"
+        let refs = currentSection?.refs ?? specs.map(\.questionRef)
+        return "\(students.count)|\(refs.joined(separator: ","))"
     }
 
     /// Frames the feed in two passes: OCR immediately, then the vision boxes
     /// as they arrive. The first pass is what the teacher sees on open; the
     /// second sharpens every crop without blocking the screen.
     private func prepareFeed() async {
-        let refs = specs.map(\.questionRef)
+        // Only the question on screen. Preparing the whole class here is what
+        // made opening the feed — and every Prev/Next — read every page of
+        // every paper before it could respond.
+        let refs = currentSection?.refs ?? specs.map(\.questionRef)
         let cached = await loadRegions(refs: refs, onlyCached: true)
-        await prepareBands(regions: cached)
+        await prepareBands(regions: cached, refs: refs)
 
         let complete = await loadRegions(refs: refs, onlyCached: false)
         guard complete != cached else { return }
-        await prepareBands(regions: complete)
+        await prepareBands(regions: complete, refs: refs)
     }
 
     /// Cached boxes for every page, or — on the second pass — a bounded
@@ -732,9 +729,16 @@ struct QuestionFeedView: View {
         var result: [String: [String: QuestionRegion]] = [:]
         var pending: [(key: String, pageID: UUID, pageIndex: Int, image: String)] = []
 
+        // One page per ref, not every page of every paper: the section on
+        // screen needs the pages its questions are printed on and nothing else.
+        var seen = Set<String>()
         for student in students {
-            for page in student.pages {
+            for ref in refs {
+                guard let spec = specs.first(where: { $0.questionRef == ref }),
+                      let page = page(for: student, spec: spec)
+                else { continue }
                 let key = pageKey(student, page.pageIndex)
+                guard seen.insert(key).inserted else { continue }
                 if let regions = await PageRegionStore.shared.cachedRegions(
                     pageID: page.id,
                     refs: refs
@@ -789,8 +793,14 @@ struct QuestionFeedView: View {
     /// instead of a crop framed around a guessed spot. When the vision pass
     /// has boxes for the page, those take precedence.
     private func prepareBands(
-        regions: [String: [String: QuestionRegion]]
+        regions: [String: [String: QuestionRegion]],
+        refs: [String]
     ) async {
+        // The section's rows only. Everything below — anchors, OCR blocks,
+        // reference positions, bands — used to run for the whole taxonomy.
+        let sectionSpecs = specs
+            .filter { refs.contains($0.questionRef) }
+            .sorted { $0.sortOrder < $1.sortOrder }
         for student in students {
             AnchorPlacementService.repairAnchors(for: student)
             var byPage: [Int: [String: QuestionRegion]] = [:]
@@ -804,13 +814,18 @@ struct QuestionFeedView: View {
             }
         }
 
-        // One OCR read per page, shared by every question printed on it.
+        // One OCR read per page this section needs, shared by every question
+        // printed on it.
         var blocksByPage: [String: [OCRTextBlock]] = [:]
+        var neededPages: [String: SubmissionPage] = [:]
         for student in students {
-            for page in student.pages {
-                let key = pageKey(student, page.pageIndex)
-                blocksByPage[key] = await PageOCRStore.shared.blocks(for: page)
+            for spec in sectionSpecs {
+                guard let page = page(for: student, spec: spec) else { continue }
+                neededPages[pageKey(student, page.pageIndex)] = page
             }
+        }
+        for (key, page) in neededPages {
+            blocksByPage[key] = await PageOCRStore.shared.blocks(for: page)
         }
         func blocks(_ student: Submission, _ spec: QuestionSpec) -> [OCRTextBlock] {
             guard let page = page(for: student, spec: spec) else { return [] }
@@ -825,7 +840,7 @@ struct QuestionFeedView: View {
         // paper against them.
         var referenceAnchor: [String: Double] = [:]
         var referenceLabel: [String: Double] = [:]
-        for spec in specs {
+        for spec in sectionSpecs {
             for student in students {
                 guard let result = student.results.first(where: { $0.questionRef == spec.questionRef })
                 else { continue }
@@ -845,7 +860,7 @@ struct QuestionFeedView: View {
             return own - reference
         }
 
-        for spec in specsInReadingOrder() {
+        for spec in sectionSpecs {
             // Frame the whole section before publishing any of it: a card
             // changing height under the teacher's finger is what makes a
             // class-wide scroll feel unstable.
@@ -937,22 +952,10 @@ struct QuestionFeedView: View {
 
     /// Sections from the one in view onwards, then the rest — so the visible
     /// part of the class is framed before the parts nobody has scrolled to.
-    private func specsInReadingOrder() -> [QuestionSpec] {
-        guard let currentRef,
-              let index = specs.firstIndex(where: { $0.questionRef == currentRef })
-        else { return specs }
-        return Array(specs[index...]) + Array(specs[..<index])
-    }
 }
 
 /// Each visible section header reports where it sits in the feed's coordinate
 /// space; the current section is the one that last crossed the top.
-private struct SectionOffsetKey: PreferenceKey {
-    static var defaultValue: [String: CGFloat] = [:]
-    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
 
 /// The feed's List frame in the screen space its cards are measured in —
 /// opening the drawer changes the width, and the crop heights go with it.

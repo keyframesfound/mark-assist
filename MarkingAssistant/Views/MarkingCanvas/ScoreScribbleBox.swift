@@ -169,29 +169,31 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
     /// that cancelled the previous box's transcription before its text had
     /// arrived. It only commits any text the previous box already received.
     func scribbleInteractionWillBeginWriting(_ interaction: UIScribbleInteraction) {
-        if let active = Self.activeField, active !== self {
-            // Give the box the teacher just left its last word before the
-            // Pencil belongs to this one.
-            active.commitPendingScore()
-            active.resignFirstResponder()
-        }
-        Self.activeField = self
+        // The box the teacher just left finishes on its own clock. Flushing it
+        // here — a whole-page ink re-encode plus a model write, then resigning
+        // the field — spent the first frames of THIS stroke and killed the
+        // session, so the next number was dropped. Only claim the session.
+        //
         // Scribble normally focuses the target input itself, but with one
         // transparent field per box the previous field can keep the session.
-        // Focusing here is what makes the next box's number its own; without
-        // it both digits landed in the first box and only one mark survived.
-        becomeFirstResponder()
+        // Focusing here is what makes the next box's number its own.
+        if let active = Self.activeField, active !== self {
+            // Cheap flush: parse and clear the box the teacher just left, so
+            // its number is captured even if Scribble has not finished
+            // transcribing it. The expensive half (glyph extraction, the page's
+            // ink re-encode and the model write) is deferred below, and the
+            // field is NOT resigned — doing that mid-session is what dropped
+            // the next box's strokes.
+            active.settle()
+        }
+        Self.activeField = self
+        if !isFirstResponder { becomeFirstResponder() }
     }
 
     func scribbleInteractionDidFinishWriting(_ interaction: UIScribbleInteraction) {
         settleWorkItem?.cancel()
         settle()
         if Self.activeField === self { Self.activeField = nil }
-    }
-
-    private func commitPendingScore() {
-        settleWorkItem?.cancel()
-        settle()
     }
 
     @objc private func handleTap() {
@@ -228,15 +230,24 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
             return
         }
         MarkingLog.debug("SCRIBBLE-SCORE text=\(text) value=\(candidate.mark)")
-        // Scribble consumed the hand-drawn glyph. Redraw the recognised
-        // number as ink in the same box so the teacher's mark stays on the
-        // paper, then hand the value over. No gesture recogniser sits beside
-        // Scribble any more, so its own reading is exactly as accurate as the
-        // system's.
-        let lines = NumberLettering.lines(for: text, in: bounds)
-        if !lines.isEmpty { onStroke(lines) }
+        // Clear the field now so the next stroke starts clean, then do the
+        // expensive half — glyph extraction, re-encoding the page's ink, the
+        // mark write — after the event that asked for it. Running those inside
+        // the touch is what ate the next box's first strokes.
+        let linesRect = bounds
         reset()
+        // The value is taken now: the box turns green on this turn. Drawing the
+        // number back as ink is glyph work — CoreText, then a detached page
+        // re-encode — so it lands after the touch that asked for it.
         onScore(candidate.mark)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // Scribble consumed the hand-drawn glyph; redraw the recognised
+            // number as ink in the same box so the teacher's mark stays on the
+            // paper.
+            let lines = NumberLettering.lines(for: text, in: linesRect)
+            if !lines.isEmpty { self.onStroke(lines) }
+        }
     }
 
     private func reset() {
@@ -411,14 +422,37 @@ enum ScoreInk {
         ink: PKInk,
         replacing box: CGRect? = nil
     ) -> Data? {
+        let data = append(
+            lines,
+            to: page.pkDrawingData,
+            pageWidth: page.width,
+            pageHeight: page.height,
+            ink: ink,
+            replacing: box
+        )
+        page.pkDrawingData = data
+        return data
+    }
+
+    /// The same append, expressed for a snapshot: no model touched, safe on any
+    /// thread. `PageCompositeView` hands the page's values in and does the
+    /// assignment back on the main actor.
+    static func append(
+        _ lines: [[CGPoint]],
+        to data: Data?,
+        pageWidth: Double,
+        pageHeight: Double,
+        ink: PKInk,
+        replacing box: CGRect? = nil
+    ) -> Data? {
         guard !lines.isEmpty else { return nil }
-        let drawing = page.pkDrawingData.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
+        let drawing = data.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
         let existing = box.map { rect in
             let pageRect = CGRect(
-                x: rect.minX * page.width,
-                y: rect.minY * page.height,
-                width: rect.width * page.width,
-                height: rect.height * page.height
+                x: rect.minX * pageWidth,
+                y: rect.minY * pageHeight,
+                width: rect.width * pageWidth,
+                height: rect.height * pageHeight
             ).insetBy(dx: -12, dy: -12)
             return PKDrawing(strokes: drawing.strokes.filter { stroke in
                 !stroke.renderBounds.intersects(pageRect)
@@ -429,8 +463,8 @@ enum ScoreInk {
             let points = line.enumerated().map { index, fraction in
                 PKStrokePoint(
                     location: CGPoint(
-                        x: fraction.x * page.width,
-                        y: fraction.y * page.height
+                        x: fraction.x * pageWidth,
+                        y: fraction.y * pageHeight
                     ),
                     timeOffset: TimeInterval(index) * 0.008,
                     size: CGSize(width: 5, height: 5),
@@ -446,8 +480,6 @@ enum ScoreInk {
             )
         }
         guard !strokes.isEmpty else { return nil }
-        let data = PKDrawing(strokes: existing.strokes + strokes).dataRepresentation()
-        page.pkDrawingData = data
-        return data
+        return PKDrawing(strokes: existing.strokes + strokes).dataRepresentation()
     }
 }

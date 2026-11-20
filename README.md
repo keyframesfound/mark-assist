@@ -132,9 +132,10 @@ primary `#13295D`, and a deep-red ink family. Typography is bundled Google fonts
 **Manrope** (headlines + score numerals) and **Plus Jakarta Sans** (body/labels/captions)
 via `MAType` tokens and `UIAppFonts`. Color on the paper still carries meaning:
 
-- **Navy ghost ink** = AI suggestion awaiting decision; decisions are accept/decline only.
-- **Deep-red pen ink** (`#7D201D`, the tertiary family) = the teacher's decision
-  (confirmed marks, ink tools, `AccentColor` asset, PDF export ink).
+- **Red score in the box** = the AI's proposal, not counted and never exported.
+- **Green score in the box** = the teacher wrote their own mark; it wins outright.
+- **Deep-red pen ink** (`#7D201D`, the tertiary family) = the teacher's ink
+  (ink tools, `AccentColor` asset, PDF export ink).
 - **Navy dashed frames on light-blue fills** (`MABookmark`) = review bookmarks.
 - **Navy primary** = actions (New, Resume, banner controls) with soft navy-tinted shadows
   (`MAShadow`, `rgba(44,64,117,…)`).

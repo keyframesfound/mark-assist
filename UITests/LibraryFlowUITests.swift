@@ -897,7 +897,7 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(reviewRubric.waitForExistence(timeout: 6), "Auto-extracted rubric should stay reviewable")
         shot(app, "45-detail-final")
 
-        // Accepting marks must push the flattened paper back to Drive's
+        // Written marks must push the flattened paper back to Drive's
         // `Marked/` folder (mock here) — the write path runs the same code.
         let studentCard = app.staticTexts["submission-Chan Tai Man"]
         XCTAssertTrue(studentCard.waitForExistence(timeout: 8), "Marked student should be listed")
@@ -926,14 +926,17 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(2)
         shot(app, "46-question-mode")
 
+        // The suggestion pill opens the reference drawer; it decides nothing —
+        // a mark is settled by writing in its score box.
         let sparkles = app.buttons.matching(NSPredicate(format: "label CONTAINS 'AI suggestions'")).firstMatch
         if sparkles.waitForExistence(timeout: 12) {
             sparkles.tap()
-            let confirmAll = app.buttons["Confirm All High-Confidence"]
-            if confirmAll.waitForExistence(timeout: 4) {
-                confirmAll.tap()
-            }
-            sleep(6) // upload debounce + mock write
+            XCTAssertTrue(
+                app.descendants(matching: .any).matching(identifier: "referenceSidebarTabs").firstMatch
+                    .waitForExistence(timeout: 6),
+                "The suggestion pill should open the reasoning drawer"
+            )
+            app.buttons["referenceToggle"].tap()
         }
         shot(app, "46-drive-synced-paper")
     }

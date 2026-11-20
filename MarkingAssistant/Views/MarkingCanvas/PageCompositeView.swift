@@ -189,7 +189,6 @@ struct PageCompositeView: View {
                         result: result,
                         pageWidth: width,
                         pageHeight: height,
-                        onStateChange: notifyStateChange,
                         compact: true,
                         margin: marginForPage,
                         scoreBoxRect: boxes
@@ -333,18 +332,34 @@ struct PageCompositeView: View {
     /// Keep the handwriting that Scribble read: it belongs on the paper, in the
     /// export, and under the teacher's eye.
     private func commitScribbleInk(_ lines: [[CGPoint]], box: ScoreBox) {
-        guard let data = ScoreInk.append(
-            lines,
-            to: page,
-            ink: inkForScribble,
-            replacing: box.rect
-        ) else { return }
-        notifyInkChange()
-        NotificationCenter.default.post(
-            name: .pageInkChanged,
-            object: page.id,
-            userInfo: ["data": data, "source": UUID()]
-        )
+        // Snapshot on the main actor, append off it: decoding and re-encoding
+        // the page's whole drawing is the heaviest thing in this path, and it
+        // used to run inside the pen-lift callback — where it ate the next
+        // box's first strokes.
+        let existing = page.pkDrawingData
+        let pageWidth = page.width
+        let pageHeight = page.height
+        let pageID = page.id
+        let ink = inkForScribble
+        Task.detached(priority: .userInitiated) {
+            guard let data = ScoreInk.append(
+                lines,
+                to: existing,
+                pageWidth: pageWidth,
+                pageHeight: pageHeight,
+                ink: ink,
+                replacing: box.rect
+            ) else { return }
+            await MainActor.run {
+                self.page.pkDrawingData = data
+                notifyInkChange()
+                NotificationCenter.default.post(
+                    name: .pageInkChanged,
+                    object: pageID,
+                    userInfo: ["data": data, "source": UUID()]
+                )
+            }
+        }
     }
 
     /// The ink the teacher is actually holding: its saved colour and nib, not

@@ -31,8 +31,6 @@ struct AnswerCropView: View {
     /// Ticks still on the page after an erase (page-normalized centres), plus
     /// the score boxes that no longer hold ink.
     let onTickInkChanged: ([CGPoint], Set<String>) -> Void
-    let onStateChange: () -> Void
-    let onRequestDecision: (QuestionResult, CGRect) -> Void
     /// A score box was tapped — open this mark's reasoning in the sidebar.
     let onShowReasoning: (QuestionResult) -> Void
     let onDragCommit: () -> Void
@@ -255,14 +253,11 @@ struct AnswerCropView: View {
                     result: result,
                     pageWidth: width,
                     pageHeight: pageHeight,
-                    onStateChange: onStateChange,
                     cropTop: band.top,
                     visibleHeight: cropHeight,
-                    externalDecision: true,
                     compact: true,
                     margin: margin,
                     scoreBoxRect: box(for: result)?.rect,
-                    onRequestDecision: { frame in onRequestDecision(result, frame) },
                     onDragMark: { translation in
                         move(result, by: translation, pageWidth: width, pageHeight: pageHeight)
                     },
@@ -288,15 +283,34 @@ struct AnswerCropView: View {
 
     /// The ink Scribble consumed stays on the page.
     private func commitScribbleInk(_ lines: [[CGPoint]], box: ScoreBox) {
+        // Snapshot on the main actor, append off it: decoding and re-encoding
+        // the page's whole drawing is the heaviest thing in this path, and it
+        // used to run inside the pen-lift callback — where it ate the next
+        // box's first strokes.
+        let existing = page.pkDrawingData
+        let pageWidth = page.width
+        let pageHeight = page.height
+        let pageID = page.id
         let ink = controller.style(for: controller.selectedTool).pkInk
-        guard let data = ScoreInk.append(lines, to: page, ink: ink, replacing: box.rect)
-        else { return }
-        onInkChanged()
-        NotificationCenter.default.post(
-            name: .pageInkChanged,
-            object: page.id,
-            userInfo: ["data": data, "source": UUID()]
-        )
+        Task.detached(priority: .userInitiated) {
+            guard let data = ScoreInk.append(
+                lines,
+                to: existing,
+                pageWidth: pageWidth,
+                pageHeight: pageHeight,
+                ink: ink,
+                replacing: box.rect
+            ) else { return }
+            await MainActor.run {
+                self.page.pkDrawingData = data
+                onInkChanged()
+                NotificationCenter.default.post(
+                    name: .pageInkChanged,
+                    object: pageID,
+                    userInfo: ["data": data, "source": UUID()]
+                )
+            }
+        }
     }
 
     /// Highlights that reach into this crop.

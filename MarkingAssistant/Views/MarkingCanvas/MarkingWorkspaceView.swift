@@ -14,19 +14,10 @@ enum WorkspaceEntry {
     case questionFeed(questionRef: String?)
 }
 
-/// A mark whose accept/reject card the question feed asked to float above the
-/// crop. Kept at the workspace so the card can escape the card's bounds.
-struct DecisionRequest: Identifiable {
-    let id = UUID()
-    let result: QuestionResult
-    let submission: Submission
-    let frame: CGRect
-}
-
 /// The marking workspace: student switcher on top, continuous vertical pages,
-/// floating tool strip (ink + bookmark tool), AI suggestion ink with
-/// accept/decline, and the reference drawer. Students swap in place — no
-/// navigation stack growth.
+/// floating tool strip (ink + bookmark tool), AI suggestion ink that the
+/// teacher settles by writing in its score box, and the reference drawer.
+/// Students swap in place — no navigation stack growth.
 struct MarkingWorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
@@ -54,8 +45,6 @@ struct MarkingWorkspaceView: View {
     @State private var feedRef: String?
     /// A pending scroll+flash request for the feed.
     @State private var feedJump: FeedJump?
-    /// The mark whose decision card is floating over the feed.
-    @State private var decisionRequest: DecisionRequest?
     /// The mark whose reasoning the sidebar should open and scroll to.
     @State private var sidebarFocus: SidebarFocus?
     @State private var sidebarFocusToken = 0
@@ -224,17 +213,6 @@ struct MarkingWorkspaceView: View {
                             toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
                         }
                 }
-
-                if let decisionRequest {
-                    MarkDecisionOverlay(
-                        result: decisionRequest.result,
-                        anchor: decisionRequest.frame,
-                        onClose: { self.decisionRequest = nil },
-                        onStateChange: { refreshSubmissionStatus(for: decisionRequest.submission) }
-                    )
-                    .transition(.opacity)
-                    .zIndex(1)
-                }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
@@ -255,7 +233,7 @@ struct MarkingWorkspaceView: View {
                         scorePill
                     }
                     if suggestedCount > 0 {
-                        confirmAllMenu
+                        suggestionPill
                     }
                     referenceButton
                 }
@@ -461,13 +439,12 @@ struct MarkingWorkspaceView: View {
         .accessibilityIdentifier("scorePill")
     }
 
-    private var confirmAllMenu: some View {
-        Menu {
-            Button {
-                confirmAllHighConfidence()
-            } label: {
-                Label("Confirm All High-Confidence", systemImage: "checkmark.seal")
-            }
+    /// How many marks are still the AI's proposal. Tapping it opens the
+    /// reference drawer, which lists them: nothing here decides a mark, the
+    /// teacher settles one by writing in its score box.
+    private var suggestionPill: some View {
+        Button {
+            drawerPresented.toggle()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "sparkles")
@@ -490,7 +467,7 @@ struct MarkingWorkspaceView: View {
             .shadow(color: MAColor.primary.opacity(0.2), radius: 6, x: 0, y: 2)
         }
         .accessibilityLabel("\(suggestedCount) AI suggestions; open actions")
-        .accessibilityIdentifier("confirmAllMenu")
+        .accessibilityIdentifier("suggestionPill")
     }
 
     private var referenceButton: some View {
@@ -589,15 +566,6 @@ struct MarkingWorkspaceView: View {
                             MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
                         },
                         onInkChanged: commitInk,
-                        onRequestDecision: { result, frame in
-                            guard let submission = result.submission else { return }
-                            MAHaptic.fire(.light)
-                            decisionRequest = DecisionRequest(
-                                result: result,
-                                submission: submission,
-                                frame: frame
-                            )
-                        },
                         onShowReasoning: presentReasoning,
                         onCreateBookmark: createBookmark,
                         onDeleteBookmark: deleteBookmark,
@@ -895,35 +863,6 @@ struct MarkingWorkspaceView: View {
         }
     }
 
-    /// One-tap accept for every high-confidence suggestion — still just
-    /// accepting, nothing hand-edited. In question mode it applies to the
-    /// current question across the whole class.
-    private func confirmAllHighConfidence() {
-        let targets: [QuestionResult]
-        if feedsQuestions {
-            guard let ref = feedSpec?.questionRef else { return }
-            targets = students
-                .flatMap(\.results)
-                .filter { $0.questionRef == ref && $0.state == .suggested && $0.confidence == .high }
-        } else {
-            targets = current.results.filter { $0.state == .suggested && $0.confidence == .high }
-        }
-        for (index, result) in targets.enumerated() {
-            withAnimation(MASpring.resolved(.settle, reduceMotion: reduceMotion).delay(Double(index) * 0.04)) {
-                result.finalMark = result.aiMark
-                result.teacherFeedback = result.aiFeedback
-                result.state = .confirmed
-                result.aiApprovedMark = result.aiMark
-            }
-        }
-        if !targets.isEmpty { MAHaptic.fire(.success) }
-        let touched = Set(targets.compactMap(\.submission))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            for submission in touched.isEmpty ? [current] : Array(touched) {
-                refreshSubmissionStatus(for: submission)
-            }
-        }
-    }
 
     /// Fresh ink only: the strokes are already in the model by the time this
     /// fires, so all that is left is getting them to disk and re-exporting the

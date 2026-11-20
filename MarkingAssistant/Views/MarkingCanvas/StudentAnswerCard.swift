@@ -38,8 +38,6 @@ struct StudentAnswerCard: View {
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint) -> Void
     let onWrittenMark: (String, Double) -> Void
     let onTickInkChanged: ([CGPoint], Set<String>) -> Void
-    let onStateChange: () -> Void
-    let onRequestDecision: (QuestionResult, CGRect) -> Void
     var onShowReasoning: (QuestionResult) -> Void = { _ in }
     let onDragCommit: () -> Void
     /// A highlight was dragged out over a slice — the page index and the
@@ -75,8 +73,6 @@ struct StudentAnswerCard: View {
                         onMarkGesture: onMarkGesture,
                         onWrittenMark: onWrittenMark,
                         onTickInkChanged: onTickInkChanged,
-                        onStateChange: onStateChange,
-                        onRequestDecision: onRequestDecision,
                         onShowReasoning: onShowReasoning,
                         onDragCommit: onDragCommit,
                         onCreateBookmark: { rect in
