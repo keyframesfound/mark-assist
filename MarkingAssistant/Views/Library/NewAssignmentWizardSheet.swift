@@ -35,6 +35,10 @@ struct NewAssignmentWizardSheet: View {
     // Details
     @State private var title = ""
     @State private var maxTotal: Double = 35
+    /// Backs the Max Total field while it's being edited. A value-bound
+    /// `TextField` reformats on commit and can leave keystrokes landing in a
+    /// stale buffer, which makes backspaces unreliable on the decimal pad.
+    @State private var maxTotalText = ""
     @State private var markingMode: MarkingMode = .perStudent
     @State private var selectedProfileID: UUID?
     @FocusState private var maxTotalFocused: Bool
@@ -98,6 +102,10 @@ struct NewAssignmentWizardSheet: View {
             }
         )
         .onAppear {
+            // Seed the field buffer from the default total, once.
+            if maxTotalText.isEmpty {
+                maxTotalText = formattedMarks(maxTotal)
+            }
             // New work starts on the sidebar's active marking profile — the
             // teacher can still swap it in the Details step.
             if selectedProfileID == nil {
@@ -444,6 +452,23 @@ struct NewAssignmentWizardSheet: View {
         return min(max(rounded, 1), 500)
     }
 
+    /// Parses the Max Total buffer. Returns nil for an empty or not-yet-numeric
+    /// buffer so the caller keeps the last committed value instead of guessing.
+    private func parsedMarks(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        // The decimal pad uses the locale's separator; `Double.init` wants ".".
+        let canonical = trimmed.replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(canonical), value.isFinite else { return nil }
+        return value
+    }
+
+    /// The committed total as the field should display it — no grouping, at
+    /// most the one decimal place `clampMarks` keeps.
+    private func formattedMarks(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...1)))
+    }
+
     private func markingModeOption(_ mode: MarkingMode) -> some View {
         let selected = markingMode == mode
         return Button {
@@ -493,7 +518,7 @@ struct NewAssignmentWizardSheet: View {
                 HStack {
                     Text("Max Total")
                     Spacer()
-                    TextField("Max Total", value: $maxTotal, format: .number)
+                    TextField("Max Total", text: $maxTotalText)
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
                         .font(.maScore(15))
@@ -501,10 +526,30 @@ struct NewAssignmentWizardSheet: View {
                         .foregroundStyle(MAColor.primary)
                         .frame(maxWidth: 110)
                         .focused($maxTotalFocused)
+                        .onChange(of: maxTotalText) { _, text in
+                            // Track keystrokes as typed. Rewriting the buffer or
+                            // clamping here would fight the keyboard (typing "4"
+                            // then "2" must stay "42", never "4.0"); an empty or
+                            // half-typed buffer just leaves the value alone.
+                            if let parsed = parsedMarks(text) { maxTotal = parsed }
+                        }
                         .onChange(of: maxTotalFocused) { _, focused in
-                            // Only tidy the value once the field is done —
-                            // clamping mid-typing would fight the keyboard.
-                            if !focused { maxTotal = clampMarks(maxTotal) }
+                            guard focused else {
+                                // Only tidy the value once the field is done —
+                                // clamping mid-typing would fight the keyboard.
+                                maxTotal = clampMarks(parsedMarks(maxTotalText) ?? maxTotal)
+                                maxTotalText = formattedMarks(maxTotal)
+                                return
+                            }
+                            // Tapping the field means "type a new total". A tap
+                            // places the caret by x-position, and in a
+                            // right-aligned field that lands *before* the digits
+                            // — so backspaces did nothing and typing prefixed the
+                            // old value ("42" typed over "35" became "4235").
+                            // Clearing the buffer makes both gestures mean what
+                            // the teacher expects; leaving it empty and tapping
+                            // away restores the committed value below.
+                            maxTotalText = ""
                         }
                         .accessibilityLabel("Max Total")
                         .accessibilityIdentifier("maxTotalField")

@@ -40,7 +40,7 @@ final class OrientationUITests: XCTestCase {
     func testRotatesThroughAllOrientations() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-resetStore", "-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-mockDrive", "-mockMarking", "-skipDemoOCR", "-uiTesting"]
         app.launch()
         sleep(3)
         shot(app, "00-launch")
@@ -74,8 +74,8 @@ final class OrientationUITests: XCTestCase {
         let app = XCUIApplication()
         // The sample docs must be loaded, or the canvas opens on the "No
         // Pages Rendered" empty state and there is no paper to rotate.
-        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs",
-                               "-mockDrive", "-mockMarking", "-skipDemoOCR"]
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-uiTesting",
+                               "-mockDrive", "-mockMarking", "-skipDemoOCR", "-uiTesting"]
         app.launch()
         sleep(3)
 
