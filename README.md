@@ -17,26 +17,30 @@ The full product plan lives in [`plan.md`](plan.md).
    automatically, and marking starts immediately — **Pause** flips the banner to
    **Resume** straight away (papers already in flight finish, no new ones start), and
    **Refresh** re-syncs with Drive (papers and master documents) and continues the pipeline.
-4. When the AI marker finishes, open each student's paper: semitransparent violet marks
-   justify each grade at the answer — **accept or decline** (Copilot-style, no manual
-   editing on the paper), draw your own ink if wanted, and drop **bookmarks** — draggable
-   amber rectangles flagging areas to revisit (good wrong answers, model answers, …).
-   Tapping a settled mark reopens the decision, so an accepted mark can still be flipped
-   to rejected (and back). The assignment screen and the canvas's **Highlights** tab both
-   list every bookmark with the reason it was flagged.
-5. Marking order is chosen when the assignment is created: **whole paper** (Previous/Next
+4. When the AI marker finishes, open each student's paper. Every question's **score box**
+   sits in the page margin holding the AI's figure in **red** — a proposal, not a mark.
+   The teacher settles a question by **writing their own number in that box with the
+   Pencil**: same number, or a different one, it wins outright and the box turns **green**.
+   Ink anywhere else on the page is ordinary annotation; ticks and crosses are drafting and
+   never change a mark, and erasing the written digit returns the box to the AI's proposal.
+   Drop **bookmarks** too — draggable amber rectangles flagging areas to revisit (good wrong
+   answers, model answers, …). The assignment screen and the canvas's **Highlights** tab
+   both list every bookmark with the reason it was flagged.
+5. Nothing counts until it is written: a red figure is not in the total and is never printed
+   on the exported PDF.
+6. Marking order is chosen when the assignment is created: **whole paper** (Previous/Next
    Student) or **question by question** (Previous/Next Question). In question mode one
    screen holds every student's page for the current question, stacked top to bottom and
    labelled with the student; only that question's mark is drawn, so next/previous walks
    the class through 1(a), then 1(b), and so on. The papers stay separate either way —
    each student always exports as their own PDF.
-6. Class folders can be removed by holding one on the Documents shelf or in the sidebar
+7. Class folders can be removed by holding one on the Documents shelf or in the sidebar
    (the confirmation spells out that its assignments go with it; the Drive files are left
    alone). The wizard's **Max Total** is a typed number rather than a stepper.
-7. Accepted marks and the teacher's ink are flattened into each student's PDF and pushed
-   to the linked Drive folder's `Marked/` — debounced a couple of seconds after the last
-   decision, and replaced in place rather than duplicated. Suggestions still awaiting a
-   decision, rejected questions, and review highlights are never drawn on the PDF.
+8. Written marks and the teacher's ink are flattened into each student's PDF and pushed to
+   the linked Drive folder's `Marked/` — debounced a couple of seconds after the last edit,
+   and replaced in place rather than duplicated. A box still holding the AI's red figure, and
+   every review highlight, is never drawn on the PDF.
 
 ## Build & run
 

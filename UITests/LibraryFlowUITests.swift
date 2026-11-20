@@ -308,123 +308,27 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertEqual(seededBookmarks.count, 1, "Wong Siu Ling has one seeded bookmark")
         shot(app, "11-bookmark-overlay")
 
-        // Confirm-all high-confidence via the sparkles menu.
-        if sparklesMenu.waitForExistence(timeout: 4) {
-            sparklesMenu.tap()
-            let confirmItem = app.buttons["Confirm All High-Confidence"]
-            if confirmItem.waitForExistence(timeout: 4) {
-                confirmItem.tap()
-            }
-            sleep(1)
-            shot(app, "12-canvas-confirmed")
+        // The score box IS the mark: the AI's figure sits inside it as a
+        // proposal and nothing else decides it. There is no accept/reject
+        // bubble on the paper and no bulk-confirm — the teacher settles a
+        // question by writing their own number into the box (see
+        // `MarkSettlement.applyWritten`), which the boxes announce as
+        // "AI suggests …" until then.
+        for ref in ["1(a)", "1(b)", "1(c)", "2(a)"] {
+            let box = app.descendants(matching: .any)
+                .matching(identifier: "aiSuggestion-\(ref)").firstMatch
+            XCTAssertTrue(box.waitForExistence(timeout: 6), "\(ref)'s score box should be on the paper")
+            XCTAssertTrue(box.label.contains("AI suggests \(ref)"),
+                          "An untouched box shows the AI's figure as a proposal, not a done mark: \(box.label)")
         }
+        shot(app, "12-canvas-proposals")
 
-        // Tap the 1(b) ghost ink to open the decision bubble, then accept.
-        let oneB = app.descendants(matching: .any).matching(identifier: "aiSuggestion-1(b)").firstMatch
-        if oneB.waitForExistence(timeout: 4) {
-            shot(app, "12b-ghost-ink")
-            oneB.tap()
-            let acceptButton = app.buttons
-                .matching(NSPredicate(format: "label CONTAINS 'Accept 1(b)'")).firstMatch
-            XCTAssertTrue(acceptButton.waitForExistence(timeout: 5), "Decision bubble should open from the ghost ink")
-            shot(app, "12b-decision-bubble")
-            acceptButton.tap()
-            sleep(1)
-            let remaining = app.buttons.matching(NSPredicate(format: "label CONTAINS '3 AI suggestions'")).firstMatch
-            XCTAssertTrue(remaining.waitForExistence(timeout: 6), "Accepting 1(b) should leave 3 suggestions")
-
-            // Ink marking settles questions by hand now: each drawn tick
-            // earns ONE mark. Lift 2(a) off the bottom edge first (still in
-            // scroll mode), then switch to the pen and count.
-            let twoA = app.descendants(matching: .any).matching(identifier: "aiSuggestion-2(a)").firstMatch
-            XCTAssertTrue(twoA.waitForExistence(timeout: 6), "2(a) badge should exist")
-            scrollBadgeIntoReach(app, element: twoA)
-            let redPenButton = app.buttons
-                .matching(NSPredicate(format: "label CONTAINS 'Red Pen'")).firstMatch
-            XCTAssertTrue(redPenButton.waitForExistence(timeout: 3), "Red pen tool should exist")
-            redPenButton.tap()
-            sleep(1)
-
-            drawTick(app, near: twoA.frame)
-            let oneOfThree = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 1 of 3'")).firstMatch
-            XCTAssertTrue(oneOfThree.waitForExistence(timeout: 8), "One drawn tick should earn exactly one mark")
-            XCTAssertTrue(
-                app.buttons.matching(NSPredicate(format: "label CONTAINS '2 AI suggestions'")).firstMatch
-                    .waitForExistence(timeout: 8),
-                "Hand-marking settles the suggestion"
-            )
-            shot(app, "12c-first-tick")
-
-            // Ticks stack — a second one runs it to 2 of 3.
-            drawTick(app, near: twoA.frame)
-            let twoOfThree = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 2 of 3'")).firstMatch
-            XCTAssertTrue(twoOfThree.waitForExistence(timeout: 8), "A second tick should add one more mark")
-            shot(app, "12d-second-tick")
-
-            // A third, straight after the second: every tick is judged at the
-            // pen lift, so a quick run of ticks counts one by one instead of
-            // collapsing into a single mark.
-            drawTick(app, near: twoA.frame)
-            let threeOfThree = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 3 of 3'")).firstMatch
-            XCTAssertTrue(threeOfThree.waitForExistence(timeout: 8), "A third tick should reach the maximum")
-
-            // A drawn cross zeroes the question: 3(a) on page 2.
-            let scrollMode = app.buttons["Scroll mode"]
-            XCTAssertTrue(scrollMode.waitForExistence(timeout: 3), "Scroll mode toggle should exist")
-            scrollMode.tap()
-            sleep(1)
-            let pageNext = app.buttons["PageNext"]
-            if pageNext.waitForExistence(timeout: 3) {
-                pageNext.tap()
-                sleep(1)
-            }
-            let threeA = app.descendants(matching: .any).matching(identifier: "aiSuggestion-3(a)").firstMatch
-            XCTAssertTrue(threeA.waitForExistence(timeout: 6), "3(a) badge should exist on page 2")
-            scrollBadgeIntoReach(app, element: threeA)
-            redPenButton.tap()
-            sleep(1)
-            drawCross(app, near: threeA.frame)
-            let crossed = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS 'Rejected 3(a), 0 of 2'")).firstMatch
-            XCTAssertTrue(crossed.waitForExistence(timeout: 8), "A drawn cross should zero the question")
-            XCTAssertTrue(
-                app.buttons.matching(NSPredicate(format: "label CONTAINS '1 AI suggestion'")).firstMatch
-                    .waitForExistence(timeout: 8),
-                "Crossing settles the suggestion"
-            )
-            shot(app, "12e-cross-drawn")
-
-            // Written mark: a blocky "2" traced inside question 4's score
-            // box — the handwriting reader should settle it at 2 of 3, and
-            // the same digit drawn outside the box must do nothing.
-            let questionFour = app.descendants(matching: .any).matching(identifier: "aiSuggestion-4").firstMatch
-            if questionFour.waitForExistence(timeout: 4) {
-                app.buttons["Scroll mode"].tap()
-                sleep(1)
-                scrollBadgeIntoReach(app, element: questionFour)
-                redPenButton.tap()
-                sleep(1)
-                let scoreBox = app.descendants(matching: .any)
-                    .matching(identifier: "scoreBox-4").firstMatch
-                if scoreBox.waitForExistence(timeout: 3) {
-                    shot(app, "12f-score-box")
-                    drawBlockyTwo(app, in: scoreBox.frame)
-                    sleep(4)
-                    if app.descendants(matching: .any)
-                        .matching(NSPredicate(format: "label CONTAINS 'Confirmed 4, 2 of 3'")).firstMatch.exists {
-                        print("WRITTEN-MARK-READ: blocky 2 in the score box recognized")
-                    } else {
-                        print("WRITTEN-MARK-READ: not recognized (acceptable — ink stays ink)")
-                    }
-                } else {
-                    print("WRITTEN-MARK-READ: no score box found for question 4")
-                }
-                shot(app, "12g-written-mark")
-            }
-        }
+        // Decisions are made by writing, not by tapping: there is no
+        // accept/reject bubble on the paper and ticks/crosses are drafting
+        // only. The handwriting path (write a number in the box, erase it to
+        // go back to the AI's proposal) is covered deterministically by
+        // MarkSettlementTests and InkHarvestTests, which can draw exact ink;
+        // a UI drag cannot write a legible digit.
 
         // Bookmark tool: drag a rectangle onto the paper — a second overlay appears.
         let bookmarkTool = app.buttons["bookmarkTool"]
@@ -1507,9 +1411,11 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "diag-toolbar-drawer")
     }
 
-    /// Erasing a tick takes its mark with it: the ticks left on the page are
-    /// the score, so deleting the last one puts the question back to zero.
-    func testErasingATickLowersTheMark() throws {
+    /// A tick is drafting: it stays on the page as ink and never changes a
+    /// mark. Only a number written in the question's score box settles it
+    /// (`MarkSettlement.applyWritten`), so after drawing a tick through a
+    /// question the box must still be showing the AI's proposal.
+    func testATickStaysDraftingAndNeverSettlesAMark() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-uiTesting"]
         app.launch()
@@ -1523,37 +1429,26 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(1)
         wongCard.tap()
 
+        let twoA = app.descendants(matching: .any).matching(identifier: "aiSuggestion-2(a)").firstMatch
+        XCTAssertTrue(twoA.waitForExistence(timeout: 10), "2(a)'s score box should exist")
+        let before = twoA.label
+        XCTAssertTrue(before.contains("AI suggests 2(a)"),
+                      "The box starts as the AI's proposal: \(before)")
+
         let redPen = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Red Pen'")).firstMatch
         XCTAssertTrue(redPen.waitForExistence(timeout: 10), "The pen should be on the rail")
         redPen.tap()
         sleep(1)
 
-        let twoA = app.descendants(matching: .any).matching(identifier: "aiSuggestion-2(a)").firstMatch
-        XCTAssertTrue(twoA.waitForExistence(timeout: 6), "2(a) badge should exist")
         scrollBadgeIntoReach(app, element: twoA)
-
         drawTick(app, near: twoA.frame)
-        let oneOfThree = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Confirmed 2(a), 1 of 3'")).firstMatch
-        XCTAssertTrue(oneOfThree.waitForExistence(timeout: 8), "A tick should earn one mark")
+        sleep(2)
 
-        let eraser = app.buttons["tool-eraser"]
-        XCTAssertTrue(eraser.waitForExistence(timeout: 4), "The eraser should be on the rail")
-        eraser.tap()
-        sleep(1)
-
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let from = origin.withOffset(CGVector(dx: twoA.frame.midX - 44, dy: twoA.frame.midY + 14))
-        let to = origin.withOffset(CGVector(dx: twoA.frame.midX + 64, dy: twoA.frame.midY + 82))
-        from.press(forDuration: 0.05, thenDragTo: to)
-        Thread.sleep(forTimeInterval: 0.4)
-        from.press(forDuration: 0.05, thenDragTo: to)
-        sleep(3)
-
-        shot(app, "zz-erased-tick")
-        let zero = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Rejected 2(a), 0 of 3'")).firstMatch
-        XCTAssertTrue(zero.waitForExistence(timeout: 8), "With no ticks left the mark returns to zero")
+        let after = app.descendants(matching: .any).matching(identifier: "aiSuggestion-2(a)").firstMatch
+        XCTAssertTrue(after.waitForExistence(timeout: 6))
+        XCTAssertEqual(after.label, before,
+                       "A tick is ink, not a decision — the mark must be untouched")
+        shot(app, "zz-tick-drafting")
     }
 
     /// Crop-by-crop: three square marks down the right margin, each in its
