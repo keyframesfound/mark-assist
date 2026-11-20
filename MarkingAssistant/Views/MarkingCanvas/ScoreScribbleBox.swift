@@ -235,13 +235,14 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
         // mark write — after the event that asked for it. Running those inside
         // the touch is what ate the next box's first strokes.
         let linesRect = bounds
+        // Everything the callbacks reach for — the mark write, its save, the
+        // Drive schedule, glyph extraction — belongs after the touch that
+        // asked for it. Writing four boxes in a row must not run four model
+        // saves inside four strokes.
         reset()
-        // The value is taken now: the box turns green on this turn. Drawing the
-        // number back as ink is glyph work — CoreText, then a detached page
-        // re-encode — so it lands after the touch that asked for it.
-        onScore(candidate.mark)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.onScore(candidate.mark)
             // Scribble consumed the hand-drawn glyph; redraw the recognised
             // number as ink in the same box so the teacher's mark stays on the
             // paper.

@@ -63,6 +63,10 @@ struct MarkingWorkspaceView: View {
     /// Bumped whenever bookmarks change — relationship-array mutations don't
     /// reliably invalidate Observation, so the re-host is driven explicitly.
     @State private var bookmarkEpoch = 0
+    /// Written marks arrive in bursts (one per score box). Their reconcile,
+    /// save and Drive schedule are coalesced rather than run per box.
+    @State private var pendingRefreshes: [UUID: Submission] = [:]
+    @State private var refreshFlush: DispatchWorkItem?
     /// The bookmark whose note composer is open — set the moment a highlight
     /// is drawn (leave a note right away) and from the overlay's note chip.
     @State private var noteBookmark: BookmarkRect?
@@ -277,6 +281,8 @@ struct MarkingWorkspaceView: View {
             }
         }
         .onDisappear {
+            // Anything still coalesced must land before the paper closes.
+            flushPendingRefreshes()
             MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
         }
     }
@@ -882,12 +888,32 @@ struct MarkingWorkspaceView: View {
     /// reviewed and its total updates immediately (plan §5.3). Any decision or
     /// fresh ink also queues a debounced re-upload of the flattened paper to
     /// Drive.
+    /// Marks written in a burst are flushed together. A reconcile, a model
+    /// save and a Drive schedule per box, each inside the stroke that wrote it,
+    /// is what made moving between score boxes feel heavy.
     private func refreshSubmissionStatus(for submission: Submission) {
-        SubmissionProgress.reconcile(submission)
+        pendingRefreshes[submission.id] = submission
+        refreshFlush?.cancel()
+        let work = DispatchWorkItem { flushPendingRefreshes() }
+        refreshFlush = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    private func flushPendingRefreshes() {
+        refreshFlush?.cancel()
+        refreshFlush = nil
+        let pending = Array(pendingRefreshes.values)
+        pendingRefreshes.removeAll()
+        guard !pending.isEmpty else { return }
+        for submission in pending {
+            SubmissionProgress.reconcile(submission)
+        }
         // Mark decisions must not ride on autosave — a teardown right after
         // settling a paper would otherwise lose them.
         try? modelContext.save()
-        MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
+        for submission in pending {
+            MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
+        }
     }
 
     /// Papers marked before completion was checked against the rubric can be

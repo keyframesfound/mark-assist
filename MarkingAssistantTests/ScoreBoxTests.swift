@@ -332,6 +332,12 @@ final class ScoreBoxTests: XCTestCase {
 
     // MARK: Fast multi-box writing
 
+    /// Let the deferred half of a settle run: callbacks are dispatched a
+    /// runloop turn after the stroke so they never run inside it.
+    private func pumpMainLoop() {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+
     /// Writing a number and moving straight to the next box used to leave the
     /// second number with the first field — the first box kept focus, read
     /// the new strokes as outside its bounds, and dropped them. Taking over
@@ -354,13 +360,18 @@ final class ScoreBoxTests: XCTestCase {
 
         second.scribbleInteractionWillBeginWriting(interaction)
 
-        XCTAssertEqual(firstScores, [1], "The first box must settle before focus moves")
+        // Taking the Pencil claims the session and clears the box the teacher
+        // left, synchronously; its callbacks land on the next runloop turn so
+        // the touch that asked for them is never spent on a model save.
         XCTAssertEqual(first.text, "", "The first box is cleared after its score is taken")
+        pumpMainLoop()
+        XCTAssertEqual(firstScores, [1], "The first box must settle as focus moves")
         XCTAssertTrue(secondScores.isEmpty, "The second box must not inherit the first score")
 
         second.text = "2"
         second.sendActions(for: .editingChanged)
         second.scribbleInteractionDidFinishWriting(interaction)
+        pumpMainLoop()
 
         XCTAssertEqual(secondScores, [2], "The second box settles its own number")
         XCTAssertEqual(firstScores, [1], "The first score is not repeated")

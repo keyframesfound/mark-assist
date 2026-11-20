@@ -382,7 +382,7 @@ struct PageCompositeView: View {
         guard let target = pageResults.first(where: { $0.questionRef == ref }) else { return }
         guard MarkSettlement.applyWritten(value, to: target) != .ignored else { return }
         MAHaptic.fire(.success)
-        NSLog("MARK-APPLY-WRITTEN ref=%@ value=%.0f", target.questionRef, value)
+        MarkingLog.debug("MARK-APPLY-WRITTEN ref=\(target.questionRef) value=\(value)")
         notifyStateChange()
     }
 
