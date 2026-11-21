@@ -414,6 +414,89 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertTrue(mineScores.isEmpty, "Another page's session must not settle it")
     }
 
+    /// The tick sits under its box. It must never touch another box, never
+    /// touch another tick, and never run off the page — including its shadow.
+    /// Checked at both margins, two page widths and three column densities.
+    @MainActor
+    func testATickNeverOverlapsABoxOrAnotherTick() {
+        for pageWidth in [500.0, 700.0] as [CGFloat] {
+            for margin in [ScoreBox.Margin.right, .left] {
+                for count in [3, 6, 9] {
+                    assertTicksClear(
+                        pageWidth: pageWidth,
+                        pageHeight: 1000,
+                        margin: margin,
+                        count: count
+                    )
+                }
+            }
+        }
+    }
+
+    private func assertTicksClear(
+        pageWidth: CGFloat,
+        pageHeight: CGFloat,
+        margin: ScoreBox.Margin,
+        count: Int
+    ) {
+        // A deliberately dense page: every question claims the same row, so
+        // the column has to push them apart with the reserved tick gap.
+        let boxes = ScoreBox.placements(
+            for: (1...count).map { ("Q\($0)", 0.5) },
+            margin: margin,
+            size: ScoreBox.defaultSize,
+            minimumGap: ScoreTickButton.reservedHeight / pageHeight
+        )
+        XCTAssertEqual(boxes.count, count)
+
+        var ticks: [(ref: String, rect: CGRect)] = []
+        for box in boxes {
+            let placement = ScoreTickButton.placement(
+                for: box,
+                among: boxes,
+                pageWidth: pageWidth,
+                pageHeight: pageHeight
+            )
+            let center = ScoreTickButton.center(
+                for: box,
+                pageWidth: pageWidth,
+                pageHeight: pageHeight,
+                placement: placement
+            )
+            let radius = ScoreTickButton.diameter / 2
+            let circle = CGRect(
+                x: center.x - radius,
+                y: center.y - radius,
+                width: ScoreTickButton.diameter,
+                height: ScoreTickButton.diameter
+            )
+            // Include the shadow's reach when judging the gap.
+            let withShadow = circle.insetBy(dx: -4, dy: -4)
+            ticks.append((box.questionRef, withShadow))
+
+            for other in boxes where other.questionRef != box.questionRef {
+                let otherFrame = other.frame(pageWidth: pageWidth, pageHeight: pageHeight)
+                XCTAssertFalse(
+                    withShadow.intersects(otherFrame),
+                    "\(box.questionRef)'s tick (\(placement), \(margin), width \(pageWidth), \(count) boxes) must clear \(other.questionRef)'s box"
+                )
+            }
+            XCTAssertTrue(
+                CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight).contains(withShadow),
+                "\(box.questionRef)'s tick (\(placement), \(margin), width \(pageWidth), \(count) boxes) must stay on the page"
+            )
+        }
+
+        for i in ticks.indices {
+            for j in ticks.indices where j > i {
+                XCTAssertFalse(
+                    ticks[i].rect.intersects(ticks[j].rect),
+                    "\(ticks[i].ref)'s tick must clear \(ticks[j].ref)'s tick (\(margin), width \(pageWidth), \(count) boxes)"
+                )
+            }
+        }
+    }
+
     // MARK: Drawn question areas
 
     func testCropLabelNamesTheSharedPart() {

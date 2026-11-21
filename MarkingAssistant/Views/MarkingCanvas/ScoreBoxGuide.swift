@@ -122,32 +122,62 @@ struct ScoreTickButton: View {
     let placement: Placement
     let onTap: () -> Void
 
-    private static let diameter: CGFloat = 26
-    private static let gap: CGFloat = 3
+    static let diameter: CGFloat = 24
+    /// Space between the box and the circle.
+    static let gap: CGFloat = 2
+    /// What the box column must leave between two boxes so this control fits
+    /// below the upper one: the circle, its gap, and 4 pt of air so neither
+    /// the circle nor its shadow touches the next box.
+    static let reservedHeight: CGFloat = diameter + gap + 4
 
     private var frame: CGRect {
         box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
     }
 
     private var center: CGPoint {
-        let radius = Self.diameter / 2
+        Self.center(
+            for: box,
+            pageWidth: pageWidth,
+            pageHeight: pageHeight,
+            pageOffsetY: pageOffsetY,
+            placement: placement
+        )
+    }
+
+    /// The circle's centre, in the caller's coordinate space. Split out so the
+    /// placement rules are testable without rendering.
+    static func center(
+        for box: ScoreBox,
+        pageWidth: CGFloat,
+        pageHeight: CGFloat,
+        pageOffsetY: CGFloat = 0,
+        placement: Placement
+    ) -> CGPoint {
+        let frame = box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
+        let radius = diameter / 2
         switch placement {
         case .below:
             return CGPoint(
                 x: frame.midX,
-                y: frame.maxY + Self.gap + radius + pageOffsetY
+                y: frame.maxY + gap + radius + pageOffsetY
             )
         case .above:
+            // The box above may already have put its own tick in this gap.
+            // Shift sideways so the two sit beside each other instead of on
+            // top of each other; still above this box, so no box is covered.
+            let inward: CGFloat = box.rect.midX > 0.5 ? -1 : 1
             return CGPoint(
-                x: frame.midX,
-                y: frame.minY - Self.gap - radius + pageOffsetY
+                x: frame.midX + inward * (diameter + 12),
+                y: frame.minY - gap - radius + pageOffsetY
             )
         case .outer:
             // The box hugs a page edge, so the outside of that edge is the
-            // only clear side left. `leadingInset` keeps the circle on paper.
+            // only clear side left. Clamped to stay on the page: a control
+            // half off the paper is worse than one that overlaps its own box.
+            let edge: CGFloat = 2
             let x = box.rect.midX > 0.5
-                ? frame.maxX + Self.gap + radius
-                : frame.minX - Self.gap - radius
+                ? min(frame.maxX + gap + radius, pageWidth - radius - edge)
+                : max(frame.minX - gap - radius, radius + edge)
             return CGPoint(x: x, y: frame.midY + pageOffsetY)
         }
     }
@@ -158,7 +188,7 @@ struct ScoreTickButton: View {
             onTap()
         } label: {
             Image(systemName: "checkmark")
-                .font(.system(size: 12, weight: .black))
+                .font(.system(size: 11, weight: .black))
                 .foregroundStyle(.white)
                 .frame(width: Self.diameter, height: Self.diameter)
                 .background(MAInk.full, in: Circle())
@@ -183,8 +213,11 @@ struct ScoreTickButton: View {
         pageHeight: CGFloat
     ) -> Placement {
         let selfFrame = box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
-        // The circle, the gap and two points of air before the neighbour.
-        let required = diameter + gap + 2
+        // The circle, its gap and the air before the neighbour. The box column
+        // is asked to leave this much between boxes (`minimumGap:`), so a
+        // column that has been laid out with room always chooses `.below`
+        // instead of squeezing the control into a neighbour.
+        let required = reservedHeight
         let frames = boxes
             .filter { $0.questionRef != box.questionRef }
             .map { $0.frame(pageWidth: pageWidth, pageHeight: pageHeight) }
@@ -200,8 +233,11 @@ struct ScoreTickButton: View {
             .map(\.maxY)
             .max() ?? pageHeight * 0.006
 
-        if nextBelow - selfFrame.maxY >= required { return .below }
-        if selfFrame.minY - nextAbove >= required { return .above }
+        // A page fraction round-trips through floating point, so a gap that
+        // was reserved as exactly `required` may land a hair under it.
+        let tolerance: CGFloat = 0.5
+        if nextBelow - selfFrame.maxY >= required - tolerance { return .below }
+        if selfFrame.minY - nextAbove >= required - tolerance { return .above }
         return .outer
     }
 }

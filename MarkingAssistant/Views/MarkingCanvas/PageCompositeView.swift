@@ -64,7 +64,7 @@ struct PageCompositeView: View {
             // re-places every box, and it used to run on each of the dozen
             // accesses below; the per-box result lookups used to be linear
             // scans of `pageResults`. Same boxes, same first-match semantics.
-            let boxes = scoreBoxes
+            let boxes = scoreBoxes(onScreenHeight: height)
             let marginForPage = margin
             let resultsByRef = Dictionary(
                 pageResults.map { ($0.questionRef, $0) },
@@ -340,7 +340,7 @@ struct PageCompositeView: View {
     /// close to their own answer as that allows. These mirror what the feed
     /// draws: ink written in one settles that question, ink anywhere else
     /// does not.
-    private var scoreBoxes: [ScoreBox] {
+    private func scoreBoxes(onScreenHeight height: CGFloat) -> [ScoreBox] {
         let size = ScoreBox.sizeForMargin(
             blocks: pageBlocks,
             margin: margin,
@@ -349,7 +349,11 @@ struct PageCompositeView: View {
         return ScoreBox.placements(
             for: pageResults.map { ($0.questionRef, $0.anchorY) },
             margin: margin,
-            size: size
+            size: size,
+            // Leave room under every box for its tick. The gap is a page
+            // fraction, so the reserved space is the control's height taken
+            // at the size the page is actually drawn.
+            minimumGap: ScoreTickButton.reservedHeight / max(height, 1)
         )
     }
 

@@ -182,7 +182,12 @@ struct ScoreBox: Equatable {
         for questions: [(questionRef: String, anchorY: Double)],
         band: CropBand? = nil,
         margin: Margin = .right,
-        size: CGSize = ScoreBox.defaultSize
+        size: CGSize = ScoreBox.defaultSize,
+        /// The smallest gap the column may leave between two boxes. The score
+        /// box's visible gap is too tight to hold anything else; a caller that
+        /// parks a control under each box raises the floor so the column makes
+        /// room for it instead of letting the control overlap a neighbour.
+        minimumGap: CGFloat = ScoreBox.gap
     ) -> [ScoreBox] {
         guard !questions.isEmpty else { return [] }
         let topLimit = band.map { CGFloat($0.top) + 0.004 } ?? 0.006
@@ -194,9 +199,10 @@ struct ScoreBox: Equatable {
         // their gaps. The feed grows it before this point, but on a page that
         // is itself too short the column must still fit: the gap tightens,
         // then the squares shrink. They never collapse onto each other.
+        let wantedGap = max(gap, minimumGap)
         let effectiveGap = gapCount > 0
-            ? min(gap, available / max(extent * 3, 1))
-            : gap
+            ? min(wantedGap, available / max(extent * 3, 1))
+            : wantedGap
         let boxHeight = min(
             size.height,
             max((available - effectiveGap * gapCount) / extent, 0.0005)
