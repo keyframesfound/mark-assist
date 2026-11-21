@@ -3,10 +3,11 @@ import UIKit
 
 /// Drag out a review highlight over whatever is on screen.
 ///
-/// The Full Paper screen could use a plain SwiftUI `DragGesture` because the
-/// page scroller's pan is switched off while the bookmark tool is active. The
-/// question feed is a `List` whose pan cannot be switched off, so the drag has
-/// to come from a recogniser that outranks it — the same tactic
+/// Only the Apple Pencil draws. A finger belongs to whatever is underneath —
+/// the question feed is a `List` whose pan cannot be switched off, so a finger
+/// must keep scrolling it. The Pencil never scrolls, which means a pencil-only
+/// recogniser needs no scroll arbitration and no swipe-versus-draw heuristic:
+/// any pencil stroke on empty paper means "draw a highlight". The same tactic
 /// `BookmarkDragSurface` uses for moving a highlight that already exists.
 ///
 /// The finished rectangle is reported in this view's own points; the caller
@@ -38,6 +39,8 @@ struct BookmarkCaptureSurface: UIViewRepresentable {
             isOpaque = false
             pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
             pan.maximumNumberOfTouches = 1
+            // A finger must scroll the feed, never draw.
+            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
             pan.delegate = self
             addGestureRecognizer(pan)
         }
@@ -55,12 +58,15 @@ struct BookmarkCaptureSurface: UIViewRepresentable {
 
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             let hit = super.hitTest(point, with: event)
-            // A touch that starts here must be decided by this view's pan
-            // before the enclosing list may start scrolling.
+            // A pencil touch that starts here must be decided by this view's
+            // pan before the enclosing list may start scrolling.
             if hit != nil { installRequirementIfNeeded() }
             return hit
         }
 
+        /// Belt and braces: a finger is never eligible for `pan`, so this costs
+        /// the scroll view nothing; it only guarantees that a pencil pan is
+        /// resolved before the scroll view's pan may begin.
         private func installRequirementIfNeeded() {
             guard window != nil, let scroll = enclosingScrollView() else { return }
             scroll.panGestureRecognizer.require(toFail: pan)
@@ -126,15 +132,6 @@ struct BookmarkCaptureSurface: UIViewRepresentable {
             self.layer.addSublayer(layer)
             draft = layer
             return layer
-        }
-
-        /// A swipe up or down is the teacher scrolling the feed, not drawing
-        /// a highlight. Only start capturing once the touch is moving sideways
-        /// (or diagonally), so highlights don't cost the teacher navigation.
-        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
-            let velocity = pan.velocity(in: self)
-            return abs(velocity.x) >= abs(velocity.y) * 0.6
         }
 
         func gestureRecognizer(

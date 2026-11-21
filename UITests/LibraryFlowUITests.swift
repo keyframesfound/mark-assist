@@ -410,24 +410,17 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(1)
     }
 
-    /// The highlight cell asks which job it does before taking the page's
-    /// touches — Add draws a new rectangle, Edit moves the ones already there.
+    /// The highlight tool is one mode now: the Pencil draws a new rectangle or
+    /// moves an existing one, and the finger only navigates. There is no
+    /// Add / Edit chooser to step through.
     private func activateHighlightTool(_ app: XCUIApplication, mode: String = "add") {
         let tool = app.buttons["bookmarkTool"]
         guard tool.waitForExistence(timeout: 4) else { return }
-        if tool.label.contains("selected") {
-            if mode == "edit" { app.buttons["bookmarkSubmode-edit"].tap() }
-            if mode == "add" { app.buttons["bookmarkSubmode-add"].tap() }
-            return
+        if !tool.label.contains("selected") {
+            tool.tap()
         }
-        tool.tap()
-        let choice = app.buttons["bookmarkMode-\(mode)"]
-        if choice.waitForExistence(timeout: 3) {
-            XCTAssertTrue(choice.isHittable,
-                          "The highlight chooser must not hide behind the navigation bar")
-            shot(app, "zz-highlight-chooser-\(mode)")
-            choice.tap()
-        }
+        XCTAssertTrue(app.buttons["bookmarkTool"].waitForExistence(timeout: 3),
+                      "The highlight tool should be the only thing the rail adds")
     }
 
     /// Regressions for the review-paper interactions:

@@ -3,12 +3,13 @@ import UIKit
 
 /// Transparent UIKit gesture surface for a bookmark rectangle.
 ///
-/// SwiftUI's `DragGesture` loses this fight: the enclosing `UIScrollView`'s
-/// pan recogniser can begin underneath a highlight and cancel the drag
-/// mid-gesture, which is what made moving a bookmark stutter, jump, or stop
-/// halfway. A real `UIPanGestureRecognizer` can require the scroll view's pan
-/// to fail first, so a touch that lands on the rectangle is ours from the
-/// start — and the page never scrolls out from under it.
+/// Only the Apple Pencil moves a highlight. SwiftUI's `DragGesture` would have
+/// to out-argue the enclosing `UIScrollView`'s pan recogniser, which can begin
+/// underneath a highlight and cancel a drag mid-gesture — the effect that made
+/// moving a bookmark stutter, jump, or stop halfway. Restricting a real
+/// `UIPanGestureRecognizer` to the Pencil removes the argument: a finger never
+/// moves the highlight, it scrolls the page as usual, and a finger tap still
+/// selects the highlight so its chips can open.
 ///
 /// The drag's starting rect is captured here (not in SwiftUI state): state
 /// writes are applied on the next update pass, too late for the first
@@ -59,10 +60,17 @@ struct BookmarkDragSurface: UIViewRepresentable {
 
             pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
             pan.maximumNumberOfTouches = 1
+            // The Pencil moves the highlight; a finger must scroll instead.
+            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
             pan.delegate = self
             addGestureRecognizer(pan)
 
             tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+            // A finger tap still selects the highlight to reveal its chips.
+            tap.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.pencil.rawValue),
+                NSNumber(value: UITouch.TouchType.direct.rawValue)
+            ]
             tap.delegate = self
             addGestureRecognizer(tap)
         }
@@ -80,8 +88,8 @@ struct BookmarkDragSurface: UIViewRepresentable {
 
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             let hit = super.hitTest(point, with: event)
-            // A touch that starts here must be decided by this view's pan
-            // before the page scroller may begin panning.
+            // A pencil touch that starts here must be decided by this view's
+            // pan before the page scroller may begin panning.
             if hit != nil { installRequirementIfNeeded() }
             return hit
         }

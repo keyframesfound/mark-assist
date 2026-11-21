@@ -16,6 +16,10 @@ struct AnswerCropView: View {
     let results: [QuestionResult]
     /// This page's OCR lines — they decide which margin is clear.
     let pageBlocks: [OCRTextBlock]
+    /// False until the section's OCR has landed. The box geometry is derived
+    /// from `pageBlocks`, so a field mounted before then would move out from
+    /// under the Pencil mid-stroke.
+    var isGeometrySettled: Bool = true
     /// Highlights on this page that cross the crop. They move and delete like
     /// the ones on the Full Paper screen, but only the part inside the band is
     /// shown.
@@ -41,6 +45,9 @@ struct AnswerCropView: View {
     let onEditNoteBookmark: (BookmarkRect) -> Void
 
     @State private var dragStarts: [UUID: CGPoint] = [:]
+    /// The card's score boxes share one writing session, so moving between
+    /// them hands the Pencil over inside this card and never to another.
+    @State private var scribbleSession = ScribbleSession()
     /// Where a mark sits while it is being dragged. The model is only written
     /// when the drag ends: a write per sample re-ran every view observing the
     /// result — and the whole card's layout with it — at touch rate.
@@ -58,14 +65,29 @@ struct AnswerCropView: View {
         controller.isBookmarkToolActive
     }
 
-    /// True while the score boxes are writing surfaces rather than page ink.
+    /// True while the score boxes are live controls rather than page ink.
+    ///
+    /// Pan mode no longer switches them off: a Pencil inside a score box is
+    /// always a score, and fingers still navigate because the feed's scroll
+    /// view ignores Pencil touches outright.
     private var scoreBoxesInteractive: Bool {
-        !controller.isPanMode
-            && !controller.isBookmarkToolActive
-            && controller.selectedTool != .eraser
+        !controller.isBookmarkToolActive && controller.selectedTool != .eraser
     }
 
-    /// A tap target is only needed when the box is not a writing surface.
+    /// Read the revision so a Scribble-availability flip re-renders this card;
+    /// the answer itself is read live and never stored.
+    private var scribbleAvailableNow: Bool {
+        _ = ScribbleSupport.shared.revision
+        return ScribbleSupport.isAvailable
+    }
+
+    /// The box geometry comes from this page's OCR, so the field may only
+    /// mount once that read has landed.
+    private var scribbleFieldsMounted: Bool {
+        scoreBoxesInteractive && isGeometrySettled && scribbleAvailableNow
+    }
+
+    /// A tap target is only needed when no field is there to take the tap.
     ///
     /// It used to also mount whenever Scribble was unavailable, on the theory
     /// that no field would be there to take the tap. That made the box dead on
@@ -76,7 +98,7 @@ struct AnswerCropView: View {
     /// by Scribble or by the stroke reader.
     private var showsScoreBoxTaps: Bool {
         guard controller.selectedTool != .eraser else { return false }
-        return !scoreBoxesInteractive
+        return !scribbleFieldsMounted
     }
 
     /// Right margin when the page's lines leave room for a box there, left
@@ -197,11 +219,12 @@ struct AnswerCropView: View {
 
             // Scribble lives on each box: the score is read as text the moment
             // the pen lifts, with no recognition wait at all.
-            if scoreBoxesInteractive {
+            if scribbleFieldsMounted {
                 ForEach(scoreBoxes, id: \.questionRef) { box in
                     if let owner = result(box.questionRef) {
                         ScoreScribbleBox(
                             box: box,
+                            session: scribbleSession,
                             maxMark: owner.maxMark,
                             pageOffsetY: -CGFloat(band.top) * pageHeight,
                             pageWidth: width,
@@ -217,9 +240,35 @@ struct AnswerCropView: View {
                 }
             }
 
+            // One tap takes the AI's number as the teacher's own. It is a
+            // finger target placed clear of the box, and it disappears the
+            // moment a number is written — the box is the source of truth,
+            // not a decision.
+            if scoreBoxesInteractive {
+                ForEach(scoreBoxes, id: \.questionRef) { box in
+                    if let owner = result(box.questionRef), !owner.markedByNumber {
+                        ScoreTickButton(
+                            box: box,
+                            pageWidth: width,
+                            pageHeight: pageHeight,
+                            pageOffsetY: -CGFloat(band.top) * pageHeight,
+                            placement: ScoreTickButton.placement(
+                                for: box,
+                                among: scoreBoxes,
+                                pageWidth: width,
+                                pageHeight: pageHeight
+                            ),
+                            onTap: {
+                                onWrittenMark(box.questionRef, owner.aiMark)
+                            }
+                        )
+                    }
+                }
+            }
+
             // Draw the highlight before the existing ones so a drag starting
             // on a highlight moves it instead of drawing a second rectangle.
-            if bookmarkMode, controller.bookmarkSubmode == .add {
+            if bookmarkMode {
                 BookmarkCaptureSurface { rect in
                     onCreateBookmark(
                         band.pageRect(
@@ -243,9 +292,10 @@ struct AnswerCropView: View {
                 // The overlay positions itself on the whole page; the crop
                 // shows the page from its band's top down.
                 .offset(y: -CGFloat(band.top) * pageHeight)
-                // Only the highlight tool's Edit mode may drag a rectangle —
-                // the rest of the time it is part of the page under the pen.
-                .allowsHitTesting(controller.isBookmarkEditing)
+                // The highlight tool is one mode now: a Pencil stroke creates
+                // a highlight, a Pencil drag on an existing one moves it, a
+                // finger only navigates.
+                .allowsHitTesting(bookmarkMode)
             }
 
             ForEach(results, id: \.id) { result in

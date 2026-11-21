@@ -174,13 +174,18 @@ final class PageScrollContainerVC: UIViewController {
         scrollView.maximumZoomScale = 5
         scrollView.delegate = self
 
-        // Pencil must draw; fingers must navigate. PencilKit's own gesture
-        // machinery handles the pencil/finger split against an enclosing
-        // scroll view — the scroll view's built-in recognizers forbid
-        // external delegates, so no touch filtering is installed here.
+        // A finger navigates; the Pencil only ever writes. Without this the pan
+        // recogniser can begin on a Pencil stroke and the score box never sees it.
+        let fingerOnly = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        scrollView.panGestureRecognizer.allowedTouchTypes = fingerOnly
+        scrollView.pinchGestureRecognizer?.allowedTouchTypes = fingerOnly
+
+        // PencilKit still draws the pages' ink, but scroll and zoom here are
+        // finger-only, so no pencil stroke can start a pan or a zoom.
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delegate = self
+        doubleTap.allowedTouchTypes = fingerOnly
         scrollView.addGestureRecognizer(doubleTap)
 
         view = scrollView
@@ -238,7 +243,6 @@ final class PageScrollContainerVC: UIViewController {
         // Bookmark mode inserts/removes the capture layer over the pages —
         // a structural swap the hosted tree cannot observe on its own.
         hasher.combine(content.bookmarkMode)
-        hasher.combine(content.controller.bookmarkSubmode.rawValue)
         hasher.combine(content.bookmarkEpoch)
         let controllerID = ObjectIdentifier(content.controller).hashValue
         hasher.combine(controllerID)
@@ -316,29 +320,12 @@ final class PageScrollContainerVC: UIViewController {
         scrollView.contentInset = UIEdgeInsets(top: insetV, left: insetH, bottom: insetV, right: insetH)
     }
 
-    /// Scroll mode hands navigation to the scroll view; ink mode hands the
-    /// finger to the canvas on environments where the mouse/finger draws.
-    /// On real hardware the canvas stays pencil-only, so fingers scroll even
-    /// while the pen tool is selected — GoodNotes behaviour.
     private func applyInputMode() {
-        let controller = coordinator?.parent.controller
-        let bookmarkActive = controller?.isBookmarkToolActive ?? false
-        let editing = controller?.isBookmarkEditing ?? false
-        // Bookmark's Add mode hands every drag to the page's capture layer, so
-        // the scroll view's pan must stand down. Edit mode rearranges the
-        // highlights and leaves empty paper scrolling. Ink mode (anyInput
-        // environments) hands the finger to the canvas; pencil-only hardware
-        // keeps fingers scrolling even with a pen selected.
-        let panOwnsTouch: Bool
-        if editing {
-            panOwnsTouch = true
-        } else if bookmarkActive {
-            panOwnsTouch = false
-        } else {
-            panOwnsTouch = (controller?.isPanMode ?? true) || !CanvasInputEnvironment.anyInputAllowed
-        }
-        scrollView.panGestureRecognizer.isEnabled = panOwnsTouch
-        NSLog("BM-INPUT pan=%d bookmark=%d", panOwnsTouch ? 1 : 0, bookmarkActive ? 1 : 0)
+        // Scrolling and zooming are finger gestures; the Pencil is filtered out
+        // at the recogniser level, so nothing here has to trade with ink or
+        // highlights. Keep the pan live even while the highlight tool is on —
+        // the feed and the page still need to be navigable with a finger.
+        scrollView.panGestureRecognizer.isEnabled = true
     }
 
     private func reportState() {
@@ -521,5 +508,41 @@ enum CanvasInputEnvironment {
         #else
         ProcessInfo.processInfo.arguments.contains("-allowAnyInput")
         #endif
+    }
+}
+
+/// Filter the Pencil out of an enclosing SwiftUI `ScrollView`'s pan.
+///
+/// SwiftUI gives no API for touch types, and a ScrollView reaches a
+/// UIScrollView through the responder chain. Placed as a zero-size
+/// background inside the scroll content, this finds that scroll view once it
+/// is in a window and restricts scrolling to fingers, so a Pencil stroke
+/// inside a feed card can never turn into a horizontal scroll.
+struct PencilOnlyScrollLock: UIViewRepresentable {
+    func makeUIView(context: Context) -> LockView { LockView() }
+    func updateUIView(_ view: LockView, context: Context) {}
+
+    final class LockView: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError("not supported") }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let scroll = enclosingScrollView() else { return }
+            let fingerOnly = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            scroll.panGestureRecognizer.allowedTouchTypes = fingerOnly
+            scroll.pinchGestureRecognizer?.allowedTouchTypes = fingerOnly
+        }
+        private func enclosingScrollView() -> UIScrollView? {
+            var node: UIView? = superview
+            while let current = node {
+                if let scroll = current as? UIScrollView { return scroll }
+                node = current.superview
+            }
+            return nil
+        }
     }
 }

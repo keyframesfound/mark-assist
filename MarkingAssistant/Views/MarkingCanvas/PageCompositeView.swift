@@ -33,6 +33,10 @@ struct PageCompositeView: View {
     let pageBookmarks: [BookmarkRect]
     /// OCR lines for this page; they pick the margin with room.
     @State private var pageBlocks: [OCRTextBlock] = []
+    /// The page's score-box fields all share one writing session, so moving
+    /// between boxes hands the Pencil over inside this page — never to a field
+    /// on another student's paper.
+    @State private var scribbleSession = ScribbleSession()
     /// The page bitmap, decoded off the main thread and swapped in when ready.
     @State private var pageImage: UIImage?
     /// A mark to flash after a sidebar jump.
@@ -163,12 +167,13 @@ struct PageCompositeView: View {
                 // itself: write the score there and it is read as text the
                 // instant the pen lifts. Ink anywhere else stays ink and goes
                 // to the stroke reader, which is the fallback.
-                if scoreBoxesInteractive {
+                if scribbleFieldsMounted {
                     ForEach(boxes.indices, id: \.self) { index in
                         let box = boxes[index]
                         if let owner = resultsByRef[box.questionRef] {
                             ScoreScribbleBox(
                                 box: box,
+                                session: scribbleSession,
                                 maxMark: owner.maxMark,
                                 pageWidth: width,
                                 pageHeight: height,
@@ -176,6 +181,32 @@ struct PageCompositeView: View {
                                     applyWrittenMark(value, to: box.questionRef)
                                 },
                                 onTap: { onShowReasoning(owner) }
+                            )
+                        }
+                    }
+                }
+
+                // One tap takes the AI's number as the teacher's own. It is a
+                // finger target placed clear of the box, and it disappears the
+                // moment a number is written — the box is the source of truth,
+                // not a decision.
+                if scoreBoxesInteractive {
+                    ForEach(boxes.indices, id: \.self) { index in
+                        let box = boxes[index]
+                        if let owner = resultsByRef[box.questionRef], !owner.markedByNumber {
+                            ScoreTickButton(
+                                box: box,
+                                pageWidth: width,
+                                pageHeight: height,
+                                placement: ScoreTickButton.placement(
+                                    for: box,
+                                    among: boxes,
+                                    pageWidth: width,
+                                    pageHeight: height
+                                ),
+                                onTap: {
+                                    applyWrittenMark(owner.aiMark, to: box.questionRef)
+                                }
                             )
                         }
                     }
@@ -198,6 +229,13 @@ struct PageCompositeView: View {
                     .allowsHitTesting(!bookmarkMode)
                 }
 
+                // Capture sits UNDER the existing highlights: a Pencil drag
+                // that starts on one moves it, and a drag on empty paper draws
+                // a new one. Only the Pencil is eligible, so fingers still pan.
+                if bookmarkMode {
+                    bookmarkCaptureLayer(width: width, height: height)
+                }
+
                 ForEach(pageBookmarks, id: \.id) { bookmark in
                     BookmarkOverlayView(
                         bookmark: bookmark,
@@ -207,10 +245,10 @@ struct PageCompositeView: View {
                         onEditNote: { onEditNoteBookmark(bookmark) },
                         onCommit: { onMoveBookmark(bookmark) }
                     )
-                    // Highlights are part of the page until the teacher opens
-                    // the highlight tool in Edit — otherwise a pen stroke that
-                    // crosses one would drag it away instead of marking.
-                    .allowsHitTesting(bookmarkEditing)
+                    // The highlight tool is one mode now: a Pencil stroke
+                    // creates a highlight, a Pencil drag on an existing one
+                    // moves it, a finger only navigates.
+                    .allowsHitTesting(bookmarkMode)
                 }
 
                 if let flashMarkID,
@@ -220,10 +258,6 @@ struct PageCompositeView: View {
                             x: CGFloat(target.anchorX) * width,
                             y: CGFloat(target.anchorY) * height
                         )
-                }
-
-                if bookmarkMode, controller.bookmarkSubmode == .add {
-                    bookmarkCaptureLayer(width: width, height: height)
                 }
             }
             .frame(width: width, height: height)
@@ -255,19 +289,28 @@ struct PageCompositeView: View {
         onInkChanged(submission)
     }
 
-    /// Highlights accept touches only while the highlight tool is in Edit.
-    private var bookmarkEditing: Bool {
-        bookmarkMode && controller.isBookmarkEditing
-    }
-
-    /// True while the score boxes are writing surfaces rather than page ink.
+    /// True while score boxes are live controls rather than page ink.
+    ///
+    /// Pan mode no longer switches them off: a Pencil inside a score box is
+    /// always a score, and fingers still pan because the paper's scroll view
+    /// ignores Pencil touches outright.
     private var scoreBoxesInteractive: Bool {
-        !controller.isPanMode
-            && !controller.isBookmarkToolActive
-            && controller.selectedTool != .eraser
+        !controller.isBookmarkToolActive && controller.selectedTool != .eraser
     }
 
-    /// A tap target is only needed when the box is not a writing surface.
+    /// Read the revision so a Scribble-availability flip re-renders this page;
+    /// the answer itself is read live and never stored.
+    private var scribbleAvailableNow: Bool {
+        _ = ScribbleSupport.shared.revision
+        return ScribbleSupport.isAvailable
+    }
+
+    /// Whether the boxes currently carry a writing field.
+    private var scribbleFieldsMounted: Bool {
+        scoreBoxesInteractive && scribbleAvailableNow
+    }
+
+    /// A tap target is only needed when no field is there to take the tap.
     ///
     /// It used to also mount whenever Scribble was unavailable, on the theory
     /// that no field would be there to take the tap. That made the box dead on
@@ -278,7 +321,7 @@ struct PageCompositeView: View {
     /// by Scribble or by the stroke reader.
     private var showsScoreBoxTaps: Bool {
         guard controller.selectedTool != .eraser else { return false }
-        return !scoreBoxesInteractive
+        return !scribbleFieldsMounted
     }
 
     // MARK: Score boxes
@@ -418,55 +461,22 @@ struct PageCompositeView: View {
 
 /// Bookmark-tool capture surface: tracks the drag to draw a draft rectangle,
 /// then persists it as a `BookmarkRect` on release.
+///
+/// The drag is a Pencil-only UIKit recogniser, not a SwiftUI `DragGesture`:
+/// a finger drags the page, and only the Pencil draws highlights.
 private struct CaptureLayer: View {
     let pageWidth: CGFloat
     let pageHeight: CGFloat
     let onCreate: (CGRect) -> Void
 
-    @State private var draft: CGRect?
-
     var body: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .overlay {
-                if let draft {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(MABookmark.fill)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(MABookmark.ink, style: StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
-                        }
-                        .frame(width: draft.width * pageWidth, height: draft.height * pageHeight)
-                        .position(
-                            x: (draft.midX) * pageWidth,
-                            y: (draft.midY) * pageHeight
-                        )
-                }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { value in
-                        let start = value.startLocation
-                        let current = value.location
-                        let rect = CGRect(
-                            x: min(start.x, current.x),
-                            y: min(start.y, current.y),
-                            width: abs(current.x - start.x),
-                            height: abs(current.y - start.y)
-                        )
-                        draft = CGRect(
-                            x: max(rect.origin.x / max(pageWidth, 1), 0),
-                            y: max(rect.origin.y / max(pageHeight, 1), 0),
-                            width: min(rect.width / max(pageWidth, 1), 1),
-                            height: min(rect.height / max(pageHeight, 1), 1)
-                        )
-                    }
-                    .onEnded { _ in
-                        if let draft, draft.width * pageWidth > 24, draft.height * pageHeight > 24 {
-                            onCreate(draft)
-                        }
-                        self.draft = nil
-                    }
-            )
+        BookmarkCaptureSurface { rect in
+            onCreate(CGRect(
+                x: max(rect.minX / max(pageWidth, 1), 0),
+                y: max(rect.minY / max(pageHeight, 1), 0),
+                width: min(rect.width / max(pageWidth, 1), 1),
+                height: min(rect.height / max(pageHeight, 1), 1)
+            ))
+        }
     }
 }

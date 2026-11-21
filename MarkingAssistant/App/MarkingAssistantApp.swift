@@ -72,6 +72,9 @@ struct MarkingAssistantApp: App {
                         _ = AuthService.shared.handleOpenURL(url)
                     }
                     .task {
+                        // Scribble's flag is false until iOS sets it up. Watch it from launch so
+                        // the first paper's score boxes are live instead of dead for a few seconds.
+                        ScribbleSupport.shared.start()
                         // The plate is the first frame: it replaces the blank
                         // window before SwiftUI draws, and holds long enough
                         // for the mark to finish drawing. It is not hiding a

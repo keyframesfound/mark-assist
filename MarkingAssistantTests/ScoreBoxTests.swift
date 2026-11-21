@@ -353,6 +353,12 @@ final class ScoreBoxTests: XCTestCase {
         first.onScore = { firstScores.append($0) }
         second.onScore = { secondScores.append($0) }
 
+        // One page's boxes share a session; that is what lets the second box
+        // take the Pencil from the first.
+        let session = ScribbleSession()
+        first.session = session
+        second.session = session
+
         let interaction = UIScribbleInteraction(delegate: first)
         first.scribbleInteractionWillBeginWriting(interaction)
         first.text = "1"
@@ -375,6 +381,37 @@ final class ScoreBoxTests: XCTestCase {
 
         XCTAssertEqual(secondScores, [2], "The second box settles its own number")
         XCTAssertEqual(firstScores, [1], "The first score is not repeated")
+    }
+
+    /// A box on another page must never be flushed by this page's writing.
+    /// The session used to be one global static, so a mark written on one
+    /// student's paper could settle a box on another's.
+    @MainActor
+    func testAWriteOnOnePageDoesNotSettleAnotherPagesBox() {
+        let mine = ScribbleTextField()
+        let theirs = ScribbleTextField()
+        mine.maxMark = 3
+        theirs.maxMark = 3
+        var mineScores: [Double] = []
+        var theirsScores: [Double] = []
+        mine.onScore = { mineScores.append($0) }
+        theirs.onScore = { theirsScores.append($0) }
+
+        let mySession = ScribbleSession()
+        let theirSession = ScribbleSession()
+        mine.session = mySession
+        theirs.session = theirSession
+
+        let interaction = UIScribbleInteraction(delegate: theirs)
+        mine.scribbleInteractionWillBeginWriting(interaction)
+        mine.text = "2"
+        mine.sendActions(for: .editingChanged)
+
+        theirs.scribbleInteractionWillBeginWriting(interaction)
+        pumpMainLoop()
+
+        XCTAssertEqual(mine.text, "2", "Another page's box keeps its unfinished number")
+        XCTAssertTrue(mineScores.isEmpty, "Another page's session must not settle it")
     }
 
     // MARK: Drawn question areas

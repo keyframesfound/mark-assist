@@ -12,6 +12,10 @@ struct AnswerSlice: Identifiable {
     let results: [QuestionResult]
     let pageBlocks: [OCRTextBlock]
     let bookmarks: [BookmarkRect]
+    /// False until the section's OCR has landed. The score-box geometry is
+    /// derived from `pageBlocks`, so a writing field mounted before then would
+    /// move out from under the Pencil mid-stroke.
+    var isGeometrySettled: Bool = true
 }
 
 /// One student's answer to what a section is about — one rubric row in the
@@ -29,6 +33,8 @@ struct StudentAnswerCard: View {
     /// The marks those rows add up to.
     let totalMax: Double
     let slices: [AnswerSlice]
+    /// False until the section's OCR has landed — see `AnswerSlice`.
+    var isGeometrySettled: Bool = true
     let flashToken: Int
     /// Set when a sidebar jump landed on one of this card's marks.
     let flashedMarkID: UUID?
@@ -64,6 +70,7 @@ struct StudentAnswerCard: View {
                         band: slice.band,
                         results: slice.results,
                         pageBlocks: slice.pageBlocks,
+                        isGeometrySettled: slice.isGeometrySettled,
                         bookmarks: slice.bookmarks,
                         flashMarkID: flashedMarkID,
                         flashToken: flashToken,

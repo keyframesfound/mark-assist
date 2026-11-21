@@ -6,9 +6,10 @@ import SwiftUI
 /// handled well. Anchored in normalized page coordinates so it scales with
 /// zoom, exactly like the AI suggestion ink.
 ///
-/// Touch handling lives in `BookmarkDragSurface` (a UIKit pan recogniser that
-/// outranks the page scroller's pan), so a drag on the highlight always moves
-/// the highlight instead of scrolling the paper.
+/// Touch handling lives in `BookmarkDragSurface`, a UIKit pan recogniser that
+/// takes the Pencil only, so a Pencil drag on the highlight moves it while a
+/// finger scrolls the paper underneath. A finger tap still selects the
+/// highlight, which reveals the note and delete chips.
 struct BookmarkOverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -21,7 +22,7 @@ struct BookmarkOverlayView: View {
     var onCommit: () -> Void = {}
 
     @State private var isSelected = false
-    /// The rect as the finger has it, while a drag is in flight. Writing the
+    /// The rect as the Pencil has it, while a drag is in flight. Writing the
     /// model on every sample invalidated every view that reads the bookmark —
     /// and with it the whole page's layout — once per touch event, so the
     /// drag moves a local copy and commits it once on release.
@@ -179,7 +180,7 @@ struct BookmarkOverlayView: View {
 
     // MARK: Drag maths
 
-    /// Movement is kept on the draft — the highlight follows the finger with
+    /// Movement is kept on the draft — the highlight follows the Pencil with
     /// no model write, so nothing else on the page re-lays out mid-drag.
     private func move(from origin: CGRect, by translation: CGSize) {
         draftRect = normalized(

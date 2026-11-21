@@ -126,29 +126,6 @@ enum MarkingTool: String, CaseIterable, Identifiable {
     }
 }
 
-/// What the highlight tool does on this touch: draw a new rectangle, or move
-/// and resize the ones already on the page. Two jobs with one glyph, so the
-/// rail asks which one the teacher wants instead of guessing.
-enum BookmarkSubmode: String, CaseIterable, Identifiable {
-    case add, edit
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .add: "Add"
-        case .edit: "Edit"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .add: "plus.rectangle.on.rectangle"
-        case .edit: "arrow.up.left.and.arrow.down.right"
-        }
-    }
-}
-
 /// Shared tool + canvas handle so the floating strip can drive the PencilKit canvas.
 /// The workspace opens in scroll mode — navigation first, ink on demand —
 /// which is how GoodNotes reads: fingers move pages, the pen marks them.
@@ -163,9 +140,6 @@ final class CanvasToolController: ObservableObject {
     /// Bookmark tool: the paper's overlays take over touches so the teacher
     /// can drag out review rectangles; ink input is suspended.
     @Published var isBookmarkToolActive = false
-    /// Whether the highlight tool is drawing (`add`) or repositioning the
-    /// highlights already on the page (`edit`).
-    @Published var bookmarkSubmode: BookmarkSubmode = .add
     /// Every page's canvas, weakly held so student switches clean up.
     /// Interaction and tool state must apply to ALL of them — enabling only
     /// the last-registered canvas left earlier pages un-inkable.
@@ -220,13 +194,6 @@ final class CanvasToolController: ObservableObject {
         canvas.isUserInteractionEnabled = inkInteractionEnabled
     }
 
-    /// Highlights only accept touches while the highlight tool is in its
-    /// `edit` submode — outside it they are part of the page, so a pen stroke
-    /// crossing a highlight draws instead of dragging the rectangle away.
-    var isBookmarkEditing: Bool {
-        isBookmarkToolActive && bookmarkSubmode == .edit
-    }
-
     func apply(_ tool: MarkingTool) {
         selectedTool = tool
         isPanMode = false
@@ -248,20 +215,16 @@ final class CanvasToolController: ObservableObject {
         }
     }
 
-    func setBookmarkMode(_ enabled: Bool, submode: BookmarkSubmode = .add) {
+    /// The highlight tool takes the page's touches so its overlays can be drawn
+    /// and rearranged; the Pencil does both, so there is no mode to pick first.
+    func setBookmarkMode(_ enabled: Bool) {
         isBookmarkToolActive = enabled
         if enabled {
             isPanMode = false
-            bookmarkSubmode = submode
         }
         for case let canvas as PKCanvasView in canvases.allObjects {
             canvas.isUserInteractionEnabled = inkInteractionEnabled
         }
-    }
-
-    func setBookmarkSubmode(_ submode: BookmarkSubmode) {
-        guard bookmarkSubmode != submode else { return }
-        bookmarkSubmode = submode
     }
 
     // MARK: Remembering inks

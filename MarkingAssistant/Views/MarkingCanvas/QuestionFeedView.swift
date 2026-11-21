@@ -322,12 +322,16 @@ struct QuestionFeedView: View {
         let slices = answerSlices(for: student, section: section)
         let results = slices.flatMap(\.results)
         let isFlashed = flashedStudentID == student.id
+        // A card's score boxes move when its page's OCR lands, so the card
+        // holds its Scribble field still until every slice has its blocks.
+        let geometrySettled = slices.allSatisfy(\.isGeometrySettled)
 
         return StudentAnswerCard(
             submission: student,
             refs: section.refs,
             totalMax: section.totalMark,
             slices: slices,
+            isGeometrySettled: geometrySettled,
             flashToken: isFlashed ? flashToken : 0,
             flashedMarkID: isFlashed ? flashedMarkID : nil,
             controller: controller,
@@ -363,6 +367,9 @@ struct QuestionFeedView: View {
                 )
             }
         }
+        // A pencil stroke on a card must never become a scroll: the lock
+        // narrows the enclosing list's pan to fingers only.
+        .background(PencilOnlyScrollLock())
     }
 
     /// The page slices this card shows.
@@ -411,7 +418,10 @@ struct QuestionFeedView: View {
                     band: band,
                     results: results,
                     pageBlocks: blocks,
-                    bookmarks: bookmarks
+                    bookmarks: bookmarks,
+                    // The key is written only once this page's OCR pass has
+                    // run; an empty array still means loaded.
+                    isGeometrySettled: pageBlocks[pageKey(student, page.pageIndex)] != nil
                 )
             }
         }
@@ -435,7 +445,10 @@ struct QuestionFeedView: View {
                 band: band,
                 results: results,
                 pageBlocks: blocks,
-                bookmarks: bookmarks
+                bookmarks: bookmarks,
+                // Same key rule as the crop path: present means the OCR pass
+                // has written this page.
+                isGeometrySettled: pageBlocks[pageKey(student, page.pageIndex)] != nil
             )
         ]
     }

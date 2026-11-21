@@ -1,6 +1,59 @@
+import Observation
 import PencilKit
 import SwiftUI
 import UIKit
+import os
+
+private let scribbleLog = Logger(subsystem: "com.markassist.MarkingAssistant", category: "scribble")
+
+/// Watches the one flag that decides whether a score box can host Scribble.
+///
+/// `isPencilInputExpected` is false until iOS finishes setting Scribble up, and
+/// on a cold launch it can still be false while the first paper is already on
+/// screen. A view that read it once and stored the answer stayed dead for the
+/// rest of the session, which is exactly what made the boxes unwritable on
+/// first open.
+@Observable
+final class ScribbleSupport {
+    static let shared = ScribbleSupport()
+
+    /// Bumped whenever the availability answer changes. Views read it so
+    /// SwiftUI re-evaluates them; the flag itself is read live, below.
+    private(set) var revision = 0
+
+    static var isAvailable: Bool {
+        UIScribbleInteraction.isPencilInputExpected
+            || ProcessInfo.processInfo.arguments.contains("-forceScribble")
+    }
+
+    private var lastSeen = ScribbleSupport.isAvailable
+    private var poller: Task<Void, Never>?
+
+    /// Starts the poll that notices the flag flipping. The value itself is
+    /// never cached: the system flag can stay false longer than any poll window
+    /// we pick, so a stored `false` would never recover. Only the *change* is
+    /// recorded — every view still asks `isAvailable` on each render.
+    func start() {
+        guard poller == nil else { return }
+        poller = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                let available = Self.isAvailable
+                guard available != self.lastSeen else { continue }
+                self.lastSeen = available
+                self.revision &+= 1
+            }
+        }
+    }
+}
+
+/// One page's worth of score-box fields. Scribble binds a session to a field,
+/// so moving between boxes has to hand that session over; keeping the handle
+/// per page means a write on one student's paper can never settle another's.
+final class ScribbleSession {
+    weak var active: ScribbleTextField?
+}
 
 /// The system's handwriting recogniser, in the score box.
 ///
@@ -12,6 +65,10 @@ import UIKit
 /// written anywhere else on the page stays ink and goes to the stroke reader.
 struct ScoreScribbleBox: View {
     let box: ScoreBox
+    /// The page's field graph. Required, not defaulted: a box that quietly got
+    /// a private session would lose the handover and drop the next box's
+    /// strokes, which is the bug this exists to prevent.
+    var session: ScribbleSession
     let maxMark: Double
     /// True while a pen is in hand — the box is only a target then.
     var isActive: Bool = true
@@ -37,16 +94,35 @@ struct ScoreScribbleBox: View {
     /// handwriting that the ink reader still handles. `-forceScribble` is the
     /// escape hatch for checking it on a device whose settings disagree.
     static var isScribbleAvailable: Bool {
-        UIScribbleInteraction.isPencilInputExpected
-            || ProcessInfo.processInfo.arguments.contains("-forceScribble")
+        ScribbleSupport.isAvailable
     }
 
-    private var scribbleAvailable: Bool { Self.isScribbleAvailable }
+    /// Reads the live flag, and touches `revision` only so SwiftUI knows to
+    /// ask again when the system flips the answer after launch.
+    private var scribbleAvailable: Bool {
+        _ = ScribbleSupport.shared.revision
+        return Self.isScribbleAvailable
+    }
+
+    /// A Pencil landing a few points off the drawn square still writes, but
+    /// the slop only grows toward the page edge. Widening into the answer
+    /// would steal the ticks teachers draw there, and those go to the ink
+    /// reader.
+    private var hitSlop: UIEdgeInsets {
+        let vertical = min(3, max(0, ScoreBox.gap * pageHeight / 2 - 1))
+        let outward: CGFloat = 10
+        let hugsRight = box.rect.midX > 0.5
+        return UIEdgeInsets(top: vertical, left: hugsRight ? 0 : outward,
+                            bottom: vertical, right: hugsRight ? outward : 0)
+    }
 
     var body: some View {
         if isActive, scribbleAvailable {
             ScoreScribbleField(
                 maxMark: maxMark,
+                session: session,
+                boxRef: box.questionRef,
+                hitSlop: hitSlop,
                 onScore: onScore,
                 onTap: onTap,
                 onStroke: { lines in onStroke(normalized(lines)) }
@@ -76,6 +152,9 @@ struct ScoreScribbleBox: View {
 
 private struct ScoreScribbleField: UIViewRepresentable {
     let maxMark: Double
+    let session: ScribbleSession
+    let boxRef: String
+    let hitSlop: UIEdgeInsets
     let onScore: (Double) -> Void
     let onTap: () -> Void
     let onStroke: ([[CGPoint]]) -> Void
@@ -83,6 +162,9 @@ private struct ScoreScribbleField: UIViewRepresentable {
     func makeUIView(context: Context) -> ScribbleTextField {
         let field = ScribbleTextField()
         field.maxMark = maxMark
+        field.boxRef = boxRef
+        field.hitSlop = hitSlop
+        field.session = session
         field.onScore = onScore
         field.onTap = onTap
         field.onStroke = onStroke
@@ -91,6 +173,9 @@ private struct ScoreScribbleField: UIViewRepresentable {
 
     func updateUIView(_ field: ScribbleTextField, context: Context) {
         field.maxMark = maxMark
+        field.boxRef = boxRef
+        field.hitSlop = hitSlop
+        field.session = session
         field.onScore = onScore
         field.onTap = onTap
         field.onStroke = onStroke
@@ -108,17 +193,21 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
     /// commits its text. Scribble replaces the glyph it drew with the text;
     /// this is how the number stays on the paper.
     var onStroke: (([[CGPoint]]) -> Void) = { _ in }
+    /// Which score box this field writes into — carried for the log, so a
+    /// rejected write names the box instead of an anonymous field.
+    var boxRef = ""
+    /// Grown toward the page edge so a Pencil landing just outside the square
+    /// still writes; zero on the answer side, which belongs to the ink reader.
+    var hitSlop = UIEdgeInsets.zero
+    /// The page's session graph. Nil-safe: a field without a page handle still
+    /// reads and writes, it just cannot hand the session to a sibling box.
+    weak var session: ScribbleSession?
 
 
     /// Set while the field's own text is being cleared, so the clearing does
     /// not look like another score.
     private var isResetting = false
     private var settleWorkItem: DispatchWorkItem?
-    /// One box writes at a time. Scribble streams into whichever field is
-    /// first responder, so a teacher moving straight from one box to the next
-    /// has to hand focus over explicitly — otherwise the second box's strokes
-    /// are read by the first field, rejected as outside its bounds, and lost.
-    private static weak var activeField: ScribbleTextField?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -153,10 +242,24 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
         fatalError("not supported")
     }
 
+    /// The drawn square plus its slop. Kept as one computation so hit testing,
+    /// Scribble's own begin test and the gesture recognisers all agree on what
+    /// "inside this box" means.
+    private var hitBounds: CGRect {
+        CGRect(x: bounds.minX - hitSlop.left,
+               y: bounds.minY - hitSlop.top,
+               width: bounds.width + hitSlop.left + hitSlop.right,
+               height: bounds.height + hitSlop.top + hitSlop.bottom)
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        hitBounds.contains(point)
+    }
+
     // MARK: Scribble
 
     func scribbleInteraction(_ interaction: UIScribbleInteraction, shouldBeginAt location: CGPoint) -> Bool {
-        bounds.contains(location)
+        hitBounds.contains(location)
     }
 
     /// The real Scribble delegate callback. (`willBeginAt:` is not part of
@@ -165,35 +268,33 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
     /// number was lost.)
     ///
     /// Scribble focuses the target text input itself as soon as writing
-    /// begins, so this deliberately does not resign or focus anything: doing
-    /// that cancelled the previous box's transcription before its text had
-    /// arrived. It only commits any text the previous box already received.
+    /// begins, but with one transparent field per box the previous field can
+    /// keep the session. Settling it here captures whatever it already
+    /// transcribed; resigning it is what actually releases the stream.
     func scribbleInteractionWillBeginWriting(_ interaction: UIScribbleInteraction) {
-        // The box the teacher just left finishes on its own clock. Flushing it
-        // here — a whole-page ink re-encode plus a model write, then resigning
-        // the field — spent the first frames of THIS stroke and killed the
-        // session, so the next number was dropped. Only claim the session.
-        //
-        // Scribble normally focuses the target input itself, but with one
-        // transparent field per box the previous field can keep the session.
-        // Focusing here is what makes the next box's number its own.
-        if let active = Self.activeField, active !== self {
+        if let active = session?.active, active !== self {
             // Cheap flush: parse and clear the box the teacher just left, so
             // its number is captured even if Scribble has not finished
             // transcribing it. The expensive half (glyph extraction, the page's
-            // ink re-encode and the model write) is deferred below, and the
-            // field is NOT resigned — doing that mid-session is what dropped
-            // the next box's strokes.
+            // ink re-encode and the model write) is already deferred to the
+            // main queue inside `settle()`, so this costs the new stroke no
+            // time.
             active.settle()
+            // The resignation is the handover: Scribble streams into the field it
+            // is bound to, so without this the next box's strokes land in the one
+            // just left and are read as outside its bounds.
+            active.resignFirstResponder()
         }
-        Self.activeField = self
+        session?.active = self
         if !isFirstResponder { becomeFirstResponder() }
+        scribbleLog.notice("begin box=\(self.boxRef, privacy: .public) firstResponder=\(self.isFirstResponder, privacy: .public)")
     }
 
     func scribbleInteractionDidFinishWriting(_ interaction: UIScribbleInteraction) {
         settleWorkItem?.cancel()
         settle()
-        if Self.activeField === self { Self.activeField = nil }
+        if session?.active === self { session?.active = nil }
+        scribbleLog.notice("finish box=\(self.boxRef, privacy: .public)")
     }
 
     @objc private func handleTap() {
@@ -222,11 +323,22 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
     private func settle() {
         guard !isResetting else { return }
         let text = self.text ?? ""
-        guard let candidate = WrittenMarkRecognizer.parse(text),
-              candidate.mark <= maxMark + 0.001
-        else {
-            // Not a number we can trust — leave the box clean for a retry.
+        // Split from one compound guard so every rejection names its reason:
+        // "no score arrived" and "the score was out of range" look identical
+        // in the field, and the difference is the whole bug report.
+        guard let candidate = WrittenMarkRecognizer.parse(text) else {
+            scribbleLog.notice("reject box=\(self.boxRef, privacy: .public) reason=parse text=\(text, privacy: .public)")
             if !text.isEmpty { reset() }
+            return
+        }
+        guard maxMark > 0 else {
+            scribbleLog.notice("reject box=\(self.boxRef, privacy: .public) reason=maxMarkZero value=\(candidate.mark)")
+            reset()
+            return
+        }
+        guard candidate.mark <= maxMark + 0.001 else {
+            scribbleLog.notice("reject box=\(self.boxRef, privacy: .public) reason=overMax value=\(candidate.mark) max=\(self.maxMark)")
+            reset()
             return
         }
         MarkingLog.debug("SCRIBBLE-SCORE text=\(text) value=\(candidate.mark)")
