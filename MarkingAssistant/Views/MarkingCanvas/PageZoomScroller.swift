@@ -153,6 +153,9 @@ final class PageScrollContainerVC: UIViewController {
     private var pageSizes: [CGSize] = []
     private var pageIndexes: [Int] = []
     private var baseContentSize: CGSize = .zero
+    /// The viewport width the paper was last fitted to. A change means the
+    /// column was resized, not that the teacher scrolled.
+    private var lastLayoutWidth: CGFloat = 0
     private var lastContentSignature = ""
     private var lastReportedPage = -1
     private var lastReportedZoom = -1
@@ -262,6 +265,15 @@ final class PageScrollContainerVC: UIViewController {
         let width = scrollView.bounds.width
         guard width > 10 else { return }
 
+        // A narrower column — the reference drawer opening — re-fits every page
+        // shorter, so the same content offset lands on a different part of the
+        // paper and the section being read slides away. Capture the page under
+        // the eye before the geometry changes, then put it back the same
+        // distance down the viewport afterwards.
+        let refit = lastLayoutWidth > 0 && abs(width - lastLayoutWidth) > 0.5
+        let anchor = refit ? viewportAnchor() : nil
+        lastLayoutWidth = width
+
         // The stack's height is deterministic from the page aspect ratios
         // (24pt vertical padding, 18pt gaps, pages fitted to width - 12), so it is
         // computed rather than measured. `sizeThatFits` lays the whole
@@ -282,12 +294,58 @@ final class PageScrollContainerVC: UIViewController {
         scrollView.contentSize = size
         baseContentSize = fit
         centerContent()
+        place(anchor)
         reportState()
 
         // Reveal only after the frame, content size and centering insets are
         // all in place — and in the same layout pass, so the paper is already
         // on the page when the workspace appears.
         revealContentIfNeeded()
+    }
+
+    /// The page and the fraction into it that sit 40 % down the viewport — the
+    /// same point `scrollToBaseY` aims at.
+    private func viewportAnchor() -> (page: Int, fraction: CGFloat)? {
+        let zoom = scrollView.zoomScale
+        guard zoom > 0 else { return nil }
+        let tops = pageTopOffsets()
+        guard !tops.isEmpty else { return nil }
+        let centre = (scrollView.contentOffset.y + scrollView.bounds.height * 0.4) / zoom
+        var index = Swift.min(tops.count, pageSizes.count) - 1
+        while index >= 0 {
+            if centre >= tops[index] {
+                let height = pageHeight(at: index)
+                guard height > 1 else { break }
+                let fraction = Swift.min(Swift.max((centre - tops[index]) / height, 0), 1)
+                return (index, fraction)
+            }
+            index -= 1
+        }
+        return nil
+    }
+
+    /// Puts the anchor back where it was, in the new geometry. No animation:
+    /// this happens inside a layout pass, and animating it was the cost that
+    /// made opening the drawer feel heavy.
+    private func place(_ anchor: (page: Int, fraction: CGFloat)?) {
+        guard let anchor else { return }
+        let tops = pageTopOffsets()
+        guard tops.indices.contains(anchor.page) else { return }
+        let baseY = tops[anchor.page] + anchor.fraction * pageHeight(at: anchor.page)
+        let target = baseY * scrollView.zoomScale - scrollView.bounds.height * 0.4
+        let maxY = Swift.max(
+            scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height,
+            -scrollView.adjustedContentInset.top
+        )
+        let clamped = Swift.min(Swift.max(target, -scrollView.adjustedContentInset.top), maxY)
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: clamped), animated: false)
+    }
+
+    /// One page's height at the current width, in unzoomed points.
+    private func pageHeight(at index: Int) -> CGFloat {
+        guard pageSizes.indices.contains(index) else { return 0 }
+        let size = pageSizes[index]
+        return (baseContentSize.width - 12) * size.height / Swift.max(size.width, 1)
     }
 
     /// Height of the page stack at a given width, from the page aspect ratios

@@ -243,7 +243,6 @@ struct MarkingWorkspaceView: View {
                 }
             }
         }
-        .animation(MASpring.resolved(.default, reduceMotion: reduceMotion), value: drawerPresented)
         .animation(MASpring.resolved(.snap, reduceMotion: reduceMotion), value: current.id)
         .sheet(
             item: $noteBookmark,
