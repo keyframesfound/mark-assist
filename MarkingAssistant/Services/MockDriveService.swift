@@ -149,6 +149,29 @@ final class MockDriveService {
         return copy
     }
 
+    /// Drive-wide name search over the mock tree, matching
+    /// `GoogleDriveService.searchPDFs(named:)`.
+    func searchPDFs(named query: String) throws -> [GoogleDriveService.DriveFile] {
+        let needle = query.lowercased()
+        var hits: [Node] = []
+        func walk(_ node: Node) {
+            if !node.isFolder, node.name.lowercased().contains(needle) {
+                hits.append(node)
+            }
+            for child in node.children { walk(child) }
+        }
+        walk(root)
+        return hits.map {
+            GoogleDriveService.DriveFile(
+                id: $0.id,
+                name: $0.name,
+                mimeType: "application/pdf",
+                md5Checksum: $0.md5,
+                modifiedTime: $0.modifiedTime
+            )
+        }
+    }
+
     /// One file's metadata, matching `GoogleDriveService.file(id:)`.
     func file(id: String) throws -> GoogleDriveService.DriveFile {
         guard let node = node(for: id), !node.isFolder else {

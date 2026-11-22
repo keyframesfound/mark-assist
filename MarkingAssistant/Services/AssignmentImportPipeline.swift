@@ -165,8 +165,6 @@ enum AssignmentImportPipeline {
         let workFolderName: String
         let schemeFileID: String
         let blankFileID: String
-        let schemeFolderID: String
-        let schemeFolderName: String
         let markedFolderID: String
         let markedFolderName: String
     }
@@ -188,12 +186,9 @@ enum AssignmentImportPipeline {
         defer { AssignmentPipelineMonitor.shared.clear(assignmentID) }
         assignment.lastPipelineError = nil
 
-        // The three Drive locations are independent: the masters keep their
-        // own folder, and marked papers are written somewhere separate from
-        // the student work. Persist all three before the first download so a
-        // half-finished import still knows where everything belongs.
-        assignment.driveSchemeFolderId = spec.schemeFolderID
-        assignment.driveSchemeFolderName = spec.schemeFolderName
+        // The output folder is separate from the student work. Persist it
+        // before the first download so a half-finished import still knows
+        // where marked papers belong.
         assignment.driveMarkedFolderId = spec.markedFolderID
         assignment.driveMarkedFolderName = spec.markedFolderName
 

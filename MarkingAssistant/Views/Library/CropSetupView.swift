@@ -368,30 +368,34 @@ struct CropSetupView: View {
 
     /// Above the drawing surface, so a button tap never starts a drag.
     ///
-    /// The bars are drawn where they belong, but each one is wrapped in a
-    /// bigger finger target that also holds the sheet still while it is being
-    /// dragged. The target sits at the area's committed rect, not its live
-    /// one, so the point it reports never chases its own movement.
+    /// Each bar is drawn on the edge it resizes and gets a finger target only
+    /// slightly larger than itself (56×34 / 34×56), mostly on the outside of
+    /// the area. A target any bigger swallowed ordinary finger movement inside
+    /// the crop and started resizing when the teacher was only panning.
+    ///
+    /// The target follows the live rect, and it reports its points from a
+    /// window-space origin pinned at touch-down, so it can move under the
+    /// finger without the reported point chasing itself.
     @ViewBuilder
     private func selectedControls(_ canvas: Canvas) -> some View {
         if let crop = selectedCrop {
             let rect = live?.id == crop.id ? (live?.rect ?? .zero) : canvas.rect(for: crop)
-            let base = canvas.rect(for: crop)
-
-            deleteButton(crop)
-                .position(x: rect.maxX, y: rect.minY)
 
             resizeHandle(width: 46, height: 12, help: "Drag to change the height")
                 .allowsHitTesting(false)
                 .position(x: rect.midX, y: rect.maxY)
 
+            let heightCentre = CGPoint(
+                x: rect.midX,
+                y: min(rect.maxY + 6, canvas.height - 17)
+            )
             CropGestureSurface(
                 touch: .finger,
                 blocksScroll: true,
-                canvasOrigin: CGPoint(x: base.midX - 48, y: base.maxY - 32),
+                canvasOrigin: CGPoint(x: heightCentre.x - 28, y: heightCentre.y - 17),
                 onChanged: { point in
                     if case .resizingHeight = interaction {} else {
-                        interaction = .resizingHeight(id: crop.id, origin: base)
+                        interaction = .resizingHeight(id: crop.id, origin: canvas.rect(for: crop))
                         selectedID = crop.id
                     }
                     guard case .resizingHeight(let id, let origin) = interaction,
@@ -403,21 +407,25 @@ struct CropSetupView: View {
                 onEnded: { _ in finish(canvas) },
                 onCancelled: { cancel() }
             )
-            .frame(width: 96, height: 64)
-            .position(x: base.midX, y: base.maxY)
+            .frame(width: 56, height: 34)
+            .position(x: heightCentre.x, y: heightCentre.y)
             .accessibilityIdentifier("cropResizeHeight")
 
             resizeHandle(width: 12, height: 46, help: "Drag to change the width")
                 .allowsHitTesting(false)
                 .position(x: rect.maxX, y: rect.midY)
 
+            let widthCentre = CGPoint(
+                x: min(rect.maxX + 6, canvas.pageWidth - 17),
+                y: rect.midY
+            )
             CropGestureSurface(
                 touch: .finger,
                 blocksScroll: true,
-                canvasOrigin: CGPoint(x: base.maxX - 32, y: base.midY - 48),
+                canvasOrigin: CGPoint(x: widthCentre.x - 17, y: widthCentre.y - 28),
                 onChanged: { point in
                     if case .resizingWidth = interaction {} else {
-                        interaction = .resizingWidth(id: crop.id, origin: base)
+                        interaction = .resizingWidth(id: crop.id, origin: canvas.rect(for: crop))
                         selectedID = crop.id
                     }
                     guard case .resizingWidth(let id, let origin) = interaction,
@@ -429,9 +437,13 @@ struct CropSetupView: View {
                 onEnded: { _ in finish(canvas) },
                 onCancelled: { cancel() }
             )
-            .frame(width: 64, height: 96)
-            .position(x: base.maxX, y: base.midY)
+            .frame(width: 34, height: 56)
+            .position(x: widthCentre.x, y: widthCentre.y)
             .accessibilityIdentifier("cropResizeWidth")
+
+            // Last, so a short crop's width target never covers it.
+            deleteButton(crop)
+                .position(x: rect.maxX, y: rect.minY)
         }
     }
 
@@ -854,22 +866,40 @@ private struct CropGestureSurface: UIViewRepresentable {
             return nil
         }
 
+        /// The surface moves as the edge it resizes moves. Converting a
+        /// window point through a origin pinned at touch-down keeps the
+        /// reported canvas point stable instead of letting it chase itself.
+        private var canvasZeroInWindow: CGPoint?
+
         @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
-            let local = recognizer.location(in: self)
-            let point = CGPoint(
-                x: local.x + canvasOrigin.x,
-                y: local.y + canvasOrigin.y
-            )
+            let windowPoint = recognizer.location(in: nil)
             switch recognizer.state {
-            case .began, .changed:
-                onChanged?(point)
+            case .began:
+                let corner = convert(CGPoint.zero, to: nil)
+                canvasZeroInWindow = CGPoint(
+                    x: corner.x - canvasOrigin.x,
+                    y: corner.y - canvasOrigin.y
+                )
+                onChanged?(point(from: windowPoint))
+            case .changed:
+                onChanged?(point(from: windowPoint))
             case .ended:
-                onEnded?(point)
+                onEnded?(point(from: windowPoint))
+                canvasZeroInWindow = nil
             case .cancelled, .failed:
+                canvasZeroInWindow = nil
                 onCancelled?()
             default:
                 break
             }
+        }
+
+        private func point(from windowPoint: CGPoint) -> CGPoint {
+            let zero = canvasZeroInWindow ?? {
+                let corner = convert(CGPoint.zero, to: nil)
+                return CGPoint(x: corner.x - canvasOrigin.x, y: corner.y - canvasOrigin.y)
+            }()
+            return CGPoint(x: windowPoint.x - zero.x, y: windowPoint.y - zero.y)
         }
     }
 }

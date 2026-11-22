@@ -120,12 +120,11 @@ final class Assignment {
     var schemeDriveFileId: String?
     var schemeDriveMd5: String?
 
-    // Google Drive binding. Three independent locations: the class's work,
-    // the master documents, and where marked papers are written back.
+    // Google Drive binding. The work folder and the marked-papers folder are
+    // settings; the scheme and blank paper are picked as files, from anywhere
+    // in Drive, so they need no folder of their own.
     var driveSubmissionsFolderId: String?
     var driveSubmissionsFolderName: String?
-    var driveSchemeFolderId: String?
-    var driveSchemeFolderName: String?
     var driveMarkedFolderId: String?
     var driveMarkedFolderName: String?
     var lastSyncedAt: Date?

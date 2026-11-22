@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// Breadcrumb browser for Google Drive PDF files — the "choose the marking
-/// scheme / blank version" counterpart of `DriveFolderPickerSheet`. Starts in
-/// a given folder and returns the picked file's Drive ID.
+/// Browser and search for Google Drive PDF files — the "choose the marking
+/// scheme / blank version" counterpart of `DriveFolderPickerSheet`.
+///
+/// The scheme and the blank paper do not have to live in the class's work
+/// folder, so typing in the search field searches all of Drive; browsing stays
+/// available for when the teacher knows where the file is.
 struct DriveFilePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    /// Folder the browsing starts in (the picked work folder, usually).
+    /// Folder browsing starts in. Search ignores it.
     var startFolderID: String = "root"
 
     /// (driveFileID, fileName) the user chose.
@@ -56,7 +59,10 @@ struct DriveFilePickerSheet: View {
                 await load(query: nil)
             }
             .safeAreaInset(edge: .bottom) {
-                breadcrumbBar
+                // A Drive-wide result has no place in the breadcrumb.
+                if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    breadcrumbBar
+                }
             }
             .drivePrompt(
                 isPresented: Binding(
@@ -84,9 +90,13 @@ struct DriveFilePickerSheet: View {
                         .loadingGate()
                 } else if entries.isEmpty {
                     ContentUnavailableView(
-                        "No PDFs here",
+                        isSearching ? "No PDFs match" : "No PDFs here",
                         systemImage: "doc.richtext",
-                        description: Text("Upload the marking scheme or blank version to this folder first.")
+                        description: Text(
+                            isSearching
+                                ? "Try a different name — the search covers all of your Drive."
+                                : "Open a folder, or search all of Drive for the scheme or blank version."
+                        )
                     )
                 } else {
                     ForEach(entries, id: \.id) { file in
@@ -123,7 +133,11 @@ struct DriveFilePickerSheet: View {
                     }
                 }
             } footer: {
-                Text("Subfolders are browsable; tap a PDF to choose it.")
+                Text(
+                    isSearching
+                        ? "Results from all of your Drive."
+                        : "Subfolders are browsable; tap a PDF to choose it."
+                )
             }
         }
     }
@@ -205,23 +219,32 @@ struct DriveFilePickerSheet: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            let children = try await GoogleDriveService.shared.listChildren(
-                of: currentFolderID,
-                query: query?.isEmpty == true ? nil : query
-            )
-            // Folders first (navigable), then PDFs, each alphabetical.
-            entries = children
-                .filter { $0.mimeType == "application/vnd.google-apps.folder" || $0.mimeType == "application/pdf" }
-                .sorted {
-                    if ($0.mimeType == "application/vnd.google-apps.folder") != ($1.mimeType == "application/vnd.google-apps.folder") {
-                        return $0.mimeType == "application/vnd.google-apps.folder"
+            let trimmed = (query ?? "").trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty {
+                // The search is Drive-wide on purpose: the scheme and blank
+                // paper are often filed somewhere other than the work folder.
+                entries = try await GoogleDriveService.shared.searchPDFs(named: trimmed)
+                    .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            } else {
+                let children = try await GoogleDriveService.shared.listChildren(of: currentFolderID)
+                // Folders first (navigable), then PDFs, each alphabetical.
+                entries = children
+                    .filter { $0.mimeType == "application/vnd.google-apps.folder" || $0.mimeType == "application/pdf" }
+                    .sorted {
+                        if ($0.mimeType == "application/vnd.google-apps.folder") != ($1.mimeType == "application/vnd.google-apps.folder") {
+                            return $0.mimeType == "application/vnd.google-apps.folder"
+                        }
+                        return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
                     }
-                    return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-                }
+            }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
             entries = []
         }
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespaces).isEmpty
     }
 }

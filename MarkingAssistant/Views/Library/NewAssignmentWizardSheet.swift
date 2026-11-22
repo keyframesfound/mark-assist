@@ -30,12 +30,9 @@ struct NewAssignmentWizardSheet: View {
     @State private var blankFileName: String?
     /// The masters' own folder, and where marked papers are written. Both are
     /// independent of the student-work folder above.
-    @State private var schemeFolderID: String?
-    @State private var schemeFolderName: String?
     @State private var markedFolderID: String?
     @State private var markedFolderName: String?
     @State private var pickingWorkFolder = false
-    @State private var pickingSchemeFolder = false
     @State private var pickingMarkedFolder = false
     @State private var pickingScheme = false
     @State private var pickingBlank = false
@@ -82,12 +79,6 @@ struct NewAssignmentWizardSheet: View {
                     Task { await countPDFs() }
                 }
             }
-            .sheet(isPresented: $pickingSchemeFolder) {
-                DriveFolderPickerSheet { folderID, folderName in
-                    schemeFolderID = folderID
-                    schemeFolderName = folderName
-                }
-            }
             .sheet(isPresented: $pickingMarkedFolder) {
                 DriveFolderPickerSheet { folderID, folderName in
                     markedFolderID = folderID
@@ -95,15 +86,15 @@ struct NewAssignmentWizardSheet: View {
                 }
             }
             .sheet(isPresented: $pickingScheme) {
-                // Start where the masters actually live, so the teacher isn't
-                // sent back to the work folder to find the scheme.
-                DriveFilePickerSheet(startFolderID: schemeFolderID ?? workFolderID ?? "root") { fileID, fileName in
+                // Search covers all of Drive: the scheme is often filed
+                // outside the class's work folder.
+                DriveFilePickerSheet(startFolderID: workFolderID ?? "root") { fileID, fileName in
                     schemeFileID = fileID
                     schemeFileName = fileName
                 }
             }
             .sheet(isPresented: $pickingBlank) {
-                DriveFilePickerSheet(startFolderID: schemeFolderID ?? workFolderID ?? "root") { fileID, fileName in
+                DriveFilePickerSheet(startFolderID: workFolderID ?? "root") { fileID, fileName in
                     blankFileID = fileID
                     blankFileName = fileName
                 }
@@ -159,7 +150,7 @@ struct NewAssignmentWizardSheet: View {
         case .workFolder:
             return workFolderID != nil && !checkingFolder
         case .schemeAndBlank:
-            return schemeFolderID != nil && schemeFileID != nil && blankFileID != nil
+            return schemeFileID != nil && blankFileID != nil
         case .details:
             return markedFolderID != nil
                 && !title.trimmingCharacters(in: .whitespaces).isEmpty
@@ -415,19 +406,9 @@ struct NewAssignmentWizardSheet: View {
     private var schemeAndBlankStep: some View {
         ScrollView {
             VStack(spacing: 16) {
-                driveFolderCard(
-                    title: "Scheme & blank folder",
-                    message: "The Drive folder holding the marking scheme and blank paper.",
-                    folderID: schemeFolderID,
-                    folderName: schemeFolderName,
-                    identifier: "wizardSchemeFolder"
-                ) {
-                    pickingSchemeFolder = true
-                }
-
                 docPickRow(
                     title: "Marking Scheme",
-                    message: "The rubric or worked solutions PDF.",
+                    message: "The rubric or worked solutions PDF — search all of Drive for it.",
                     symbol: "checklist",
                     pickedName: schemeFileName,
                     action: { pickingScheme = true }
@@ -436,7 +417,7 @@ struct NewAssignmentWizardSheet: View {
 
                 docPickRow(
                     title: "Blank Version",
-                    message: "The original paper students answered on.",
+                    message: "The original paper. It can be filed anywhere in Drive.",
                     symbol: "doc.plaintext",
                     pickedName: blankFileName,
                     action: { pickingBlank = true }
@@ -688,13 +669,10 @@ struct NewAssignmentWizardSheet: View {
               let workID = workFolderID,
               let schemeID = schemeFileID,
               let blankID = blankFileID,
-              let schemeFolderID,
               let markedFolderID else { return }
 
         let assignment = Assignment(title: trimmed, maxTotal: clampMarks(maxTotal))
         assignment.markingMode = markingMode
-        assignment.driveSchemeFolderId = schemeFolderID
-        assignment.driveSchemeFolderName = schemeFolderName
         assignment.driveMarkedFolderId = markedFolderID
         assignment.driveMarkedFolderName = markedFolderName
         assignment.profile = profiles.first { $0.id == selectedProfileID }
@@ -710,8 +688,6 @@ struct NewAssignmentWizardSheet: View {
             workFolderName: workFolderName ?? "",
             schemeFileID: schemeID,
             blankFileID: blankID,
-            schemeFolderID: schemeFolderID,
-            schemeFolderName: schemeFolderName ?? "",
             markedFolderID: markedFolderID,
             markedFolderName: markedFolderName ?? ""
         )

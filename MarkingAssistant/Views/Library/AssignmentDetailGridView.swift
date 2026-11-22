@@ -45,7 +45,6 @@ struct AssignmentDetailGridView: View {
     @State private var importError: String?
     @State private var showingRubricSheet = false
     @State private var showingDrivePicker = false
-    @State private var pickingSchemeFolder = false
     @State private var pickingMarkedFolder = false
     @State private var showingCropSetup = false
     /// The auto-open is once per visit, not on every re-render.
@@ -205,12 +204,6 @@ struct AssignmentDetailGridView: View {
                 Task {
                     await runRefresh()
                 }
-            }
-        }
-        .sheet(isPresented: $pickingSchemeFolder) {
-            DriveFolderPickerSheet { folderID, folderName in
-                assignment.driveSchemeFolderId = folderID
-                assignment.driveSchemeFolderName = folderName
             }
         }
         .sheet(isPresented: $pickingMarkedFolder) {
@@ -634,8 +627,6 @@ struct AssignmentDetailGridView: View {
                 Button(role: .destructive) {
                     assignment.driveSubmissionsFolderId = nil
                     assignment.driveSubmissionsFolderName = nil
-                    assignment.driveSchemeFolderId = nil
-                    assignment.driveSchemeFolderName = nil
                     assignment.driveMarkedFolderId = nil
                     assignment.driveMarkedFolderName = nil
                 } label: {
@@ -753,22 +744,13 @@ struct AssignmentDetailGridView: View {
                 .tracking(0.8)
                 .textCase(.uppercase)
                 .foregroundStyle(MAColor.onSurfaceVariant)
-            HStack(spacing: 14) {
-                DriveFolderCard(
-                    title: "Scheme & blank folder",
-                    folderName: assignment.driveSchemeFolderName
-                ) {
-                    pickingSchemeFolder = true
-                }
-                .accessibilityIdentifier("detailSchemeFolder")
-                DriveFolderCard(
-                    title: "Marked papers folder",
-                    folderName: assignment.driveMarkedFolderName
-                ) {
-                    pickingMarkedFolder = true
-                }
-                .accessibilityIdentifier("detailMarkedFolder")
+            DriveFolderCard(
+                title: "Marked papers folder",
+                folderName: assignment.driveMarkedFolderName
+            ) {
+                pickingMarkedFolder = true
             }
+            .accessibilityIdentifier("detailMarkedFolder")
         }
     }
 

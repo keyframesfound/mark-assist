@@ -140,6 +140,37 @@ final class GoogleDriveService {
         return try decoder.decode(DriveFile.self, from: data)
     }
 
+    /// Drive-wide PDF search. The scheme and the blank paper do not have to
+    /// live in the class's work folder, so the picker searches all of Drive
+    /// rather than one folder's children.
+    func searchPDFs(named query: String) async throws -> [DriveFile] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if isMockDrive {
+            return try MockDriveService.shared.searchPDFs(named: trimmed)
+        }
+        let escaped = trimmed
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+        let request = try await authorizedRequest(
+            "/files",
+            query: [
+                "q": "name contains '\(escaped)' and trashed = false and mimeType = 'application/pdf'",
+                "fields": "files(id,name,mimeType,md5Checksum,modifiedTime)",
+                "pageSize": "50",
+                "orderBy": "modifiedTime desc",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+                "corpora": "allDrives",
+            ]
+        )
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw apiError(data, response)
+        }
+        return try decoder.decode(FileListResponse.self, from: data).files
+    }
+
     func downloadFile(id: String) async throws -> Data {
         if isMockDrive {
             return try MockDriveService.shared.downloadFile(id: id)
