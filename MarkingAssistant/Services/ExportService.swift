@@ -76,7 +76,7 @@ enum ExportService {
         }
         return MarkedPDFJob(
             pages: jobPages,
-            total: submission.totalFinalMark,
+            total: submission.liveTotal,
             maxTotal: assignment.maxTotal,
             totalField: assignment.totalFieldRect
         )

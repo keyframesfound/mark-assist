@@ -1454,7 +1454,7 @@ struct SubmissionCard: View {
                         // Score only: the paper's total is already on the
                         // assignment header, and "31.5 / 35" wraps on a card
                         // this narrow. The bare number reads at a glance.
-                        Text(Format.mark(submission.totalFinalMark))
+                        Text(Format.mark(submission.liveTotal))
                             .font(.maScore(13))
                             .monospacedDigit()
                             .lineLimit(1)
@@ -1463,7 +1463,7 @@ struct SubmissionCard: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
                             .background(MAColor.secondaryFixedDim.opacity(0.4), in: Capsule())
-                            .accessibilityLabel("\(Format.mark(submission.totalFinalMark)) marks")
+                            .accessibilityLabel("\(Format.mark(submission.liveTotal)) marks")
                             .accessibilityIdentifier("submissionScore-\(submission.studentName)")
                     }
                 }

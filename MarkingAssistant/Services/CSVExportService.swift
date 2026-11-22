@@ -18,9 +18,9 @@ enum CSVExportService {
             var row = [
                 submission.studentName,
                 statusLabel(submission.status),
-                Format.mark(submission.totalFinalMark),
+                Format.mark(submission.liveTotal),
                 Format.mark(assignment.maxTotal),
-                percentage(submission.totalFinalMark, of: assignment.maxTotal),
+                percentage(submission.liveTotal, of: assignment.maxTotal),
             ]
             for spec in specs {
                 let result = submission.results.first { $0.questionRef == spec.questionRef }

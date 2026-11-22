@@ -27,6 +27,16 @@ final class Submission {
     var errorMessage: String?
     var totalAIMark: Double
     var totalFinalMark: Double
+    /// The sum of the decided marks as they stand.
+    ///
+    /// `totalFinalMark` is a cache written when a paper is called reviewed, so
+    /// during marking it still holds the value from import — zero on a fresh
+    /// paper, which is why the total on the sheet read 0 while the boxes held
+    /// real marks. Anything that draws or exports the paper's own score reads
+    /// this instead.
+    var liveTotal: Double {
+        results.filter(\.hasDecidedMark).map(\.finalMark).reduce(0, +)
+    }
     var overallComment: String
     var lastOpenedPageIndex: Int
 

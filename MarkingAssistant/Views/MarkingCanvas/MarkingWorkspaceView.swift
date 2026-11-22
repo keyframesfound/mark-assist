@@ -35,6 +35,14 @@ struct MarkingWorkspaceView: View {
     // scroll and ink modes when the tool changes.
     @StateObject private var controller = CanvasToolController()
     @State private var drawerPresented = false
+    /// How far the drawer is slid out of its slot. The drawer is a sibling of
+    /// the paper, so a SwiftUI transition on it animates the paper's width
+    /// too — and with it every ink overlay and score box, re-laid out on each
+    /// frame of the slide. Instead the drawer is inserted already off-screen:
+    /// the paper re-fits once, and only this offset is animated.
+    @State private var drawerSlide: CGFloat = 0
+    /// Guards the delayed removal against a close-then-reopen.
+    @State private var drawerGeneration = 0
     /// Width of the left-hand reference sidebar; the drag handle changes it
     /// and the paper takes whatever is left.
     @State private var drawerWidth: CGFloat = 380
@@ -180,6 +188,7 @@ struct MarkingWorkspaceView: View {
                 // siblings, not as a canvas with a panel laid on top of it.
                 HStack(spacing: 0) {
                     if drawerPresented {
+                        HStack(spacing: 0) {
                         ReferenceSidebar(
                             results: sidebarResults,
                             specs: sortedSpecs,
@@ -197,16 +206,14 @@ struct MarkingWorkspaceView: View {
                                     controller.pageCommands?.scrollToBookmark(bookmark)
                                 }
                             },
-                            onClose: { drawerPresented = false }
+                            onClose: { setDrawer(false) }
                         )
                         .frame(width: drawerWidth)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .move(edge: .leading).combined(with: .opacity)
-                        )
 
                         resizeHandle(maxWidth: geo.size.width)
+                        }
+                        .offset(x: drawerSlide)
+                        .opacity(drawerOpacity)
                     }
 
                     content
@@ -449,7 +456,7 @@ struct MarkingWorkspaceView: View {
     /// teacher settles one by writing in its score box.
     private var suggestionPill: some View {
         Button {
-            drawerPresented.toggle()
+            setDrawer(!drawerPresented)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "sparkles")
@@ -477,7 +484,7 @@ struct MarkingWorkspaceView: View {
 
     private var referenceButton: some View {
         Button {
-            drawerPresented.toggle()
+            setDrawer(!drawerPresented)
         } label: {
             Image(systemName: "sidebar.left")
                 .font(.body.weight(.medium))
@@ -504,6 +511,51 @@ struct MarkingWorkspaceView: View {
     /// page mid-gesture.
     /// Width of the grab strip between paper and drawer.
     private static let resizeHandleWidth: CGFloat = 24
+
+    /// Fades with the slide, so the drawer comes in through the paper rather
+    /// than appearing as a hard edge.
+    private var drawerOpacity: CGFloat {
+        let distance = drawerWidth + Self.resizeHandleWidth
+        guard distance > 1 else { return 1 }
+        return min(max(1 + drawerSlide / distance, 0), 1)
+    }
+
+    /// Opens and closes the drawer with a slide that costs one layout pass.
+    ///
+    /// The insertion re-fits the paper immediately (no animation), then the
+    /// drawer slides in over the next ~0.25 s. Animating the insertion instead
+    /// — the old `.transition` — is what made this feel heavy: the page stack
+    /// re-laid out on every frame.
+    private func setDrawer(_ open: Bool) {
+        guard open != drawerPresented else { return }
+        let distance = drawerWidth + Self.resizeHandleWidth
+        drawerGeneration += 1
+        let generation = drawerGeneration
+
+        guard !reduceMotion else {
+            drawerPresented = open
+            drawerSlide = 0
+            return
+        }
+
+        if open {
+            drawerSlide = -distance
+            drawerPresented = true
+            // The insertion has to land off-screen before the slide begins,
+            // so the animation belongs to the next pass of the run loop.
+            DispatchQueue.main.async {
+                guard generation == drawerGeneration else { return }
+                withAnimation(.easeOut(duration: 0.26)) { drawerSlide = 0 }
+            }
+        } else {
+            withAnimation(.easeIn(duration: 0.2)) { drawerSlide = -distance }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                guard generation == drawerGeneration else { return }
+                drawerPresented = false
+                drawerSlide = 0
+            }
+        }
+    }
 
     private func resizeHandle(maxWidth: CGFloat) -> some View {
         // Never let the drawer eat the canvas: cap it at 720, and leave at
@@ -805,7 +857,7 @@ struct MarkingWorkspaceView: View {
         if feedsQuestions {
             feedRef = result.questionRef
         }
-        drawerPresented = true
+        setDrawer(true)
         sidebarFocusToken += 1
         sidebarFocus = SidebarFocus(resultID: result.id, token: sidebarFocusToken)
     }

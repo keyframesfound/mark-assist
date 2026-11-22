@@ -243,7 +243,7 @@ struct PageCompositeView: View {
                    let submission = page.submission,
                    submission.results.contains(where: { $0.hasDecidedMark }) {
                     PaperTotalLabel(
-                        total: submission.totalFinalMark,
+                        total: submission.liveTotal,
                         maxTotal: submission.assignment?.maxTotal ?? 0,
                         field: submission.assignment?.totalFieldRect,
                         pageWidth: width,
