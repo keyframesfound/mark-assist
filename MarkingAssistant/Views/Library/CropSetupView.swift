@@ -362,7 +362,8 @@ struct CropSetupView: View {
                 update(to: point, canvas)
             },
             onEnded: { _ in finish(canvas) },
-            onCancelled: { cancel() }
+            onCancelled: { cancel() },
+            onTap: { point in select(at: point, canvas) }
         )
         .frame(width: canvas.pageWidth, height: canvas.height, alignment: .topLeading)
         .accessibilityIdentifier("cropDrawingSurface")
@@ -453,6 +454,27 @@ struct CropSetupView: View {
     }
 
     // MARK: Gestures
+
+    /// A tap picks the area under the Pencil, or clears the selection.
+    ///
+    /// This is the whole point of the tap: `begin(at:)` only runs when the
+    /// Pencil moves, so without a tap recogniser an existing area could never
+    /// be selected again once it lost the selection.
+    private func select(at point: CGPoint, _ canvas: Canvas) {
+        if let crop = selectedCrop {
+            let rect = canvas.rect(for: crop)
+            let grips = grips(for: rect, canvas: canvas)
+            // A tick on a bar is a resize that never moved; keep the area
+            // selected instead of treating it as a tap on the page.
+            if grips.height.contains(point) || grips.width.contains(point) { return }
+        }
+        if let hit = crops.reversed().first(where: { canvas.rect(for: $0).contains(point) }) {
+            selectedID = hit.id
+            MAHaptic.fire(.light)
+        } else {
+            selectedID = nil
+        }
+    }
 
     private func begin(at point: CGPoint, _ canvas: Canvas) {
         // An edge of the selected area wins over moving it. The two grips can
@@ -781,6 +803,9 @@ private struct CropGestureSurface: UIViewRepresentable {
     var onChanged: (CGPoint) -> Void
     var onEnded: (CGPoint) -> Void
     var onCancelled: () -> Void
+    /// A press that never moved. A pan only begins once the Pencil travels,
+    /// so a plain tap is invisible to `onChanged`.
+    var onTap: ((CGPoint) -> Void)?
 
     func makeUIView(context: Context) -> SurfaceView {
         let view = SurfaceView()
@@ -799,6 +824,7 @@ private struct CropGestureSurface: UIViewRepresentable {
         view.onChanged = onChanged
         view.onEnded = onEnded
         view.onCancelled = onCancelled
+        view.onTap = onTap
     }
 
     final class SurfaceView: UIView, UIGestureRecognizerDelegate {
@@ -810,8 +836,10 @@ private struct CropGestureSurface: UIViewRepresentable {
         var onChanged: ((CGPoint) -> Void)?
         var onEnded: ((CGPoint) -> Void)?
         var onCancelled: (() -> Void)?
+        var onTap: ((CGPoint) -> Void)?
 
         private var pan: UIPanGestureRecognizer!
+        private var tap: UITapGestureRecognizer!
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -821,6 +849,13 @@ private struct CropGestureSurface: UIViewRepresentable {
             pan.maximumNumberOfTouches = 1
             pan.delegate = self
             addGestureRecognizer(pan)
+
+            // A drag only begins once the Pencil moves. Tapping an existing
+            // area is how it is selected, so a tap needs its own recogniser.
+            tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+            tap.delegate = self
+            addGestureRecognizer(tap)
+
             applyTouchTypes()
         }
 
@@ -856,6 +891,13 @@ private struct CropGestureSurface: UIViewRepresentable {
             guard pan != nil else { return }
             let type: UITouch.TouchType = touch == .pencil ? .pencil : .direct
             pan.allowedTouchTypes = [NSNumber(value: type.rawValue)]
+            tap.allowedTouchTypes = [NSNumber(value: type.rawValue)]
+        }
+
+        /// The surface sits at the sheet's origin, so a point in this view is
+        /// already a sheet point.
+        @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+            onTap?(recognizer.location(in: self))
         }
 
         private func installRequirementIfNeeded() {
