@@ -30,10 +30,7 @@ struct NewAssignmentWizardSheet: View {
     @State private var blankFileName: String?
     /// The masters' own folder, and where marked papers are written. Both are
     /// independent of the student-work folder above.
-    @State private var markedFolderID: String?
-    @State private var markedFolderName: String?
     @State private var pickingWorkFolder = false
-    @State private var pickingMarkedFolder = false
     @State private var pickingScheme = false
     @State private var pickingBlank = false
 
@@ -77,12 +74,6 @@ struct NewAssignmentWizardSheet: View {
                         title = folderName == "My Drive" ? "" : folderName
                     }
                     Task { await countPDFs() }
-                }
-            }
-            .sheet(isPresented: $pickingMarkedFolder) {
-                DriveFolderPickerSheet { folderID, folderName in
-                    markedFolderID = folderID
-                    markedFolderName = folderName
                 }
             }
             .sheet(isPresented: $pickingScheme) {
@@ -152,8 +143,7 @@ struct NewAssignmentWizardSheet: View {
         case .schemeAndBlank:
             return schemeFileID != nil && blankFileID != nil
         case .details:
-            return markedFolderID != nil
-                && !title.trimmingCharacters(in: .whitespaces).isEmpty
+            return !title.trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
 
@@ -619,21 +609,6 @@ struct NewAssignmentWizardSheet: View {
             } header: {
                 Text("AI Marking")
             }
-            Section {
-                driveFolderCard(
-                    title: "Marked papers folder",
-                    message: "Choose where marked papers and the CSV are saved in Drive.",
-                    folderID: markedFolderID,
-                    folderName: markedFolderName,
-                    identifier: "wizardMarkedFolder"
-                ) {
-                    pickingMarkedFolder = true
-                }
-            } footer: {
-                Text("Marked PDFs and the CSV are written here.")
-                    .font(.maCaption)
-                    .foregroundStyle(MAColor.onSurfaceVariant)
-            }
         }
         .scrollContentBackground(.hidden)
     }
@@ -668,13 +643,10 @@ struct NewAssignmentWizardSheet: View {
         guard !trimmed.isEmpty,
               let workID = workFolderID,
               let schemeID = schemeFileID,
-              let blankID = blankFileID,
-              let markedFolderID else { return }
+              let blankID = blankFileID else { return }
 
         let assignment = Assignment(title: trimmed, maxTotal: clampMarks(maxTotal))
         assignment.markingMode = markingMode
-        assignment.driveMarkedFolderId = markedFolderID
-        assignment.driveMarkedFolderName = markedFolderName
         assignment.profile = profiles.first { $0.id == selectedProfileID }
         assignment.classFolder = folder
         folder.assignments.append(assignment)
@@ -687,9 +659,7 @@ struct NewAssignmentWizardSheet: View {
             workFolderID: workID,
             workFolderName: workFolderName ?? "",
             schemeFileID: schemeID,
-            blankFileID: blankID,
-            markedFolderID: markedFolderID,
-            markedFolderName: markedFolderName ?? ""
+            blankFileID: blankID
         )
         Task {
             await AssignmentImportPipeline.run(assignment: assignment, spec: spec, in: modelContext)

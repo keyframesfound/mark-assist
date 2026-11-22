@@ -277,9 +277,7 @@ enum ExportService {
         var uploaded = 0
         let csvData = CSVExportService.csvData(for: assignment)
         let csvName = CSVExportService.fileName(for: assignment)
-        let folderID = assignment.driveMarkedFolderId
-            ?? assignment.driveSubmissionsFolderId
-            ?? "root"
+        let folderID = try await GoogleDriveService.shared.markedFolder(for: assignment)
 
         var jobs: [BundleJob] = []
         for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {

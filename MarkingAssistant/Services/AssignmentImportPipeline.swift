@@ -165,8 +165,6 @@ enum AssignmentImportPipeline {
         let workFolderName: String
         let schemeFileID: String
         let blankFileID: String
-        let markedFolderID: String
-        let markedFolderName: String
     }
 
     /// Full pipeline after the wizard dismisses: masters → student papers →
@@ -185,12 +183,6 @@ enum AssignmentImportPipeline {
         let assignmentID = assignment.id
         defer { AssignmentPipelineMonitor.shared.clear(assignmentID) }
         assignment.lastPipelineError = nil
-
-        // The output folder is separate from the student work. Persist it
-        // before the first download so a half-finished import still knows
-        // where marked papers belong.
-        assignment.driveMarkedFolderId = spec.markedFolderID
-        assignment.driveMarkedFolderName = spec.markedFolderName
 
         report("Downloading the marking scheme…")
         do {

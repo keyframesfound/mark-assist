@@ -125,8 +125,9 @@ final class Assignment {
     // in Drive, so they need no folder of their own.
     var driveSubmissionsFolderId: String?
     var driveSubmissionsFolderName: String?
+    /// Cached id of the `Marked/` folder inside the work folder. Export
+    /// resolves it by listing the work folder, so a stale id repairs itself.
     var driveMarkedFolderId: String?
-    var driveMarkedFolderName: String?
     var lastSyncedAt: Date?
 
     // The paper's own total field, resolved from the blank version's OCR at

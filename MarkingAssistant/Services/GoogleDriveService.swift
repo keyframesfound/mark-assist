@@ -146,6 +146,7 @@ final class GoogleDriveService {
         var hops: [DriveFolderPath] = []
         var cursor: String? = folderID
         var seen = Set<String>()
+        var reachedRoot = false
         while let current = cursor,
               current != "root",
               !seen.contains(current),
@@ -162,9 +163,17 @@ final class GoogleDriveService {
             }
             let meta = try decoder.decode(FileMeta.self, from: data)
             hops.append(DriveFolderPath(id: meta.id, name: meta.name))
+            // A parentless folder IS a drive root, and My Drive already has a
+            // name of its own — prepending another produced
+            // "My Drive › My Drive › folder".
+            if meta.parents?.isEmpty ?? true {
+                reachedRoot = true
+                break
+            }
             cursor = meta.parents?.first
         }
-        return [myDrive] + hops.reversed()
+        let chain = Array(hops.reversed())
+        return reachedRoot ? chain : [myDrive] + chain
     }
 
     /// One file's metadata, wherever it lives. Sync uses this for the master
@@ -539,24 +548,43 @@ final class GoogleDriveService {
     /// returned by the previous upload to replace it in place; nil creates a
     /// new file. Returns the Drive file id that future uploads should replace.
     @discardableResult
+    /// The `Marked/` folder inside the work folder, made once and then reused.
+    ///
+    /// Resolving by listing matters: the created id was never persisted
+    /// reliably, so every sync made another `Marked/` and the work folder
+    /// filled up with identical folders. Finding an existing one first is
+    /// self-healing even when the cached id has gone stale.
+    func markedFolder(for assignment: Assignment) async throws -> String {
+        guard let workFolderID = assignment.driveSubmissionsFolderId else {
+            throw DriveError.notLinked
+        }
+        if let cached = assignment.driveMarkedFolderId {
+            return cached
+        }
+        let folderMime = "application/vnd.google-apps.folder"
+        let children = try await listChildren(of: workFolderID)
+        // Old builds left several `Marked/` folders in one work folder; the
+        // most recently written one is the one a teacher would call "the"
+        // folder, so reuse that rather than whichever Drive lists first.
+        let candidates = children.filter { $0.mimeType == folderMime && $0.name == "Marked" }
+        if let existing = candidates.max(by: {
+            ($0.modifiedTime ?? "") < ($1.modifiedTime ?? "")
+        }) {
+            assignment.driveMarkedFolderId = existing.id
+            return existing.id
+        }
+        let created = try await createFolder(named: "Marked", in: workFolderID)
+        assignment.driveMarkedFolderId = created
+        return created
+    }
+
     func uploadMarkedPDF(
         data: Data,
         studentName: String,
         assignment: Assignment,
         replaceFileID: String? = nil
     ) async throws -> String {
-        let markedFolderID: String
-        if let existing = assignment.driveMarkedFolderId {
-            // The teacher chose where marked papers go; use it as given.
-            markedFolderID = existing
-        } else if let submissionsFolderID = assignment.driveSubmissionsFolderId {
-            // Older assignments have no output folder of their own: keep the
-            // Marked/ subfolder they were created with.
-            markedFolderID = try await createFolder(named: "Marked", in: submissionsFolderID)
-            assignment.driveMarkedFolderId = markedFolderID
-        } else {
-            throw DriveError.notLinked
-        }
+        let markedFolderID = try await markedFolder(for: assignment)
         do {
             return try await upload(
                 data: data,
@@ -566,30 +594,11 @@ final class GoogleDriveService {
                 replaceFileID: replaceFileID
             )
         } catch let error as DriveError where error.isNotFound {
-            // The file we meant to replace (or the Marked/ folder itself) was
-            // deleted in Drive. Make a fresh file, then a fresh folder, rather
-            // than carrying a dead id around forever.
-            if replaceFileID != nil {
-                do {
-                    return try await upload(
-                        data: data,
-                        name: "\(studentName).pdf",
-                        mimeType: "application/pdf",
-                        to: markedFolderID,
-                        replaceFileID: nil
-                    )
-                } catch let retry as DriveError where retry.isNotFound {
-                    // The folder is gone too — fall through and recreate it.
-                }
-            }
-            // A chosen output folder cannot be recreated (we do not know its
-            // parent); fall back to the work folder's Marked/ folder so the
-            // upload still lands somewhere the teacher can find it.
-            guard let fallbackParent = assignment.driveSubmissionsFolderId else {
-                throw DriveError.notLinked
-            }
-            let freshFolder = try await createFolder(named: "Marked", in: fallbackParent)
-            assignment.driveMarkedFolderId = freshFolder
+            // The file we meant to replace, or the folder itself, was deleted
+            // in Drive. Forget the cached folder, find or make it again, and
+            // write a fresh file rather than carrying a dead id around.
+            assignment.driveMarkedFolderId = nil
+            let freshFolder = try await markedFolder(for: assignment)
             return try await upload(
                 data: data,
                 name: "\(studentName).pdf",
