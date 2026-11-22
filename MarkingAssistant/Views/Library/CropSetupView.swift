@@ -40,8 +40,10 @@ struct CropSetupView: View {
         /// rect when the drag began. Both are fixed for the whole drag, which
         /// is what stops the rectangle running away from the finger.
         case moving(id: UUID, grab: CGSize, origin: CGRect)
-        case resizingHeight(id: UUID, origin: CGRect)
-        case resizingWidth(id: UUID, origin: CGRect)
+        /// `offset` is how far from the edge the Pencil landed, so the drag
+        /// starts from the current size instead of jumping to the touch point.
+        case resizingHeight(id: UUID, origin: CGRect, offset: CGFloat)
+        case resizingWidth(id: UUID, origin: CGRect, offset: CGFloat)
     }
 
     // MARK: Model helpers
@@ -366,85 +368,46 @@ struct CropSetupView: View {
         .accessibilityIdentifier("cropDrawingSurface")
     }
 
-    /// Above the drawing surface, so a button tap never starts a drag.
+    /// Where the two grips sit, in sheet points — and the only definition of
+    /// them. The bars are drawn from these rects and the drawing surface
+    /// hit-tests the same ones, so an edge can never be visible in one place
+    /// and grabbed in another.
     ///
-    /// Both grips are PENCIL-ONLY, like the drawing surface itself: a finger
-    /// is for panning the paper, never for editing an area. A finger that
-    /// lands on a grip is not hit by it at all, so the pan reaches the sheet
-    /// and a downward drag can never resize the width.
-    ///
-    /// Each bar sits just outside the edge it moves, and its touch target is
-    /// centred ON the bar (44 pt across) rather than parked beyond it, so the
-    /// part the teacher can see is always part of the part that resizes.
-    /// Targets report their points from a window-space origin pinned at
-    /// touch-down, so a bar can follow its edge without the reported point
-    /// chasing itself.
+    /// Each centre is clamped inside the sheet, and the target is 44 pt across
+    /// centred on the bar, so the Pencil has something to land on even when
+    /// the area touches a page edge.
+    private func grips(for rect: CGRect, canvas: Canvas) -> (height: CGRect, width: CGRect) {
+        let heightCentre = CGPoint(
+            x: min(max(rect.midX, 28), canvas.pageWidth - 28),
+            y: min(max(rect.maxY + 9, 22), canvas.height - 22)
+        )
+        let widthCentre = CGPoint(
+            x: min(max(rect.maxX + 9, 22), canvas.pageWidth - 22),
+            y: min(max(rect.midY, 28), canvas.height - 28)
+        )
+        return (
+            CGRect(x: heightCentre.x - 28, y: heightCentre.y - 22, width: 56, height: 44),
+            CGRect(x: widthCentre.x - 22, y: widthCentre.y - 28, width: 44, height: 56)
+        )
+    }
+
+    /// The bars and the delete chip for the selected area. Nothing here takes
+    /// a touch: the pencil surface underneath owns drawing, moving and both
+    /// resizes, which is why the two bars behave identically.
     @ViewBuilder
     private func selectedControls(_ canvas: Canvas) -> some View {
         if let crop = selectedCrop {
             let rect = live?.id == crop.id ? (live?.rect ?? .zero) : canvas.rect(for: crop)
-
-            let heightCentre = CGPoint(
-                x: min(max(rect.midX, 24), canvas.pageWidth - 24),
-                y: min(max(rect.maxY + 9, 24), canvas.height - 24)
-            )
+            let grips = grips(for: rect, canvas: canvas)
 
             resizeHandle(width: 46, height: 10, help: "Drag to change the height")
                 .allowsHitTesting(false)
-                .position(heightCentre)
-            CropGestureSurface(
-                touch: .pencil,
-                blocksScroll: true,
-                canvasOrigin: CGPoint(x: heightCentre.x - 28, y: heightCentre.y - 15),
-                onChanged: { point in
-                    if case .resizingHeight = interaction {} else {
-                        interaction = .resizingHeight(id: crop.id, origin: canvas.rect(for: crop))
-                        selectedID = crop.id
-                    }
-                    guard case .resizingHeight(let id, let origin) = interaction,
-                          id == crop.id else { return }
-                    var next = origin
-                    next.size.height = max(point.y - origin.minY, canvas.pageHeight * 0.05)
-                    live = LiveRect(id: id, rect: canvas.clamp(next))
-                },
-                onEnded: { _ in finish(canvas) },
-                onCancelled: { cancel() }
-            )
-            .frame(width: 56, height: 44)
-            .position(heightCentre)
-            .accessibilityIdentifier("cropResizeHeight")
-
-            let widthCentre = CGPoint(
-                x: min(max(rect.maxX + 9, 24), canvas.pageWidth - 24),
-                y: min(max(rect.midY, 24), canvas.height - 24)
-            )
+                .position(x: grips.height.midX, y: grips.height.midY)
 
             resizeHandle(width: 10, height: 46, help: "Drag to change the width")
                 .allowsHitTesting(false)
-                .position(widthCentre)
-            CropGestureSurface(
-                touch: .pencil,
-                blocksScroll: true,
-                canvasOrigin: CGPoint(x: widthCentre.x - 15, y: widthCentre.y - 28),
-                onChanged: { point in
-                    if case .resizingWidth = interaction {} else {
-                        interaction = .resizingWidth(id: crop.id, origin: canvas.rect(for: crop))
-                        selectedID = crop.id
-                    }
-                    guard case .resizingWidth(let id, let origin) = interaction,
-                          id == crop.id else { return }
-                    var next = origin
-                    next.size.width = max(point.x - origin.minX, canvas.pageWidth * 0.12)
-                    live = LiveRect(id: id, rect: canvas.clamp(next))
-                },
-                onEnded: { _ in finish(canvas) },
-                onCancelled: { cancel() }
-            )
-            .frame(width: 44, height: 56)
-            .position(widthCentre)
-            .accessibilityIdentifier("cropResizeWidth")
+                .position(x: grips.width.midX, y: grips.width.midY)
 
-            // Last, so a short crop's width target never covers it.
             deleteButton(crop)
                 .position(x: rect.maxX, y: rect.minY)
         }
@@ -492,6 +455,46 @@ struct CropSetupView: View {
     // MARK: Gestures
 
     private func begin(at point: CGPoint, _ canvas: Canvas) {
+        // An edge of the selected area wins over moving it. The two grips can
+        // overlap on a short or narrow area, so the nearer centre decides: a
+        // press aimed at the height bar can never be taken by the width one.
+        if let crop = selectedCrop {
+            let selectedRect = canvas.rect(for: crop)
+            let grips = grips(for: selectedRect, canvas: canvas)
+            var chosen: (interaction: Interaction, distance: CGFloat)?
+            for (interaction, grip) in [
+                (
+                    Interaction.resizingHeight(
+                        id: crop.id,
+                        origin: selectedRect,
+                        offset: point.y - selectedRect.maxY
+                    ),
+                    grips.height
+                ),
+                (
+                    Interaction.resizingWidth(
+                        id: crop.id,
+                        origin: selectedRect,
+                        offset: point.x - selectedRect.maxX
+                    ),
+                    grips.width
+                ),
+            ] where grip.contains(point) {
+                let dx = point.x - grip.midX
+                let dy = point.y - grip.midY
+                let distance = dx * dx + dy * dy
+                if chosen == nil || distance < chosen!.distance {
+                    chosen = (interaction, distance)
+                }
+            }
+            if let chosen {
+                selectedID = crop.id
+                interaction = chosen.interaction
+                MAHaptic.fire(.light)
+                return
+            }
+        }
+
         for crop in crops.reversed() {
             let rect = canvas.rect(for: crop)
             guard rect.contains(point) else { continue }
@@ -525,13 +528,13 @@ struct CropSetupView: View {
             next.origin.x = point.x - grab.width
             next.origin.y = point.y - grab.height
             live = LiveRect(id: id, rect: canvas.clamp(next))
-        case .resizingHeight(let id, let origin):
+        case .resizingHeight(let id, let origin, let offset):
             var next = origin
-            next.size.height = max(point.y - origin.minY, canvas.pageHeight * 0.05)
+            next.size.height = max(point.y - offset - origin.minY, canvas.pageHeight * 0.05)
             live = LiveRect(id: id, rect: canvas.clamp(next))
-        case .resizingWidth(let id, let origin):
+        case .resizingWidth(let id, let origin, let offset):
             var next = origin
-            next.size.width = max(point.x - origin.minX, canvas.pageWidth * 0.12)
+            next.size.width = max(point.x - offset - origin.minX, canvas.pageWidth * 0.12)
             live = LiveRect(id: id, rect: canvas.clamp(next))
         }
     }
