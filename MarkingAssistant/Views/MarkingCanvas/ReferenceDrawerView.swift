@@ -234,6 +234,7 @@ struct ReferenceSidebar: View {
                                 reasoningPanel(for: result)
                                     .padding(.leading, 46)
                                     .padding(.bottom, 2)
+                                    .accessibilityIdentifier("reasoning-\(result.questionRef)")
                             }
                         }
                         .padding(.vertical, 3)

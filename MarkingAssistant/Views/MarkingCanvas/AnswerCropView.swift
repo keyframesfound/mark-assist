@@ -320,6 +320,12 @@ struct AnswerCropView: View {
                     },
                     identifierSuffix: "-\(page.submission?.studentName ?? "")"
                 )
+                // The ink is drawn over the score box, and taking hits meant
+                // the box underneath never saw a finger: tapping a question
+                // whose AI mark was still a suggestion opened nothing. The
+                // drag-to-reposition is the price of that; a tap on the box is
+                // the thing a teacher does constantly.
+                .allowsHitTesting(false)
             }
 
             if let flashMarkID,

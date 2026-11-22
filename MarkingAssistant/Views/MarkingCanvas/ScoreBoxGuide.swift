@@ -21,67 +21,18 @@ struct ScoreBoxTapTarget: View {
     }
 
     var body: some View {
-        FingerTapSurface(
-            label: "Show reasoning for \(box.questionRef)",
-            identifier: "scoreBoxReasoning-\(box.questionRef)",
-            onTap: onTap
-        )
-        .frame(width: frame.width, height: frame.height)
-        .position(x: frame.midX, y: frame.midY + pageOffsetY)
-    }
-}
-
-/// A clear tap target that only a finger can hit. UIKit rather than
-/// `.onTapGesture` because SwiftUI's gesture has no touch-type filter, so a
-/// Pencil press used to open the sidebar from the box it was writing in.
-private struct FingerTapSurface: UIViewRepresentable {
-    let label: String
-    let identifier: String
-    let onTap: () -> Void
-
-    func makeUIView(context: Context) -> TapView {
-        let view = TapView()
-        view.onTap = onTap
-        view.accessibilityLabel = label
-        view.accessibilityIdentifier = identifier
-        return view
-    }
-
-    func updateUIView(_ view: TapView, context: Context) {
-        view.onTap = onTap
-        view.accessibilityLabel = label
-        view.accessibilityIdentifier = identifier
-    }
-
-    final class TapView: UIView {
-        var onTap: (() -> Void)?
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            backgroundColor = .clear
-            isOpaque = false
-
-            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
-            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            addGestureRecognizer(tap)
-
-            isAccessibilityElement = true
-            accessibilityTraits = .button
-        }
-
-        required init?(coder: NSCoder) { fatalError("not supported") }
-
-        /// A Pencil touch is not hit here at all, so it reaches the canvas.
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            let touches = event?.allTouches ?? []
-            guard let landed = touches.first(where: { $0.phase == .began }) ?? touches.first
-            else { return true }
-            return landed.type == .direct
-        }
-
-        @objc private func handleTap() {
-            onTap?()
-        }
+        // A SwiftUI tap, not a UIKit surface. The UIKit overlay stopped
+        // receiving taps once the page had been re-laid out (opening the
+        // drawer), and a box that cannot open its reasoning is worse than one
+        // that also opens it from a Pencil.
+        Color.clear
+            .frame(width: frame.width, height: frame.height)
+            .contentShape(Rectangle())
+            .position(x: frame.midX, y: frame.midY + pageOffsetY)
+            .onTapGesture(perform: onTap)
+            .accessibilityElement()
+            .accessibilityLabel("Show reasoning for \(box.questionRef)")
+            .accessibilityIdentifier("scoreBoxReasoning-\(box.questionRef)")
     }
 }
 

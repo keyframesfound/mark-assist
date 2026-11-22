@@ -157,6 +157,8 @@ final class PageScrollContainerVC: UIViewController {
     /// column was resized, not that the teacher scrolled.
     private var lastLayoutWidth: CGFloat = 0
     private var lastContentSignature = ""
+    /// The tree last handed in, kept so a width change can re-host it.
+    private var lastContent: PageStackView?
     private var lastReportedPage = -1
     private var lastReportedZoom = -1
     /// The hosted stack is invisible until its first correct layout, so the
@@ -196,6 +198,7 @@ final class PageScrollContainerVC: UIViewController {
     }
 
     func setContent(_ content: PageStackView, pageSizes: [CGSize], pageIndexes: [Int]) {
+        lastContent = content
         self.pageSizes = pageSizes
         self.pageIndexes = pageIndexes
         content.controller.pageCommands = self
@@ -291,6 +294,10 @@ final class PageScrollContainerVC: UIViewController {
         let zoom = scrollView.zoomScale
         let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
         hosting.view.frame = CGRect(origin: .zero, size: size)
+        // A new width only reaches the SwiftUI content on its own schedule;
+        // until it does, the hosted tree's gestures still belong to the old
+        // layout, and taps on the paper land nowhere. Lay it out here, while
+        // the frame and the content size already match.
         scrollView.contentSize = size
         baseContentSize = fit
         centerContent()

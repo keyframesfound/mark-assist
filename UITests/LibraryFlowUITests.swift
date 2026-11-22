@@ -1538,6 +1538,150 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "zz-score-box-reasoning")
     }
 
+    /// Tapping a second box must switch the reasoning to THAT mark. The first
+    /// tap worked because it opened the drawer; the second did nothing in the
+    /// app, so the panel stayed on the first box.
+    func testTappingASecondScoreBoxSwitchesTheReasoning() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedQuiz2C", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        let folder = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-Quiz 2C").firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 40), "Quiz 2C should be seeded")
+        folder.tap()
+
+        let assignment = app.buttons["assignmentCard-Science Quiz 2C"]
+        XCTAssertTrue(assignment.waitForExistence(timeout: 20))
+        assignment.tap()
+
+        let entry = app.buttons["entry-question-A1"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'answerCard-A1-'"))
+            .firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        sleep(2)
+
+        let first = card.descendants(matching: .any)
+            .matching(identifier: "scoreBoxReasoning-A1").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8), "The first score box should be tappable")
+        first.tap()
+        XCTAssertTrue(app.buttons["sidebarMark-A1-Aidan"].waitForExistence(timeout: 8),
+                      "The first box should open its reasoning")
+
+        let second = card.descendants(matching: .any)
+            .matching(identifier: "scoreBoxReasoning-A2").firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 8), "The second score box should be tappable")
+        second.tap()
+
+        XCTAssertTrue(app.buttons["sidebarMark-A2-Aidan"].waitForExistence(timeout: 8),
+                      "Tapping a second box must expand THAT mark's reasoning")
+        let open = Set(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'reasoning-'"))
+            .allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(open, ["reasoning-A2"], "Only the tapped mark's reasoning should be open")
+        shot(app, "zz-second-score-box-reasoning")
+    }
+
+    /// The same switching, on the whole-paper canvas.
+    func testTappingASecondScoreBoxSwitchesTheReasoningOnThePaper() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedQuiz2C", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        let folder = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-Quiz 2C").firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 40), "Quiz 2C should be seeded")
+        folder.tap()
+
+        let assignment = app.buttons["assignmentCard-Science Quiz 2C"]
+        XCTAssertTrue(assignment.waitForExistence(timeout: 20))
+        assignment.tap()
+
+        let entry = app.buttons["entry-fullPaper"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+        sleep(3)
+
+        let boxes = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'scoreBoxReasoning-'"))
+        let first = boxes.firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "The page should show tappable score boxes")
+        let firstID = first.identifier
+        first.tap()
+        XCTAssertTrue(app.descendants(matching: .any)
+                        .matching(identifier: "referenceSidebarTabs").firstMatch
+                        .waitForExistence(timeout: 8),
+                      "The first box should open the sidebar")
+
+        let others = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'scoreBoxReasoning-' AND identifier != %@", firstID))
+        let second = others.firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        second.tap()
+
+        // Which row is open? The reasoning panel lives inside the row it
+        // belongs to, so the tapped question's row must hold it and the
+        // first tap's row must not.
+        let secondRef = second.identifier
+            .replacingOccurrences(of: "scoreBoxReasoning-", with: "")
+        let panel = app.descendants(matching: .any)
+            .matching(identifier: "reasoning-\(secondRef)").firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 6),
+                      "The second box's reasoning should be the one on screen")
+        let open = Set(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'reasoning-'"))
+            .allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(open, ["reasoning-\(secondRef)"],
+                       "Only the tapped mark's reasoning should be open")
+        shot(app, "zz-paper-second-box")
+    }
+
+    /// One tap on the bar takes the AI's number. A finger tap used to land on
+    /// the ghost ink drawn over the box and do nothing.
+    func testTappingATickBarAcceptsTheAIMark() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-seedQuiz2C", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        let folder = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-Quiz 2C").firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 40), "Quiz 2C should be seeded")
+        folder.tap()
+
+        let assignment = app.buttons["assignmentCard-Science Quiz 2C"]
+        XCTAssertTrue(assignment.waitForExistence(timeout: 20))
+        assignment.tap()
+
+        let entry = app.buttons["entry-question-A1"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'answerCard-A1-'"))
+            .firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        sleep(2)
+
+        let tick = card.descendants(matching: .any)
+            .matching(identifier: "scoreTick-A1").firstMatch
+        XCTAssertTrue(tick.waitForExistence(timeout: 8), "An undecided mark should offer its tick bar")
+        tick.tap()
+
+        // The bar belongs to an undecided mark only: taking the AI's number
+        // writes the mark and the bar goes away.
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: tick)
+        waitForExpectations(timeout: 8)
+        shot(app, "zz-tick-accepted")
+    }
+
     /// The rail sits under the navigation bar. Opening the highlight chooser
     /// above it hid the Add / Edit rows behind the nav and made the button
     /// look broken; it must open downwards, fully on screen.
