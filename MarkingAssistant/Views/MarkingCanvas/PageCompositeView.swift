@@ -226,7 +226,12 @@ struct PageCompositeView: View {
                             .first { $0.questionRef == result.questionRef }?
                             .rect,
                     )
-                    .allowsHitTesting(!bookmarkMode)
+                    // Ghost ink, not a control: the badge sits exactly over
+                    // the score box, and taking hits meant the box underneath
+                    // never saw a tap — the reasoning would not open on a
+                    // question whose AI mark was still undecided, and the tick
+                    // bar beside it could lose the same touch.
+                    .allowsHitTesting(false)
                 }
 
                 // Capture sits UNDER the existing highlights: a Pencil drag
