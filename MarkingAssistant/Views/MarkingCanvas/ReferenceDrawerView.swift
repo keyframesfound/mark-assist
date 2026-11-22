@@ -255,6 +255,11 @@ struct ReferenceSidebar: View {
 
     /// Opens the tapped mark's row and scrolls it into view. Only a new token
     /// moves the list, so the reasoning stays put while the teacher works.
+    ///
+    /// It opens THAT mark and closes the others: the row list was accumulating
+    /// expanded panels, so tapping a second box left the first one open above
+    /// it and the new reasoning sat off the bottom of the panel, looking as
+    /// though the tap had done nothing.
     private func applyFocus(_ focus: SidebarFocus?, proxy: ScrollViewProxy) {
         guard let focus,
               focus.token != appliedFocusToken,
@@ -263,9 +268,11 @@ struct ReferenceSidebar: View {
         appliedFocusToken = focus.token
         tab = .markings
         withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
-            _ = expanded.insert(result.id)
+            expanded = [result.id]
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+        // The row heights settle as the previous panel closes, so the scroll
+        // waits for the new layout instead of aiming at the old one.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
             withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
                 proxy.scrollTo(result.id, anchor: .center)
             }
