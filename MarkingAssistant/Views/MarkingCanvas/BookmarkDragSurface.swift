@@ -15,8 +15,11 @@ import UIKit
 /// writes are applied on the next update pass, too late for the first
 /// movement callback.
 ///
-/// Only a finger may drag: the Pencil belongs to the capture surface, where
-/// it draws a new highlight.
+/// Either hand may drag: the Pencil moves an existing highlight (the same
+/// rule the crop screen follows), and a finger still moves one too, because a
+/// finger that starts on a highlight is not scrolling anywhere else.
+/// It sits above the capture surface, so a Pencil stroke that begins inside an
+/// existing highlight moves it instead of drawing a second one on top.
 struct BookmarkDragSurface: UIViewRepresentable {
     /// The rect as it is right now, read at touch-down.
     var currentRect: () -> CGRect
@@ -63,10 +66,14 @@ struct BookmarkDragSurface: UIViewRepresentable {
 
             pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
             pan.maximumNumberOfTouches = 1
-            // The finger moves a highlight; the Pencil draws new ones on the
-            // capture surface underneath. The two never compete because they
-            // are different touch types.
-            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            // Both hands move an existing highlight. The Pencil used to fall
+            // through to the capture surface and draw a fresh highlight over
+            // the one being edited, which is why a highlight could never be
+            // moved or resized with it.
+            pan.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.direct.rawValue),
+                NSNumber(value: UITouch.TouchType.pencil.rawValue)
+            ]
             pan.delegate = self
             addGestureRecognizer(pan)
 

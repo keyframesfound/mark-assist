@@ -101,38 +101,30 @@ struct BookmarkOverlayView: View {
     }
 
     private var deleteChip: some View {
-        Button {
-            onDelete()
-            MAHaptic.fire(.warning)
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .black))
-                .foregroundStyle(MAColor.onPrimary)
-                .frame(width: 24, height: 24)
-                .background(MABookmark.ink, in: Circle())
-                .shadow(color: MAShadow.tint.opacity(0.2), radius: 3, x: 0, y: 1)
-        }
-        .buttonStyle(.pressable)
+        BookmarkChip(
+            symbol: "xmark",
+            label: "Delete Bookmark",
+            onTap: {
+                onDelete()
+                MAHaptic.fire(.warning)
+            }
+        )
+        .frame(width: 24, height: 24)
         .offset(x: 8, y: -8)
-        .accessibilityLabel("Delete Bookmark")
     }
 
     /// Selected-state chip that reopens the note composer for this section.
     private var editNoteChip: some View {
-        Button {
-            onEditNote()
-            MAHaptic.fire(.light)
-        } label: {
-            Image(systemName: "square.and.pencil")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(MAColor.onPrimary)
-                .frame(width: 24, height: 24)
-                .background(MABookmark.ink, in: Circle())
-                .shadow(color: MAShadow.tint.opacity(0.2), radius: 3, x: 0, y: 1)
-        }
-        .buttonStyle(.pressable)
+        BookmarkChip(
+            symbol: "square.and.pencil",
+            label: "Edit Bookmark Note",
+            onTap: {
+                onEditNote()
+                MAHaptic.fire(.light)
+            }
+        )
+        .frame(width: 24, height: 24)
         .offset(x: -8, y: -8)
-        .accessibilityLabel("Edit Bookmark Note")
     }
 
     /// Passive marker on an unselected highlight that has a note attached.
@@ -335,5 +327,84 @@ struct BookmarkNoteSheet: View {
         .buttonStyle(.pressable)
         .accessibilityIdentifier("noteTag-\(tag)")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A highlight's chip, in UIKit.
+///
+/// The page's highlight-capture surface is a real subview laid over the paper,
+/// so a SwiftUI-drawn chip sits under it and a Pencil tap on the chip draws a
+/// new highlight instead of pressing it. A UIView chip is above the capture
+/// surface and takes either hand.
+private struct BookmarkChip: UIViewRepresentable {
+    let symbol: String
+    let label: String
+    let onTap: () -> Void
+
+    func makeUIView(context: Context) -> ChipView {
+        let view = ChipView()
+        view.onTap = onTap
+        view.symbol = symbol
+        view.accessibilityLabel = label
+        return view
+    }
+
+    func updateUIView(_ view: ChipView, context: Context) {
+        view.onTap = onTap
+        view.symbol = symbol
+        view.accessibilityLabel = label
+    }
+
+    final class ChipView: UIView {
+        var onTap: (() -> Void)?
+
+        var symbol: String = "" {
+            didSet {
+                guard oldValue != symbol else { return }
+                image.image = UIImage(
+                    systemName: symbol,
+                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .black)
+                )
+            }
+        }
+
+        private let image = UIImageView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = UIColor(MABookmark.ink)
+            layer.cornerRadius = 12
+            layer.shadowColor = UIColor(MAShadow.tint).cgColor
+            layer.shadowOpacity = 0.2
+            layer.shadowRadius = 3
+            layer.shadowOffset = CGSize(width: 0, height: 1)
+
+            image.tintColor = .white
+            image.contentMode = .center
+            addSubview(image)
+
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            addGestureRecognizer(tap)
+
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+        }
+
+        required init?(coder: NSCoder) { fatalError("not supported") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            image.frame = bounds
+            layer.cornerRadius = bounds.width / 2
+        }
+
+        /// A Pencil is a precise but small pointer; give the chip a little air.
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            bounds.insetBy(dx: -8, dy: -8).contains(point)
+        }
+
+        @objc private func handleTap() {
+            onTap?()
+        }
     }
 }
