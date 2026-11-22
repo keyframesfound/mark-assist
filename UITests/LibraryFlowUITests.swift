@@ -27,6 +27,27 @@ final class LibraryFlowUITests: XCTestCase {
         app.buttons["assignmentCard-\(title)"]
     }
 
+    /// Tap a score box by its guide's frame — the tap target is the page
+    /// canvas now, so there is no element to press directly.
+    private func tapScoreBox(_ app: XCUIApplication, _ ref: String, in root: XCUIElement? = nil) {
+        let scope = root ?? app
+        let panel = app.descendants(matching: .any)
+            .matching(identifier: "reasoning-\(ref)").firstMatch
+        // The page can still be settling from the previous tap, which moves the
+        // boxes under the coordinate; a second aim with a fresh frame is
+        // cheaper than a flaky suite.
+        for attempt in 0..<2 {
+            let guide = scope.descendants(matching: .any)
+                .matching(identifier: "scoreBox-\(ref)").firstMatch
+            XCTAssertTrue(guide.waitForExistence(timeout: 8), "Score box \(ref) should be on the page")
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: guide.frame.midX, dy: guide.frame.midY))
+                .tap()
+            if panel.waitForExistence(timeout: attempt == 0 ? 4 : 8) { return }
+        }
+        XCTFail("Tapping the \(ref) box never opened its reasoning")
+    }
+
     private func shot(_ app: XCUIApplication, _ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = name
@@ -1521,10 +1542,7 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         sleep(2)
 
-        let box = card.descendants(matching: .any)
-            .matching(identifier: "scoreBoxReasoning-A1").firstMatch
-        XCTAssertTrue(box.waitForExistence(timeout: 8), "The score box should be tappable")
-        box.tap()
+        tapScoreBox(app, "A1", in: card)
 
         let tabs = app.descendants(matching: .any)
             .matching(identifier: "referenceSidebarTabs").firstMatch
@@ -1566,17 +1584,11 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         sleep(2)
 
-        let first = card.descendants(matching: .any)
-            .matching(identifier: "scoreBoxReasoning-A1").firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 8), "The first score box should be tappable")
-        first.tap()
+        tapScoreBox(app, "A1", in: card)
         XCTAssertTrue(app.buttons["sidebarMark-A1-Aidan"].waitForExistence(timeout: 8),
                       "The first box should open its reasoning")
 
-        let second = card.descendants(matching: .any)
-            .matching(identifier: "scoreBoxReasoning-A2").firstMatch
-        XCTAssertTrue(second.waitForExistence(timeout: 8), "The second score box should be tappable")
-        second.tap()
+        tapScoreBox(app, "A2", in: card)
 
         XCTAssertTrue(app.buttons["sidebarMark-A2-Aidan"].waitForExistence(timeout: 8),
                       "Tapping a second box must expand THAT mark's reasoning")
@@ -1609,27 +1621,27 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(3)
 
         let boxes = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'scoreBoxReasoning-'"))
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'scoreBox-'"))
         let first = boxes.firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 10), "The page should show tappable score boxes")
-        let firstID = first.identifier
-        first.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "The page should show score boxes")
+        let firstRef = first.identifier.replacingOccurrences(of: "scoreBox-", with: "")
+        tapScoreBox(app, firstRef)
         XCTAssertTrue(app.descendants(matching: .any)
                         .matching(identifier: "referenceSidebarTabs").firstMatch
                         .waitForExistence(timeout: 8),
                       "The first box should open the sidebar")
 
         let others = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'scoreBoxReasoning-' AND identifier != %@", firstID))
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'scoreBox-' AND identifier != %@", first.identifier))
         let second = others.firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 8))
-        second.tap()
+        let secondRef = second.identifier.replacingOccurrences(of: "scoreBox-", with: "")
+        tapScoreBox(app, secondRef)
+        sleep(1)
 
         // Which row is open? The reasoning panel lives inside the row it
         // belongs to, so the tapped question's row must hold it and the
         // first tap's row must not.
-        let secondRef = second.identifier
-            .replacingOccurrences(of: "scoreBoxReasoning-", with: "")
         let panel = app.descendants(matching: .any)
             .matching(identifier: "reasoning-\(secondRef)").firstMatch
         XCTAssertTrue(panel.waitForExistence(timeout: 6),

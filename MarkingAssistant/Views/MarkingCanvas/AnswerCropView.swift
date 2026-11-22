@@ -87,20 +87,6 @@ struct AnswerCropView: View {
         scoreBoxesInteractive && isGeometrySettled && scribbleAvailableNow
     }
 
-    /// A tap target is only needed when no field is there to take the tap.
-    ///
-    /// It used to also mount whenever Scribble was unavailable, on the theory
-    /// that no field would be there to take the tap. That made the box dead on
-    /// a device without Scribble: with a pen in hand there is no field *and*
-    /// no canvas under the target, so every pencil stroke was swallowed by the
-    /// tap gesture — no ink, and a tap opened the reasoning drawer instead.
-    /// With a pen in hand the box belongs to the ink, whether that ink is read
-    /// by Scribble or by the stroke reader.
-    private var showsScoreBoxTaps: Bool {
-        guard controller.selectedTool != .eraser else { return false }
-        return !scribbleFieldsMounted
-    }
-
     /// Right margin when the page's lines leave room for a box there, left
     /// otherwise. The mark follows the same side so the two never collide.
     private var margin: ScoreBox.Margin {
@@ -200,26 +186,15 @@ struct AnswerCropView: View {
                 width: width,
                 pageHeight: pageHeight,
                 cropHeight: cropHeight,
-                scoreBoxes: scoreBoxes
-            )
-
-            // A tap target for the times the Scribble field is not mounted —
-            // pan mode, the eraser, the simulator, or a device with Scribble
-            // unavailable. It sits under the field, so handwriting still
-            // reaches the field when it exists.
-            if showsScoreBoxTaps {
-                ForEach(scoreBoxes, id: \.questionRef) { box in
-                    if let owner = result(box.questionRef) {
-                        ScoreBoxTapTarget(
-                            box: box,
-                            pageWidth: width,
-                            pageHeight: pageHeight,
-                            pageOffsetY: -CGFloat(band.top) * pageHeight,
-                            onTap: { onShowReasoning(owner) }
-                        )
-                    }
+                scoreBoxes: scoreBoxes,
+                onFingerTap: { normalized in
+                    guard !bookmarkMode,
+                          let box = scoreBoxes.first(where: { $0.rect.contains(normalized) }),
+                          let owner = result(box.questionRef)
+                    else { return }
+                    onShowReasoning(owner)
                 }
-            }
+            )
 
             // Scribble lives on each box: the score is read as text the moment
             // the pen lifts, with no recognition wait at all.
@@ -390,7 +365,8 @@ struct AnswerCropView: View {
         width: CGFloat,
         pageHeight: CGFloat,
         cropHeight: CGFloat,
-        scoreBoxes: [ScoreBox]
+        scoreBoxes: [ScoreBox],
+        onFingerTap: @escaping (CGPoint) -> Void
     ) -> some View {
         // Always the live canvas: the preview substitution dimmed the ink the
         // moment the scroll tool was picked.
@@ -421,7 +397,8 @@ struct AnswerCropView: View {
                 fingerDrawing: false,
                 // The canvas keeps page coordinates, but its window is only
                 // the band: page-sized hit areas were covering the feed.
-                visibleBand: band.top...band.bottom
+                visibleBand: band.top...band.bottom,
+                onFingerTap: onFingerTap
             )
             .frame(width: width, height: cropHeight)
         }

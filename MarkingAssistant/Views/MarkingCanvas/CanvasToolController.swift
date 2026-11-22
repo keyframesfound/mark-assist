@@ -304,6 +304,10 @@ struct CanvasPageView: UIViewRepresentable {
     /// canvas keeps its whole-page size and swallows every touch below it,
     /// which froze the feed's scrolling and the tool rail.
     var visibleBand: ClosedRange<Double>? = nil
+    /// A finger tap on the page, in page-normalized coordinates. The canvas is
+    /// the topmost view over the paper, so this is the one place a tap is
+    /// guaranteed to arrive — overlays above or below it were not.
+    var onFingerTap: ((CGPoint) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -338,6 +342,7 @@ struct CanvasPageView: UIViewRepresentable {
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
         controller.register(canvas)
         canvas.delegate = context.coordinator
+        window.onFingerTap = onFingerTap
 
         if let data = page.pkDrawingData, let drawing = try? PKDrawing(data: data) {
             canvas.drawing = drawing
@@ -355,6 +360,7 @@ struct CanvasPageView: UIViewRepresentable {
     }
 
     func updateUIView(_ window: CanvasWindowView, context: Context) {
+        window.onFingerTap = onFingerTap
         let canvas = window.canvas
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
@@ -968,8 +974,11 @@ struct CanvasPageView: UIViewRepresentable {
 /// below it, the feed's scrolling and the tool rail. This view keeps the
 /// page-sized canvas inside a window the size of the band and clips both the
 /// drawing and the touches.
-final class CanvasWindowView: UIView {
+final class CanvasWindowView: UIView, UIGestureRecognizerDelegate {
     let canvas = PKCanvasView()
+
+    /// A finger tap, in page-normalized coordinates.
+    var onFingerTap: ((CGPoint) -> Void)?
 
     var pageSize: CGSize = .zero {
         didSet {
@@ -992,6 +1001,29 @@ final class CanvasWindowView: UIView {
         isOpaque = false
         clipsToBounds = true
         addSubview(canvas)
+
+        // One tap recogniser for the whole page: a box tap, a tick tap and
+        // anything else a finger means all start here. Pencil strokes are
+        // untouched — the recogniser takes fingers only.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleFingerTap(_:)))
+        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool { true }
+
+    @objc private func handleFingerTap(_ recognizer: UITapGestureRecognizer) {
+        guard pageSize.width > 1, pageSize.height > 1 else { return }
+        let point = recognizer.location(in: canvas)
+        onFingerTap?(CGPoint(
+            x: point.x / pageSize.width,
+            y: point.y / pageSize.height
+        ))
     }
 
     required init?(coder: NSCoder) {

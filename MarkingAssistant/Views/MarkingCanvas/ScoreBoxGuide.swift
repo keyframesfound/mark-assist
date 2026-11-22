@@ -1,41 +1,5 @@
 import SwiftUI
 
-/// A transparent tap target over a score box.
-///
-/// Writing and tapping share the same square: the Scribble field handles taps
-/// when it is mounted, and this target covers the cases where it is not (pan
-/// mode, the simulator, or a device with Scribble unavailable).
-///
-/// It is a FINGER-only tap. The Pencil owns the box for writing, so a Pencil
-/// press neither opens the sidebar nor is swallowed — it carries on to the
-/// canvas, which is where a stroke in that square belongs.
-struct ScoreBoxTapTarget: View {
-    let box: ScoreBox
-    let pageWidth: CGFloat
-    let pageHeight: CGFloat
-    var pageOffsetY: CGFloat = 0
-    let onTap: () -> Void
-
-    private var frame: CGRect {
-        box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
-    }
-
-    var body: some View {
-        // A SwiftUI tap, not a UIKit surface. The UIKit overlay stopped
-        // receiving taps once the page had been re-laid out (opening the
-        // drawer), and a box that cannot open its reasoning is worse than one
-        // that also opens it from a Pencil.
-        Color.clear
-            .frame(width: frame.width, height: frame.height)
-            .contentShape(Rectangle())
-            .position(x: frame.midX, y: frame.midY + pageOffsetY)
-            .onTapGesture(perform: onTap)
-            .accessibilityElement()
-            .accessibilityLabel("Show reasoning for \(box.questionRef)")
-            .accessibilityIdentifier("scoreBoxReasoning-\(box.questionRef)")
-    }
-}
-
 /// Draws a question's score box on the page.
 ///
 /// The box is a guide, not a control: it never takes touches, so the canvas

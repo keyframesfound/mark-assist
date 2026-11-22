@@ -182,26 +182,12 @@ struct MarkingWorkspaceView: View {
             // The drawer is pinned to the leading edge; the paper takes the
             // rest. Both are anchored, so neither can be pushed past the
             // screen edge by the other.
+            // The drawer is pinned to the leading edge and the paper takes the
+            // rest, as it always did. Only the drawer's own appearance is
+            // animated: the paper re-fits once, in a single pass, because a
+            // width animated frame by frame re-lays out the whole page stack.
             let sidebarSpace = drawerPresented ? drawerWidth + Self.resizeHandleWidth : 0
-            ZStack(alignment: .topLeading) {
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .safeAreaInset(edge: .top) {
-                        // Both screens take ink. The feed hides the page pager
-                        // and zoom because it has neither. The rail is pinned
-                        // leading, so it steps aside for the drawer.
-                        toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
-                            .padding(.leading, sidebarSpace)
-                    }
-
-                // The drawer lies OVER the paper rather than beside it.
-                //
-                // Sharing the width re-fits the page, and on this canvas that
-                // resize left the paper unable to take a touch at all: it drew
-                // correctly, but every tap — a score box, a tick bar — went
-                // nowhere until something else re-hosted it. Laid on top, the
-                // page keeps its size, its place and its touches, and opening
-                // the drawer is one view sliding in.
+            HStack(spacing: 0) {
                 if drawerPresented {
                     HStack(spacing: 0) {
                         ReferenceSidebar(
@@ -231,6 +217,14 @@ struct MarkingWorkspaceView: View {
                     .offset(x: drawerSlide)
                     .opacity(drawerOpacity)
                 }
+
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top) {
+                        // Both screens take ink. The feed hides the page pager
+                        // and zoom because it has neither.
+                        toolStrip(available: max(geo.size.width - sidebarSpace - 24, 320))
+                    }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
@@ -1039,4 +1033,3 @@ private struct WorkspaceRail: View {
         .frame(maxWidth: availableWidth)
     }
 }
-

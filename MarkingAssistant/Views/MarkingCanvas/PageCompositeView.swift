@@ -130,7 +130,17 @@ struct PageCompositeView: View {
                         onTickInkChanged: { _, emptiedBoxes in
                             repairWrittenScores(emptiedBoxes: emptiedBoxes)
                         },
-                        scoreBoxes: boxes
+                        scoreBoxes: boxes,
+                        onFingerTap: { normalized in
+                            // A finger on the paper: a tap in a score box asks
+                            // for that question's reasoning. The canvas is the
+                            // page's topmost view, so this always arrives.
+                            guard !bookmarkMode,
+                                  let box = boxes.first(where: { $0.rect.contains(normalized) }),
+                                  let owner = resultsByRef[box.questionRef]
+                            else { return }
+                            onShowReasoning(owner)
+                        }
                     )
                     // The canvas lives in the page image's own coordinate space
                     // (1 pt = 1 px), so strokes mean the same thing on the paper,
@@ -144,23 +154,6 @@ struct PageCompositeView: View {
                     .scaleEffect(width / max(page.width, 1), anchor: .topLeading)
                     .frame(width: width, height: height, alignment: .topLeading)
                     .allowsHitTesting(!bookmarkMode)
-                }
-
-                // A tap target for when the Scribble field is not mounted.
-                // It sits under the field, so handwriting still reaches the
-                // field when it exists.
-                if showsScoreBoxTaps {
-                    ForEach(boxes.indices, id: \.self) { index in
-                        let box = boxes[index]
-                        if let owner = resultsByRef[box.questionRef] {
-                            ScoreBoxTapTarget(
-                                box: box,
-                                pageWidth: width,
-                                pageHeight: height,
-                                onTap: { onShowReasoning(owner) }
-                            )
-                        }
-                    }
                 }
 
                 // The system handwriting recogniser is attached to the box
@@ -329,20 +322,6 @@ struct PageCompositeView: View {
     /// Whether the boxes currently carry a writing field.
     private var scribbleFieldsMounted: Bool {
         scoreBoxesInteractive && scribbleAvailableNow
-    }
-
-    /// A tap target is only needed when no field is there to take the tap.
-    ///
-    /// It used to also mount whenever Scribble was unavailable, on the theory
-    /// that no field would be there to take the tap. That made the box dead on
-    /// a device without Scribble: with a pen in hand there is no field *and*
-    /// no canvas under the target, so every pencil stroke was swallowed by the
-    /// tap gesture — no ink, and a tap opened the reasoning drawer instead.
-    /// With a pen in hand the box belongs to the ink, whether that ink is read
-    /// by Scribble or by the stroke reader.
-    private var showsScoreBoxTaps: Bool {
-        guard controller.selectedTool != .eraser else { return false }
-        return !scribbleFieldsMounted
     }
 
     // MARK: Score boxes
