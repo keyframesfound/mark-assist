@@ -368,14 +368,15 @@ struct CropSetupView: View {
 
     /// Above the drawing surface, so a button tap never starts a drag.
     ///
-    /// Each bar is drawn on the edge it resizes and gets a finger target only
-    /// slightly larger than itself (56×34 / 34×56), mostly on the outside of
-    /// the area. A target any bigger swallowed ordinary finger movement inside
-    /// the crop and started resizing when the teacher was only panning.
+    /// Both grips are PENCIL-ONLY, like the drawing surface itself: a finger
+    /// is for panning the paper, never for editing an area. A finger that
+    /// lands on a grip is not hit by it at all, so the pan reaches the sheet
+    /// and a downward drag can never resize the width.
     ///
-    /// The target follows the live rect, and it reports its points from a
-    /// window-space origin pinned at touch-down, so it can move under the
-    /// finger without the reported point chasing itself.
+    /// The targets sit outside the area they resize, with a 2 pt gap, and
+    /// report their points from a window-space origin pinned at touch-down, so
+    /// a grip can follow the edge it resizes without the reported point
+    /// chasing itself.
     @ViewBuilder
     private func selectedControls(_ canvas: Canvas) -> some View {
         if let crop = selectedCrop {
@@ -387,12 +388,12 @@ struct CropSetupView: View {
 
             let heightCentre = CGPoint(
                 x: rect.midX,
-                y: min(rect.maxY + 6, canvas.height - 17)
+                y: min(rect.maxY + 2 + 15, canvas.height - 15)
             )
             CropGestureSurface(
-                touch: .finger,
+                touch: .pencil,
                 blocksScroll: true,
-                canvasOrigin: CGPoint(x: heightCentre.x - 28, y: heightCentre.y - 17),
+                canvasOrigin: CGPoint(x: heightCentre.x - 28, y: heightCentre.y - 15),
                 onChanged: { point in
                     if case .resizingHeight = interaction {} else {
                         interaction = .resizingHeight(id: crop.id, origin: canvas.rect(for: crop))
@@ -407,7 +408,7 @@ struct CropSetupView: View {
                 onEnded: { _ in finish(canvas) },
                 onCancelled: { cancel() }
             )
-            .frame(width: 56, height: 34)
+            .frame(width: 56, height: 30)
             .position(x: heightCentre.x, y: heightCentre.y)
             .accessibilityIdentifier("cropResizeHeight")
 
@@ -416,13 +417,13 @@ struct CropSetupView: View {
                 .position(x: rect.maxX, y: rect.midY)
 
             let widthCentre = CGPoint(
-                x: min(rect.maxX + 6, canvas.pageWidth - 17),
+                x: min(rect.maxX + 2 + 15, canvas.pageWidth - 15),
                 y: rect.midY
             )
             CropGestureSurface(
-                touch: .finger,
+                touch: .pencil,
                 blocksScroll: true,
-                canvasOrigin: CGPoint(x: widthCentre.x - 17, y: widthCentre.y - 28),
+                canvasOrigin: CGPoint(x: widthCentre.x - 15, y: widthCentre.y - 28),
                 onChanged: { point in
                     if case .resizingWidth = interaction {} else {
                         interaction = .resizingWidth(id: crop.id, origin: canvas.rect(for: crop))
@@ -437,7 +438,7 @@ struct CropSetupView: View {
                 onEnded: { _ in finish(canvas) },
                 onCancelled: { cancel() }
             )
-            .frame(width: 34, height: 56)
+            .frame(width: 30, height: 56)
             .position(x: widthCentre.x, y: widthCentre.y)
             .accessibilityIdentifier("cropResizeWidth")
 

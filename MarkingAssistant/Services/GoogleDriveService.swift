@@ -119,6 +119,54 @@ final class GoogleDriveService {
         return all
     }
 
+    /// One folder in a Drive path, for the picker's breadcrumb.
+    struct DriveFolderPath: Hashable {
+        let id: String
+        let name: String
+    }
+
+    private struct FileMeta: Decodable {
+        let id: String
+        let name: String
+        let parents: [String]?
+    }
+
+    /// The folder path from My Drive down to `folderID`.
+    ///
+    /// The picker used to open inside the work folder with no way out of it,
+    /// so a scheme or blank paper filed anywhere else could only be reached by
+    /// search. Resolving the real path lets the teacher climb out and walk
+    /// into any other folder on the Drive.
+    func folderPath(to folderID: String) async throws -> [DriveFolderPath] {
+        let myDrive = DriveFolderPath(id: "root", name: "My Drive")
+        guard folderID != "root", !folderID.isEmpty else { return [myDrive] }
+        if isMockDrive {
+            return MockDriveService.shared.folderPath(to: folderID)
+        }
+        var hops: [DriveFolderPath] = []
+        var cursor: String? = folderID
+        var seen = Set<String>()
+        while let current = cursor,
+              current != "root",
+              !seen.contains(current),
+              hops.count < 25 {
+            seen.insert(current)
+            let request = try await authorizedRequest(
+                "/files/\(current)",
+                query: ["fields": "id,name,parents", "supportsAllDrives": "true"]
+            )
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else {
+                throw apiError(data, response)
+            }
+            let meta = try decoder.decode(FileMeta.self, from: data)
+            hops.append(DriveFolderPath(id: meta.id, name: meta.name))
+            cursor = meta.parents?.first
+        }
+        return [myDrive] + hops.reversed()
+    }
+
     /// One file's metadata, wherever it lives. Sync uses this for the master
     /// documents: the scheme no longer has to sit inside the work folder to be
     /// noticed when it changes.

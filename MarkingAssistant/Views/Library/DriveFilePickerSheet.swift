@@ -3,19 +3,21 @@ import SwiftUI
 /// Browser and search for Google Drive PDF files — the "choose the marking
 /// scheme / blank version" counterpart of `DriveFolderPickerSheet`.
 ///
-/// The scheme and the blank paper do not have to live in the class's work
-/// folder, so typing in the search field searches all of Drive; browsing stays
-/// available for when the teacher knows where the file is.
+/// The scheme and the blank paper are usually filed in different folders, and
+/// often not in the class's work folder. So browsing opens on the real path to
+/// the start folder and can be walked all the way up to My Drive and back down
+/// into any other folder, and typing in the search field covers all of Drive.
 struct DriveFilePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    /// Folder browsing starts in. Search ignores it.
+    /// The folder browsing opens in. Its whole path is resolved, so the
+    /// teacher can walk out of it. Search ignores it.
     var startFolderID: String = "root"
 
     /// (driveFileID, fileName) the user chose.
     let onPick: (String, String) -> Void
 
-    @State private var breadcrumb: [(id: String, name: String)] = []
+    @State private var path: [GoogleDriveService.DriveFolderPath] = []
     @State private var entries: [GoogleDriveService.DriveFile] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -24,7 +26,7 @@ struct DriveFilePickerSheet: View {
     @ObservedObject private var auth = AuthService.shared
 
     private var currentFolderID: String {
-        breadcrumb.last?.id ?? startFolderID
+        path.last?.id ?? startFolderID
     }
 
     var body: some View {
@@ -56,7 +58,7 @@ struct DriveFilePickerSheet: View {
                 Task { await load(query: newValue) }
             }
             .task {
-                await load(query: nil)
+                await begin()
             }
             .safeAreaInset(edge: .bottom) {
                 // A Drive-wide result has no place in the breadcrumb.
@@ -103,7 +105,9 @@ struct DriveFilePickerSheet: View {
                         let isFolder = file.mimeType == "application/vnd.google-apps.folder"
                         Button {
                             if isFolder {
-                                breadcrumb.append((file.id, file.name))
+                                path.append(
+                                    GoogleDriveService.DriveFolderPath(id: file.id, name: file.name)
+                                )
                                 Task { await load(query: nil) }
                             } else {
                                 onPick(file.id, file.name)
@@ -136,48 +140,52 @@ struct DriveFilePickerSheet: View {
                 Text(
                     isSearching
                         ? "Results from all of your Drive."
-                        : "Subfolders are browsable; tap a PDF to choose it."
+                        : "Browse anywhere in Drive, or tap a PDF to choose it."
                 )
             }
         }
     }
 
+    /// The real path to the folder on screen: My Drive first, the open folder
+    /// last. Tapping a crumb walks back to it, and the leading chevron climbs
+    /// one level — that is how a scheme filed in one folder and a blank paper
+    /// filed in another are both reachable without searching by name.
     private var breadcrumbBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                Button {
-                    breadcrumb = []
-                    Task { await load(query: nil) }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "house.fill")
-                            .font(.caption2)
-                        Text("Start")
-                            .font(.footnote.weight(.medium))
-                    }
-                    .foregroundStyle(breadcrumb.isEmpty ? MAColor.onPrimary : MAColor.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(breadcrumb.isEmpty ? MAColor.primary : MAColor.secondaryContainer.opacity(0.7), in: Capsule())
-                }
-                .buttonStyle(.pressable)
-
-                ForEach(Array(breadcrumb.enumerated()), id: \.offset) { index, crumb in
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(MAColor.outline)
+                if path.count > 1 {
                     Button {
-                        breadcrumb = Array(breadcrumb.prefix(index + 1))
+                        goUp()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(MAColor.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(MAColor.secondaryContainer.opacity(0.7), in: Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("Up one folder")
+                }
+
+                ForEach(Array(path.enumerated()), id: \.offset) { index, crumb in
+                    if index > 0 {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(MAColor.outline)
+                    }
+                    Button {
+                        path = Array(path.prefix(index + 1))
                         Task { await load(query: nil) }
                     } label: {
                         Text(crumb.name)
                             .font(.footnote.weight(.medium))
                             .lineLimit(1)
-                            .foregroundStyle(index == breadcrumb.count - 1 ? MAColor.onPrimary : MAColor.primary)
+                            .foregroundStyle(index == path.count - 1 ? MAColor.onPrimary : MAColor.primary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(
-                                index == breadcrumb.count - 1 ? MAColor.primary : MAColor.secondaryContainer.opacity(0.7),
+                                index == path.count - 1 ? MAColor.primary : MAColor.secondaryContainer.opacity(0.7),
                                 in: Capsule()
                             )
                     }
@@ -186,8 +194,27 @@ struct DriveFilePickerSheet: View {
             }
             .padding(.horizontal, 14)
         }
+        .defaultScrollAnchor(.trailing)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial)
+    }
+
+    /// Resolves where the start folder sits, then lists it. If the walk fails
+    /// (offline, or a folder deleted on Drive), fall back to My Drive rather
+    /// than showing an empty screen with no way out.
+    private func begin() async {
+        do {
+            path = try await GoogleDriveService.shared.folderPath(to: startFolderID)
+        } catch {
+            path = [GoogleDriveService.DriveFolderPath(id: "root", name: "My Drive")]
+        }
+        await load(query: nil)
+    }
+
+    private func goUp() {
+        guard path.count > 1 else { return }
+        path.removeLast()
+        Task { await load(query: nil) }
     }
 
     private func signIn() {
@@ -197,7 +224,8 @@ struct DriveFilePickerSheet: View {
             defer { isSigningIn = false }
             do {
                 try await auth.signIn()
-                await load(query: searchText.isEmpty ? nil : searchText)
+                // The path walk needed a token, so it failed before sign-in.
+                await begin()
                 errorMessage = nil
             } catch {
                 if !AuthService.isUserCancellation(error) {
@@ -211,7 +239,7 @@ struct DriveFilePickerSheet: View {
         if !auth.isSignedIn {
             signIn()
         } else {
-            Task { await load(query: searchText.isEmpty ? nil : searchText) }
+            Task { await begin() }
         }
     }
 

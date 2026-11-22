@@ -149,6 +149,31 @@ final class MockDriveService {
         return copy
     }
 
+    /// The mock tree's folder path, matching `folderPath(to:)` on the real
+    /// service: drive root first, the folder itself last.
+    func folderPath(to folderID: String) -> [GoogleDriveService.DriveFolderPath] {
+        var trail: [Node] = []
+        func walk(_ node: Node, _ stack: [Node]) -> Bool {
+            let path = stack + [node]
+            if node.id == folderID {
+                trail = path
+                return true
+            }
+            for child in node.children where walk(child, path) {
+                return true
+            }
+            return false
+        }
+        _ = walk(root, [])
+        let hops = trail.map {
+            GoogleDriveService.DriveFolderPath(id: $0.id, name: $0.name)
+        }
+        // The mock root is already "My Drive"; don't repeat it.
+        return hops.first?.id == "root"
+            ? hops
+            : [GoogleDriveService.DriveFolderPath(id: "root", name: "My Drive")] + hops
+    }
+
     /// Drive-wide name search over the mock tree, matching
     /// `GoogleDriveService.searchPDFs(named:)`.
     func searchPDFs(named query: String) throws -> [GoogleDriveService.DriveFile] {
