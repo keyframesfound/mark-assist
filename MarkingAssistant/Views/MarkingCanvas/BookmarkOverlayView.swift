@@ -45,6 +45,15 @@ struct BookmarkOverlayView: View {
                 noteBadge
             }
         }
+        // The two resize bars, exactly where the crop screen puts its own:
+        // one under the bottom edge for the height, one beside the right edge
+        // for the width. They appear with the selection, like a crop's grips.
+        .overlay(alignment: .bottom) {
+            if isSelected { heightBar }
+        }
+        .overlay(alignment: .trailing) {
+            if isSelected { widthBar }
+        }
         .frame(width: displaySize.width, height: displaySize.height)
         .position(x: displayOrigin.x + displaySize.width / 2,
                   y: displayOrigin.y + displaySize.height / 2)
@@ -95,21 +104,21 @@ struct BookmarkOverlayView: View {
             // The identifier lives on the shape itself — on the composite it
             // would bleed onto every chip child and double-count overlays.
             .accessibilityIdentifier("bookmarkOverlay")
-            .overlay(alignment: .bottomTrailing) {
-                resizeHandle
-            }
     }
 
     private var deleteChip: some View {
         BookmarkChip(
             symbol: "xmark",
             label: "Delete Bookmark",
+            background: MAColor.errorContainer,
+            glyph: MAColor.onErrorContainer,
+            border: MAColor.surfaceLowest,
             onTap: {
                 onDelete()
                 MAHaptic.fire(.warning)
             }
         )
-        .frame(width: 24, height: 24)
+        .frame(width: 26, height: 26)
         .offset(x: 8, y: -8)
     }
 
@@ -118,6 +127,9 @@ struct BookmarkOverlayView: View {
         BookmarkChip(
             symbol: "square.and.pencil",
             label: "Edit Bookmark Note",
+            background: MABookmark.ink,
+            glyph: MAColor.onPrimary,
+            border: nil,
             onTap: {
                 onEditNote()
                 MAHaptic.fire(.light)
@@ -145,29 +157,51 @@ struct BookmarkOverlayView: View {
             .accessibilityHidden(true)
     }
 
-    private var resizeHandle: some View {
-        Image(systemName: "arrow.down.right.and.arrow.up.left")
-            .font(.system(size: 10, weight: .black))
-            .foregroundStyle(MABookmark.ink)
-            .frame(width: 24, height: 24)
-            .background(.ultraThinMaterial, in: Circle())
+    /// The crop screen's height grip: a pill under the bottom edge that
+    /// changes only the height.
+    private var heightBar: some View {
+        axisBar(alongX: true)
+            .offset(y: 14)
+    }
+
+    /// The crop screen's width grip: a pill beside the right edge that changes
+    /// only the width.
+    private var widthBar: some View {
+        axisBar(alongX: false)
+            .offset(x: 14)
+    }
+
+    private func axisBar(alongX: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(MABookmark.ink)
+            .frame(width: alongX ? 46 : 10, height: alongX ? 10 : 46)
             .overlay {
-                Circle().strokeBorder(MAColor.hairline, lineWidth: 0.5)
+                Capsule()
+                    .fill(MAColor.onPrimary.opacity(0.85))
+                    .frame(width: alongX ? 18 : 3, height: alongX ? 3 : 18)
             }
-            .shadow(color: MAShadow.tint.opacity(0.15), radius: 3, x: 0, y: 1)
-            .offset(x: 6, y: 6)
-            // Its own surface so a corner drag resizes instead of moving the
-            // whole highlight.
             .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(MAColor.surfaceLowest.opacity(0.9), lineWidth: 1.5)
+            }
+            .overlay {
+                // A target wider than the ink, the way the crop's grips work:
+                // a Pencil on the bar always lands inside the surface.
                 BookmarkDragSurface(
                     currentRect: { bookmark.rect },
-                    onChanged: { translation, origin in resize(from: origin, by: translation) },
+                    onChanged: { translation, origin in
+                        if alongX {
+                            resizeHeight(from: origin, by: translation)
+                        } else {
+                            resizeWidth(from: origin, by: translation)
+                        }
+                    },
                     onEnded: { commitDraft() },
                     onTap: {}
                 )
-                .contentShape(Circle())
+                .frame(width: alongX ? 56 : 32, height: alongX ? 32 : 56)
             }
-            .accessibilityLabel("Resize Bookmark")
+            .accessibilityLabel(alongX ? "Resize Bookmark Height" : "Resize Bookmark Width")
     }
 
     // MARK: Drag maths
@@ -185,15 +219,26 @@ struct BookmarkOverlayView: View {
         )
     }
 
-    private func resize(from origin: CGRect, by translation: CGSize) {
-        let minWidth = minSize / max(pageWidth, 1)
+    private func resizeHeight(from origin: CGRect, by translation: CGSize) {
         let minHeight = minSize / max(pageHeight, 1)
         draftRect = normalized(
             CGRect(
                 x: origin.minX,
                 y: origin.minY,
-                width: max(origin.width + translation.width / max(pageWidth, 1), minWidth),
+                width: origin.width,
                 height: max(origin.height + translation.height / max(pageHeight, 1), minHeight)
+            )
+        )
+    }
+
+    private func resizeWidth(from origin: CGRect, by translation: CGSize) {
+        let minWidth = minSize / max(pageWidth, 1)
+        draftRect = normalized(
+            CGRect(
+                x: origin.minX,
+                y: origin.minY,
+                width: max(origin.width + translation.width / max(pageWidth, 1), minWidth),
+                height: origin.height
             )
         )
     }
@@ -339,19 +384,27 @@ struct BookmarkNoteSheet: View {
 private struct BookmarkChip: UIViewRepresentable {
     let symbol: String
     let label: String
+    let background: Color
+    let glyph: Color
+    let border: Color?
     let onTap: () -> Void
 
     func makeUIView(context: Context) -> ChipView {
         let view = ChipView()
-        view.onTap = onTap
-        view.symbol = symbol
-        view.accessibilityLabel = label
+        apply(to: view)
         return view
     }
 
     func updateUIView(_ view: ChipView, context: Context) {
+        apply(to: view)
+    }
+
+    private func apply(to view: ChipView) {
         view.onTap = onTap
         view.symbol = symbol
+        view.tint = background
+        view.glyph = glyph
+        view.border = border
         view.accessibilityLabel = label
     }
 
@@ -367,6 +420,10 @@ private struct BookmarkChip: UIViewRepresentable {
                 )
             }
         }
+
+        var tint: Color = MABookmark.ink { didSet { backgroundColor = UIColor(tint) } }
+        var glyph: Color = MAColor.onPrimary { didSet { image.tintColor = UIColor(glyph) } }
+        var border: Color? { didSet { setNeedsLayout() } }
 
         private let image = UIImageView()
 
@@ -396,6 +453,8 @@ private struct BookmarkChip: UIViewRepresentable {
             super.layoutSubviews()
             image.frame = bounds
             layer.cornerRadius = bounds.width / 2
+            layer.borderWidth = border == nil ? 0 : 2
+            layer.borderColor = border.map { UIColor($0).cgColor }
         }
 
         /// A Pencil is a precise but small pointer; give the chip a little air.
