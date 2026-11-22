@@ -14,6 +14,9 @@ import UIKit
 /// The drag's starting rect is captured here (not in SwiftUI state): state
 /// writes are applied on the next update pass, too late for the first
 /// movement callback.
+///
+/// Only a finger may drag: the Pencil belongs to the capture surface, where
+/// it draws a new highlight.
 struct BookmarkDragSurface: UIViewRepresentable {
     /// The rect as it is right now, read at touch-down.
     var currentRect: () -> CGRect
@@ -60,8 +63,10 @@ struct BookmarkDragSurface: UIViewRepresentable {
 
             pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
             pan.maximumNumberOfTouches = 1
-            // The Pencil moves the highlight; a finger must scroll instead.
-            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+            // The finger moves a highlight; the Pencil draws new ones on the
+            // capture surface underneath. The two never compete because they
+            // are different touch types.
+            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             pan.delegate = self
             addGestureRecognizer(pan)
 

@@ -22,8 +22,8 @@ protocol PageCommands: AnyObject {
 /// competing drag gestures left zoomed pages unable to scroll.
 struct PageZoomScroller: UIViewControllerRepresentable {
     let pages: [ReviewPage]
-    /// Observed so the scroll view's pan recogniser stands down the moment
-    /// the highlight tool (or its Add/Edit submode) takes the page's touches.
+    /// Observed so the scroll view can react to the current tool. Scrolling
+    /// itself stays finger-only; the Pencil is filtered out at the recogniser.
     @ObservedObject var controller: CanvasToolController
     var bookmarkEpoch: Int = 0
     let onStateChange: (Submission) -> Void

@@ -28,6 +28,10 @@ struct ScoreBox: Equatable {
     static let minSide: CGFloat = 0.042
     /// Vertical breathing room between two boxes in one margin.
     static let gap: CGFloat = 0.008
+    /// An approximation of the tick bar's row in page fractions, used only to
+    /// grow a crop band tall enough for the bars. The real placement measures
+    /// the rendered page, so this never decides where a bar goes.
+    static let tickRowFraction: CGFloat = 0.030
     /// Distance kept from the page edge the box hugs.
     static let leadingInset: CGFloat = 0.014
     /// A4's height ÷ width. Used where no real page is at hand.
@@ -187,11 +191,14 @@ struct ScoreBox: Equatable {
         /// box's visible gap is too tight to hold anything else; a caller that
         /// parks a control under each box raises the floor so the column makes
         /// room for it instead of letting the control overlap a neighbour.
-        minimumGap: CGFloat = ScoreBox.gap
+        minimumGap: CGFloat = ScoreBox.gap,
+        /// Room kept free below the last box, so a control under it still has
+        /// somewhere to sit instead of being pushed off the page.
+        bottomReserve: CGFloat = 0
     ) -> [ScoreBox] {
         guard !questions.isEmpty else { return [] }
         let topLimit = band.map { CGFloat($0.top) + 0.004 } ?? 0.006
-        let bottomLimit = band.map { CGFloat($0.bottom) - 0.004 } ?? 0.994
+        let bottomLimit = (band.map { CGFloat($0.bottom) - 0.004 } ?? 0.994) - bottomReserve
         let available = max(bottomLimit - topLimit, 0.001)
         let extent = CGFloat(questions.count)
         let gapCount = CGFloat(max(questions.count - 1, 0))

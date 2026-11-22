@@ -445,7 +445,8 @@ final class ScoreBoxTests: XCTestCase {
             for: (1...count).map { ("Q\($0)", 0.5) },
             margin: margin,
             size: ScoreBox.defaultSize,
-            minimumGap: ScoreTickButton.reservedHeight / pageHeight
+            minimumGap: ScoreTickButton.reservedHeight / pageHeight,
+            bottomReserve: ScoreTickButton.reservedHeight / pageHeight
         )
         XCTAssertEqual(boxes.count, count)
 
@@ -463,15 +464,15 @@ final class ScoreBoxTests: XCTestCase {
                 pageHeight: pageHeight,
                 placement: placement
             )
-            let radius = ScoreTickButton.diameter / 2
-            let circle = CGRect(
-                x: center.x - radius,
-                y: center.y - radius,
-                width: ScoreTickButton.diameter,
-                height: ScoreTickButton.diameter
+            // The bar is as wide as the box and `height` tall, with the same
+            // 4 pt of air the column reserved.
+            let bar = CGRect(
+                x: center.x - box.frame(pageWidth: pageWidth, pageHeight: pageHeight).width / 2,
+                y: center.y - ScoreTickButton.height / 2,
+                width: box.frame(pageWidth: pageWidth, pageHeight: pageHeight).width,
+                height: ScoreTickButton.height
             )
-            // Include the shadow's reach when judging the gap.
-            let withShadow = circle.insetBy(dx: -4, dy: -4)
+            let withShadow = bar.insetBy(dx: -4, dy: -4)
             ticks.append((box.questionRef, withShadow))
 
             for other in boxes where other.questionRef != box.questionRef {

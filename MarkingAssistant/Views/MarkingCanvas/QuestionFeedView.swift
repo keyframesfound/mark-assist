@@ -407,7 +407,7 @@ struct QuestionFeedView: View {
                 // margin. A three-question crop is often shorter than three
                 // boxes, so the slice grows to fit them instead of squeezing
                 // the boxes into each other.
-                let band = segment.band.expandedToFit(boxCount: results.count)
+                let band = segment.band.expandedToFit(boxCount: results.count, tickRows: true)
                 let blocks = pageBlocks[pageKey(student, page.pageIndex)] ?? []
                 let bookmarks = (marksByPage[page.pageIndex] ?? []).filter {
                     band.intersects(originY: $0.originY, rectHeight: $0.height)

@@ -7,8 +7,8 @@ import SwiftUI
 /// zoom, exactly like the AI suggestion ink.
 ///
 /// Touch handling lives in `BookmarkDragSurface`, a UIKit pan recogniser that
-/// takes the Pencil only, so a Pencil drag on the highlight moves it while a
-/// finger scrolls the paper underneath. A finger tap still selects the
+/// takes a finger only, so dragging a highlight moves it while the Pencil
+/// draws a new one on the capture surface underneath. Tapping selects the
 /// highlight, which reveals the note and delete chips.
 struct BookmarkOverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,7 +22,7 @@ struct BookmarkOverlayView: View {
     var onCommit: () -> Void = {}
 
     @State private var isSelected = false
-    /// The rect as the Pencil has it, while a drag is in flight. Writing the
+    /// The rect as the finger has it, while a drag is in flight. Writing the
     /// model on every sample invalidated every view that reads the bookmark —
     /// and with it the whole page's layout — once per touch event, so the
     /// drag moves a local copy and commits it once on release.
@@ -227,16 +227,34 @@ struct BookmarkOverlayView: View {
 }
 
 /// Quick note composer that opens the moment a highlight is drawn (and again
-/// from the overlay's note chip). Edits bind straight into the model, so
-/// dismissing — Done or swipe — keeps whatever is typed.
+/// from the overlay's note chip).
+///
+/// Tapping a tag is the whole job — most highlights are "common mistake" or
+/// "question crop", and asking a teacher to type that on a Pencil keyboard
+/// every time is friction for nothing. Typing stays available for the times a
+/// tag is not enough, but it is never required and the sheet does not steal
+/// focus, so the keyboard only appears if they tap the box.
 struct BookmarkNoteSheet: View {
     @Bindable var bookmark: BookmarkRect
     @Environment(\.dismiss) private var dismiss
     @FocusState private var noteFocused: Bool
 
+    /// The handful of things teachers actually flag on a paper. Deliberately
+    /// short: a long menu is slower than typing.
+    private static let presetTags = [
+        "Common mistake",
+        "Question crop",
+        "Misread question",
+        "Incomplete working",
+        "Method error",
+        "Units wrong",
+        "Good example",
+        "Follow up",
+    ]
+
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 13, weight: .semibold))
@@ -245,6 +263,16 @@ struct BookmarkNoteSheet: View {
                         .font(.maCaption)
                         .foregroundStyle(MAColor.onSurfaceVariant)
                 }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.presetTags, id: \.self) { tag in
+                            tagChip(tag)
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+
                 TextEditor(text: $bookmark.note)
                     .font(.maBodyMD)
                     .foregroundStyle(MAColor.onSurface)
@@ -254,16 +282,18 @@ struct BookmarkNoteSheet: View {
                         MAColor.surfaceContainer,
                         in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
                     )
-                    .frame(minHeight: 130)
+                    .frame(minHeight: 96)
                     .focused($noteFocused)
-                Text("Why does this section need a second look?")
+                    .accessibilityIdentifier("noteField")
+
+                Text("Tap a tag. Only type if you want to add detail.")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.outline)
                 Spacer(minLength: 0)
             }
             .padding(18)
             .background(MAColor.surface)
-            .navigationTitle("Section Note")
+            .navigationTitle("Highlight")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -273,15 +303,37 @@ struct BookmarkNoteSheet: View {
                         .accessibilityIdentifier("noteDone")
                 }
             }
-            .onAppear {
-                // Sheets resize around the keyboard; give the detent a beat
-                // before stealing focus so the cursor doesn't jump.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(350))
-                    noteFocused = true
-                }
-            }
         }
-        .presentationDetents([.height(280), .medium])
+        .presentationDetents([.height(300), .medium])
+    }
+
+    /// One tag, one tap. Tapping the selected tag clears it; the chip row is
+    /// also the read-out, so the note and the chips never disagree.
+    private func tagChip(_ tag: String) -> some View {
+        let selected = bookmark.note == tag
+        return Button {
+            MAHaptic.fire(.light)
+            bookmark.note = selected ? "" : tag
+        } label: {
+            Text(tag)
+                .font(.maLabelMD)
+                .foregroundStyle(selected ? MABookmark.ink : MAColor.onSurfaceVariant)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(
+                    selected ? MABookmark.fill : MAColor.surfaceContainer,
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        selected ? MABookmark.ink.opacity(0.45) : Color.clear,
+                        lineWidth: 1
+                    )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityIdentifier("noteTag-\(tag)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

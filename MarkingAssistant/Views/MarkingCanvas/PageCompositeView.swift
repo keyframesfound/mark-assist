@@ -353,7 +353,8 @@ struct PageCompositeView: View {
             // Leave room under every box for its tick. The gap is a page
             // fraction, so the reserved space is the control's height taken
             // at the size the page is actually drawn.
-            minimumGap: ScoreTickButton.reservedHeight / max(height, 1)
+            minimumGap: ScoreTickButton.reservedHeight / max(height, 1),
+            bottomReserve: ScoreTickButton.reservedHeight / max(height, 1)
         )
     }
 

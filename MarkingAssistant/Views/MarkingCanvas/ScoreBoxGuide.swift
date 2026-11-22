@@ -108,12 +108,11 @@ struct ScoreBoxGuide: View {
 
 /// One-tap acceptance of the AI's suggested mark.
 ///
-/// It is a finger target, not an ink surface: it is always placed clear of the
-/// box, because a Pencil stroke inside the box belongs to the writing field.
-/// Below the box is the default; when the next box is too close it goes above,
-/// and when both are blocked it goes to the page-edge side of the box.
+/// A bar the width of the score box, sitting clear of it: the box is where the
+/// Pencil writes, so this control is finger-only and never overlap the box or
+/// the box below. It disappears the moment a number is written.
 struct ScoreTickButton: View {
-    enum Placement { case below, above, outer }
+    enum Placement { case below, above }
 
     let box: ScoreBox
     let pageWidth: CGFloat
@@ -122,13 +121,14 @@ struct ScoreTickButton: View {
     let placement: Placement
     let onTap: () -> Void
 
-    static let diameter: CGFloat = 24
-    /// Space between the box and the circle.
+    /// Same height as before; only the shape changed from a circle to a bar
+    /// as wide as the box it belongs to.
+    static let height: CGFloat = 24
+    /// Space between the box and the bar.
     static let gap: CGFloat = 2
-    /// What the box column must leave between two boxes so this control fits
-    /// below the upper one: the circle, its gap, and 4 pt of air so neither
-    /// the circle nor its shadow touches the next box.
-    static let reservedHeight: CGFloat = diameter + gap + 4
+    /// What the box column must leave between two boxes so this bar fits under
+    /// the upper one: the bar, its gap, and 4 pt of air.
+    static let reservedHeight: CGFloat = height + gap + 4
 
     private var frame: CGRect {
         box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
@@ -144,7 +144,7 @@ struct ScoreTickButton: View {
         )
     }
 
-    /// The circle's centre, in the caller's coordinate space. Split out so the
+    /// The bar's centre, in the caller's coordinate space. Split out so the
     /// placement rules are testable without rendering.
     static func center(
         for box: ScoreBox,
@@ -154,58 +154,32 @@ struct ScoreTickButton: View {
         placement: Placement
     ) -> CGPoint {
         let frame = box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
-        let radius = diameter / 2
         switch placement {
         case .below:
             return CGPoint(
                 x: frame.midX,
-                y: frame.maxY + gap + radius + pageOffsetY
+                y: frame.maxY + gap + height / 2 + pageOffsetY
             )
         case .above:
-            // The box above may already have put its own tick in this gap.
-            // Shift sideways so the two sit beside each other instead of on
-            // top of each other; still above this box, so no box is covered.
-            let inward: CGFloat = box.rect.midX > 0.5 ? -1 : 1
             return CGPoint(
-                x: frame.midX + inward * (diameter + 12),
-                y: frame.minY - gap - radius + pageOffsetY
+                x: frame.midX,
+                y: frame.minY - gap - height / 2 + pageOffsetY
             )
-        case .outer:
-            // The box hugs a page edge, so the outside of that edge is the
-            // only clear side left. Clamped to stay on the page: a control
-            // half off the paper is worse than one that overlaps its own box.
-            let edge: CGFloat = 2
-            let x = box.rect.midX > 0.5
-                ? min(frame.maxX + gap + radius, pageWidth - radius - edge)
-                : max(frame.minX - gap - radius, radius + edge)
-            return CGPoint(x: x, y: frame.midY + pageOffsetY)
         }
     }
 
     var body: some View {
-        Button {
-            MAHaptic.fire(.light)
-            onTap()
-        } label: {
-            Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .black))
-                .foregroundStyle(.white)
-                .frame(width: Self.diameter, height: Self.diameter)
-                .background(MAInk.full, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.55), lineWidth: 1))
-                .shadow(color: MAShadow.tint.opacity(0.18), radius: 3, x: 0, y: 1)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.pressable)
+        TickBar(
+            label: "Use the AI's score for \(box.questionRef)",
+            identifier: "scoreTick-\(box.questionRef)",
+            onTap: onTap
+        )
+        .frame(width: frame.width, height: Self.height)
         .position(center)
-        .accessibilityLabel("Use the AI's score for \(box.questionRef)")
-        .accessibilityHint("Puts the suggested mark in the box and turns it green")
-        .accessibilityIdentifier("scoreTick-\(box.questionRef)")
     }
 
-    /// Where to put the button without covering the box or the next one.
-    /// `boxes` is the whole page's column; the nearest box below and above
-    /// decide whether there is room. Falls back to the page-edge side.
+    /// Where to put the bar without covering the box or the next one.
+    /// `boxes` is the whole page's column.
     static func placement(
         for box: ScoreBox,
         among boxes: [ScoreBox],
@@ -213,17 +187,15 @@ struct ScoreTickButton: View {
         pageHeight: CGFloat
     ) -> Placement {
         let selfFrame = box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
-        // The circle, its gap and the air before the neighbour. The box column
-        // is asked to leave this much between boxes (`minimumGap:`), so a
-        // column that has been laid out with room always chooses `.below`
-        // instead of squeezing the control into a neighbour.
+        // The bar, its gap and the air before the neighbour. The box column is
+        // asked to leave this much between boxes, and the band is grown by the
+        // same amount, so `below` is the normal answer.
         let required = reservedHeight
         let frames = boxes
             .filter { $0.questionRef != box.questionRef }
             .map { $0.frame(pageWidth: pageWidth, pageHeight: pageHeight) }
 
-        // A box at the end of the column measures against the page edge. The
-        // margins match `ScoreBox`'s own inset from the paper.
+        // A box at the end of the column measures against the page edge.
         let nextBelow = frames
             .filter { $0.minY >= selfFrame.maxY }
             .map(\.minY)
@@ -238,6 +210,83 @@ struct ScoreTickButton: View {
         let tolerance: CGFloat = 0.5
         if nextBelow - selfFrame.maxY >= required - tolerance { return .below }
         if selfFrame.minY - nextAbove >= required - tolerance { return .above }
-        return .outer
+        return .below
+    }
+}
+
+/// The bar itself, in UIKit so the finger target can be larger than the ink
+/// and so the Pencil can never trigger it.
+private struct TickBar: UIViewRepresentable {
+    let label: String
+    let identifier: String
+    let onTap: () -> Void
+
+    func makeUIView(context: Context) -> TickView {
+        let view = TickView()
+        view.onTap = onTap
+        view.accessibilityLabel = label
+        view.accessibilityIdentifier = identifier
+        return view
+    }
+
+    func updateUIView(_ view: TickView, context: Context) {
+        view.onTap = onTap
+        view.accessibilityLabel = label
+        view.accessibilityIdentifier = identifier
+    }
+
+    final class TickView: UIView, UIGestureRecognizerDelegate {
+        var onTap: (() -> Void)?
+
+        private let fill = CAShapeLayer()
+        private let mark = UIImageView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isOpaque = false
+
+            fill.fillColor = MAInk.full.cgColor
+            layer.addSublayer(fill)
+
+            mark.image = UIImage(
+                systemName: "checkmark",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .black)
+            )
+            mark.tintColor = .white
+            mark.contentMode = .center
+            addSubview(mark)
+
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            // The Pencil writes in the box next door; it must never accept a
+            // mark by touching a button.
+            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            addGestureRecognizer(tap)
+
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+        }
+
+        required init?(coder: NSCoder) { fatalError("not supported") }
+
+        /// A finger target bigger than the bar: taps were landing just outside
+        /// and needing a second press.
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            bounds.insetBy(dx: -10, dy: -6).contains(point)
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            fill.frame = bounds
+            fill.path = UIBezierPath(roundedRect: bounds, cornerRadius: 6).cgPath
+            mark.frame = bounds
+        }
+
+        @objc private func handleTap() {
+            MAHaptic.fire(.light)
+            onTap?()
+        }
     }
 }

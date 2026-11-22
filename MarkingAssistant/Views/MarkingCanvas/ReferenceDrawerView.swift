@@ -459,7 +459,7 @@ struct ReferenceSidebar: View {
                     Text("No highlights yet")
                         .font(.maLabelMD)
                         .foregroundStyle(MAColor.onSurface)
-                    Text("Pick the bookmark tool and drag over an area to flag it for the review lesson. Whatever you note as the reason shows up here.")
+                    Text("Pick the highlight tool and draw over an area with the Pencil. Tap a tag, or type a reason, and it shows up here.")
                         .font(.maCaption)
                         .foregroundStyle(MAColor.onSurfaceVariant)
                         .multilineTextAlignment(.center)

@@ -58,8 +58,15 @@ extension CropBand {
     /// about; this only makes the card tall enough to show every mark box,
     /// extending downwards first and back towards the top when the crop sits
     /// at the bottom of the page.
-    func expandedToFit(boxCount: Int) -> CropBand {
-        let needed = Double(ScoreBox.requiredBandHeight(for: boxCount))
+    func expandedToFit(boxCount: Int, tickRows: Bool = false) -> CropBand {
+        var needed = Double(ScoreBox.requiredBandHeight(for: boxCount))
+        if tickRows {
+            // Each box may carry a tick bar under it. The bar is a fixed
+            // number of points, so the band grows by an approximation of its
+            // height in page fractions; `placements` still fits the column to
+            // whatever it is actually given.
+            needed += Double(boxCount) * Double(ScoreBox.tickRowFraction)
+        }
         guard needed > height + 0.0001 else { return self }
 
         var top = self.top

@@ -167,7 +167,8 @@ struct AnswerCropView: View {
             size: boxSize,
             // Leave room under every box for its tick, so the control can sit
             // in the column's gap rather than on a neighbour.
-            minimumGap: ScoreTickButton.reservedHeight / max(pageHeight, 1)
+            minimumGap: ScoreTickButton.reservedHeight / max(pageHeight, 1),
+            bottomReserve: ScoreTickButton.reservedHeight / max(pageHeight, 1)
         )
         func result(_ ref: String) -> QuestionResult? {
             results.first { $0.questionRef == ref }
