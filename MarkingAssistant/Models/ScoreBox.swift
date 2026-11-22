@@ -332,3 +332,89 @@ struct ScoreBox: Equatable {
         )
     }
 }
+
+// MARK: - The paper's own total
+
+/// Where a marked paper's total belongs.
+///
+/// A worksheet usually prints its own total field — "Marks: ___/30" in the
+/// header. Writing the total there looks like the paper was marked; writing it
+/// in the top-right whitespace is the fallback for papers that print none. The
+/// canvas and the exported PDF both ask this type, so the number lands in the
+/// same place on screen and on paper.
+enum PaperTotal {
+    /// The printed field, in page-normalized coordinates, from the blank
+    /// version's OCR. Nil when the page prints no total field.
+    static func field(in blocks: [OCRTextBlock]) -> CGRect? {
+        for block in blocks {
+            let text = block.text
+            let lower = text.lowercased()
+            guard let marks = lower.range(of: "marks") else { continue }
+            // A line that merely talks about marking is not a field.
+            guard lower.contains(":") || lower.contains("/") || lower.contains("_") else { continue }
+
+            let characters = max(text.count, 1)
+            let start = text.distance(from: text.startIndex, to: marks.upperBound)
+            let after = text[marks.upperBound...]
+            let slash = after.firstIndex(of: "/")
+
+            let x = block.x + block.width * Double(start) / Double(characters)
+            var width: Double
+            if let slash {
+                let end = text.distance(from: text.startIndex, to: slash)
+                width = block.width * Double(max(end - start, 1)) / Double(characters)
+            } else {
+                // OCR often splits "Marks:" and the blank into separate boxes.
+                // From the end of the word is the field either way.
+                width = max(0.07, block.width * 0.25)
+            }
+            if width < 0.035 { width = 0.07 }
+            let clampedX = min(max(x, 0), 0.94)
+            let clampedWidth = min(width, 1 - clampedX)
+            guard clampedWidth > 0.02 else { continue }
+
+            return CGRect(
+                x: clampedX,
+                y: min(max(block.y, 0), 0.98),
+                width: clampedWidth,
+                height: max(block.height, 0.012)
+            )
+        }
+        return nil
+    }
+
+    /// What to write. A printed field already ends in "/30", so the blank
+    /// takes the awarded total alone; the corner has no printed maximum, so
+    /// it carries the whole fraction.
+    static func text(total: Double, maxTotal: Double, field: CGRect?) -> String {
+        field == nil
+            ? "\(Format.mark(total)) / \(Format.mark(maxTotal))"
+            : Format.mark(total)
+    }
+
+    /// The rect the total text is drawn in, in page points. The field centres
+    /// the number inside the blank it was printed for; the fallback pins it to
+    /// the top-right corner with the same margin as the old summary box.
+    static func rect(field: CGRect?, pageSize: CGSize, textSize: CGSize) -> CGRect {
+        guard let field else {
+            return CGRect(
+                x: max(pageSize.width - textSize.width - 24, 8),
+                y: 24,
+                width: textSize.width,
+                height: textSize.height
+            )
+        }
+        let box = CGRect(
+            x: field.minX * pageSize.width,
+            y: field.minY * pageSize.height,
+            width: field.width * pageSize.width,
+            height: field.height * pageSize.height
+        )
+        return CGRect(
+            x: box.midX - textSize.width / 2,
+            y: box.midY - textSize.height / 2,
+            width: textSize.width,
+            height: textSize.height
+        )
+    }
+}

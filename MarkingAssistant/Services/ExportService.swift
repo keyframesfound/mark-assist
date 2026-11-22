@@ -25,6 +25,9 @@ struct MarkedPDFJob: Sendable {
     let pages: [Page]
     let total: Double
     let maxTotal: Double
+    /// Where the paper prints its own total field, page-normalized. Nil means
+    /// the top-right whitespace.
+    let totalField: CGRect?
 }
 
 /// Renders flattened marked PDFs, bundles exports, and writes back to Drive.
@@ -71,7 +74,12 @@ enum ExportService {
                 isTitlePage: page.pageIndex == 0
             )
         }
-        return MarkedPDFJob(pages: jobPages, total: submission.totalFinalMark, maxTotal: assignment.maxTotal)
+        return MarkedPDFJob(
+            pages: jobPages,
+            total: submission.totalFinalMark,
+            maxTotal: assignment.maxTotal,
+            totalField: assignment.totalFieldRect
+        )
     }
 
     /// Does the rasterising. Safe off the main thread: no SwiftData, no models.
@@ -80,7 +88,13 @@ enum ExportService {
         for page in job.pages {
             guard let path = page.imagePath,
                   let base = PDFProcessingService.shared.loadPageImage(relativePath: path) else { continue }
-            let overlay = renderOverlay(for: page, pageSize: base.size, total: job.total, maxTotal: job.maxTotal)
+            let overlay = renderOverlay(
+                for: page,
+                pageSize: base.size,
+                total: job.total,
+                maxTotal: job.maxTotal,
+                totalField: job.totalField
+            )
             pagePairs.append((base, overlay))
         }
         guard !pagePairs.isEmpty else { return nil }
@@ -91,7 +105,8 @@ enum ExportService {
         for page: MarkedPDFJob.Page,
         pageSize: CGSize,
         total: Double,
-        maxTotal: Double
+        maxTotal: Double,
+        totalField: CGRect?
     ) -> UIImage? {
         let needsOverlay = page.drawingData != nil || !page.results.isEmpty || page.isTitlePage
         guard needsOverlay else { return nil }
@@ -135,26 +150,32 @@ enum ExportService {
                 text.draw(at: CGPoint(x: max(8, clampedX), y: clampedY))
             }
 
-            // Summary score box on page 1.
+            // The total, in the paper's own field when it prints one and in
+            // the top-right whitespace when it does not. `PaperTotal` decides
+            // the rect, and the canvas draws the same number in the same spot.
             if page.isTitlePage {
+                // Inside a printed field the text is sized to that field; in
+                // the corner it uses the old summary size.
+                let fontSize: CGFloat
+                if let totalField {
+                    fontSize = max(totalField.height * pageSize.height * 0.72, 10)
+                } else {
+                    fontSize = pageSize.width * 0.030
+                }
                 let text = NSAttributedString(
-                    string: "Total: \(Format.mark(total)) / \(Format.mark(maxTotal))",
+                    string: PaperTotal.text(total: total, maxTotal: maxTotal, field: totalField),
                     attributes: [
-                        .font: UIFont.systemFont(ofSize: pageSize.width * 0.030, weight: .bold),
+                        .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
                         .foregroundColor: UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1),
                     ]
                 )
-                let boxSize = CGSize(width: text.size().width + 28, height: text.size().height + 16)
-                let boxOrigin = CGPoint(x: pageSize.width - boxSize.width - 24, y: 24)
-                let boxRect = CGRect(origin: boxOrigin, size: boxSize)
-
-                UIColor.white.setFill()
-                UIBezierPath(roundedRect: boxRect, cornerRadius: 8).fill()
-                UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1).setStroke()
-                let border = UIBezierPath(roundedRect: boxRect, cornerRadius: 8)
-                border.lineWidth = 2
-                border.stroke()
-                text.draw(at: CGPoint(x: boxOrigin.x + 14, y: boxOrigin.y + 8))
+                let textSize = text.size()
+                let rect = PaperTotal.rect(
+                    field: totalField,
+                    pageSize: pageSize,
+                    textSize: textSize
+                )
+                text.draw(at: rect.origin)
                 _ = context
             }
         }
@@ -256,7 +277,9 @@ enum ExportService {
         var uploaded = 0
         let csvData = CSVExportService.csvData(for: assignment)
         let csvName = CSVExportService.fileName(for: assignment)
-        let folderID = assignment.driveSubmissionsFolderId ?? "root"
+        let folderID = assignment.driveMarkedFolderId
+            ?? assignment.driveSubmissionsFolderId
+            ?? "root"
 
         var jobs: [BundleJob] = []
         for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {

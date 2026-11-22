@@ -149,6 +149,20 @@ final class MockDriveService {
         return copy
     }
 
+    /// One file's metadata, matching `GoogleDriveService.file(id:)`.
+    func file(id: String) throws -> GoogleDriveService.DriveFile {
+        guard let node = node(for: id), !node.isFolder else {
+            throw GoogleDriveService.DriveError.notLinked
+        }
+        return GoogleDriveService.DriveFile(
+            id: node.id,
+            name: node.name,
+            mimeType: "application/pdf",
+            md5Checksum: node.md5,
+            modifiedTime: node.modifiedTime
+        )
+    }
+
     private func node(for id: String) -> Node? {
         find(id, in: root)
     }

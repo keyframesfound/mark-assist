@@ -24,15 +24,9 @@ struct CropSetupView: View {
     @State private var crops: [QuestionCrop] = []
     @State private var selectedID: UUID?
     @State private var zoom: CGFloat = 1
-    @State private var mode: CanvasMode = .draw
     @State private var draft: CGRect?
     @State private var live: LiveRect?
     @State private var interaction: Interaction = .none
-
-    private enum CanvasMode: String {
-        case draw
-        case pan
-    }
 
     private struct LiveRect: Equatable {
         var id: UUID
@@ -170,14 +164,12 @@ struct CropSetupView: View {
                 Text("Draw the Question Areas")
                     .font(.maHeadlineSM)
                     .foregroundStyle(MAColor.onSurface)
-                Text("One continuous sheet · one rectangle per question area")
+                Text("One continuous sheet · Pencil draws · finger moves")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
             }
 
             Spacer()
-
-            modeToggle
 
             HStack(spacing: 6) {
                 Button {
@@ -213,34 +205,6 @@ struct CropSetupView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-    }
-
-    private var modeToggle: some View {
-        HStack(spacing: 2) {
-            modeButton(.draw, symbol: "pencil.tip", title: "Draw")
-            modeButton(.pan, symbol: "hand.draw", title: "Move")
-        }
-        .padding(2)
-        .background(MAColor.surfaceContainer, in: Capsule())
-    }
-
-    private func modeButton(_ value: CanvasMode, symbol: String, title: String) -> some View {
-        let isOn = mode == value
-        return Button {
-            withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
-                mode = value
-            }
-        } label: {
-            Label(title, systemImage: symbol)
-                .font(.maCaption.weight(.semibold))
-                .foregroundStyle(isOn ? MAColor.onPrimary : MAColor.onSurfaceVariant)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(isOn ? MAColor.primary : Color.clear, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("cropCanvasMode\(value == .draw ? "Draw" : "Pan")")
     }
 
     // MARK: Sheet
@@ -284,6 +248,7 @@ struct CropSetupView: View {
             }
             .frame(width: canvas.pageWidth, height: canvas.height, alignment: .topLeading)
             .coordinateSpace(name: "cropCanvas")
+            .background(PencilOnlyScrollLock())
             .scaleEffect(zoom, anchor: .topLeading)
             .frame(
                 width: canvas.pageWidth * zoom,
@@ -291,7 +256,6 @@ struct CropSetupView: View {
                 alignment: .topLeading
             )
         }
-        .scrollDisabled(mode == .draw)
         .simultaneousGesture(
             MagnifyGesture()
                 .onEnded { value in
@@ -383,79 +347,91 @@ struct CropSetupView: View {
         }
     }
 
+    /// The Pencil draws and moves areas; a finger belongs to the scroll view.
+    /// The two never fight because they are different touch types, which is
+    /// why the old Draw / Move switch is gone.
     private func drawingSurface(_ canvas: Canvas) -> some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .frame(width: canvas.pageWidth, height: canvas.height, alignment: .topLeading)
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
-                    .onChanged { value in
-                        if interaction == .none {
-                            begin(at: value.startLocation, canvas)
-                        }
-                        update(to: value.location, canvas)
-                    }
-                    .onEnded { _ in
-                        finish(canvas)
-                    },
-                including: mode == .draw ? .all : .none
-            )
+        CropGestureSurface(
+            touch: .pencil,
+            onChanged: { point in
+                if interaction == .none {
+                    begin(at: point, canvas)
+                }
+                update(to: point, canvas)
+            },
+            onEnded: { _ in finish(canvas) },
+            onCancelled: { cancel() }
+        )
+        .frame(width: canvas.pageWidth, height: canvas.height, alignment: .topLeading)
+        .accessibilityIdentifier("cropDrawingSurface")
     }
 
     /// Above the drawing surface, so a button tap never starts a drag.
+    ///
+    /// The bars are drawn where they belong, but each one is wrapped in a
+    /// bigger finger target that also holds the sheet still while it is being
+    /// dragged. The target sits at the area's committed rect, not its live
+    /// one, so the point it reports never chases its own movement.
     @ViewBuilder
     private func selectedControls(_ canvas: Canvas) -> some View {
         if let crop = selectedCrop {
             let rect = live?.id == crop.id ? (live?.rect ?? .zero) : canvas.rect(for: crop)
+            let base = canvas.rect(for: crop)
 
             deleteButton(crop)
                 .position(x: rect.maxX, y: rect.minY)
 
-            resizeHandle(
-                width: 46,
-                height: 12,
-                help: "Drag to change the height"
-            )
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
-                    .onChanged { value in
-                        if case .resizingHeight = interaction {} else {
-                            interaction = .resizingHeight(id: crop.id, origin: rect)
-                            selectedID = crop.id
-                        }
-                        guard case .resizingHeight(let id, let origin) = interaction,
-                              id == crop.id else { return }
-                        var next = origin
-                        next.size.height = max(value.location.y - origin.minY, canvas.pageHeight * 0.05)
-                        live = LiveRect(id: id, rect: canvas.clamp(next))
-                    }
-                    .onEnded { _ in finish(canvas) }
-            )
-            .accessibilityIdentifier("cropResizeHeight")
-            .position(x: rect.midX, y: rect.maxY)
+            resizeHandle(width: 46, height: 12, help: "Drag to change the height")
+                .allowsHitTesting(false)
+                .position(x: rect.midX, y: rect.maxY)
 
-            resizeHandle(
-                width: 12,
-                height: 46,
-                help: "Drag to change the width"
-            )
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
-                    .onChanged { value in
-                        if case .resizingWidth = interaction {} else {
-                            interaction = .resizingWidth(id: crop.id, origin: rect)
-                            selectedID = crop.id
-                        }
-                        guard case .resizingWidth(let id, let origin) = interaction,
-                              id == crop.id else { return }
-                        var next = origin
-                        next.size.width = max(value.location.x - origin.minX, canvas.pageWidth * 0.12)
-                        live = LiveRect(id: id, rect: canvas.clamp(next))
+            CropGestureSurface(
+                touch: .finger,
+                blocksScroll: true,
+                canvasOrigin: CGPoint(x: base.midX - 48, y: base.maxY - 32),
+                onChanged: { point in
+                    if case .resizingHeight = interaction {} else {
+                        interaction = .resizingHeight(id: crop.id, origin: base)
+                        selectedID = crop.id
                     }
-                    .onEnded { _ in finish(canvas) }
+                    guard case .resizingHeight(let id, let origin) = interaction,
+                          id == crop.id else { return }
+                    var next = origin
+                    next.size.height = max(point.y - origin.minY, canvas.pageHeight * 0.05)
+                    live = LiveRect(id: id, rect: canvas.clamp(next))
+                },
+                onEnded: { _ in finish(canvas) },
+                onCancelled: { cancel() }
             )
+            .frame(width: 96, height: 64)
+            .position(x: base.midX, y: base.maxY)
+            .accessibilityIdentifier("cropResizeHeight")
+
+            resizeHandle(width: 12, height: 46, help: "Drag to change the width")
+                .allowsHitTesting(false)
+                .position(x: rect.maxX, y: rect.midY)
+
+            CropGestureSurface(
+                touch: .finger,
+                blocksScroll: true,
+                canvasOrigin: CGPoint(x: base.maxX - 32, y: base.midY - 48),
+                onChanged: { point in
+                    if case .resizingWidth = interaction {} else {
+                        interaction = .resizingWidth(id: crop.id, origin: base)
+                        selectedID = crop.id
+                    }
+                    guard case .resizingWidth(let id, let origin) = interaction,
+                          id == crop.id else { return }
+                    var next = origin
+                    next.size.width = max(point.x - origin.minX, canvas.pageWidth * 0.12)
+                    live = LiveRect(id: id, rect: canvas.clamp(next))
+                },
+                onEnded: { _ in finish(canvas) },
+                onCancelled: { cancel() }
+            )
+            .frame(width: 64, height: 96)
+            .position(x: base.maxX, y: base.midY)
             .accessibilityIdentifier("cropResizeWidth")
-            .position(x: rect.maxX, y: rect.midY)
         }
     }
 
@@ -545,6 +521,14 @@ struct CropSetupView: View {
         }
     }
 
+    /// A cancelled or failed gesture leaves nothing behind — otherwise the
+    /// next drag would think one was already in flight.
+    private func cancel() {
+        interaction = .none
+        draft = nil
+        live = nil
+    }
+
     private func finish(_ canvas: Canvas) {
         let current = interaction
         let live = self.live
@@ -590,7 +574,7 @@ struct CropSetupView: View {
                     .textCase(.uppercase)
                     .foregroundStyle(MAColor.outline)
                 Text(selectedCrop == nil
-                     ? "Draw a rectangle, then tick the rows it answers."
+                     ? "Draw a rectangle with the Pencil, then tick the rows it answers."
                      : "Tick the rows inside \(selectedCrop?.label ?? "this area").")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
@@ -690,7 +674,7 @@ struct CropSetupView: View {
                 .accessibilityIdentifier("cropDelete")
             }
 
-            Text("Drag to move · bottom bar resizes the height (across a page break too) · right bar the width")
+            Text("Pencil draws and moves areas · finger pans and zooms · bars resize")
                 .font(.maCaption)
                 .foregroundStyle(MAColor.outline)
                 .fixedSize(horizontal: false, vertical: true)
@@ -726,9 +710,8 @@ struct CropSetupView: View {
         withAnimation(MASpring.resolved(.snap, reduceMotion: reduceMotion)) {
             zoom = min(max(value, 1), 2.5)
         }
-        // Zoomed in, the sheet no longer fits — dragging has to pan or the
-        // teacher cannot reach the other pages.
-        if value > 1.001, zoom > 1.001 { mode = .pan }
+        // Zoomed in, the sheet no longer fits; the finger pans it at any
+        // zoom, so there is nothing to switch.
     }
 
     private func load() {
@@ -755,5 +738,138 @@ struct CropSetupView: View {
         let base = (blank as NSString).deletingLastPathComponent
         let relative = base.isEmpty ? "page_\(index).jpg" : "\(base)/page_\(index).jpg"
         return PDFProcessingService.shared.loadPageImage(relativePath: relative)
+    }
+}
+
+// MARK: - Touch surface
+
+/// A transparent surface that reports a drag in sheet ("cropCanvas")
+/// coordinates and accepts one touch type only.
+///
+/// The Pencil draws and moves areas; a finger pans the sheet. Refusing the
+/// other type at hit-test time is what keeps the two apart without a Draw /
+/// Move switch: a finger falls through to the scroll view, and a Pencil never
+/// reaches the resize bars.
+private struct CropGestureSurface: UIViewRepresentable {
+    enum TouchKind { case pencil, finger }
+
+    var touch: TouchKind
+    /// Keep the enclosing scroll view still until this drag fails, so a
+    /// resize cannot turn into a page pan halfway through.
+    var blocksScroll: Bool = false
+    /// The view's top-left corner in sheet coordinates, so the reported point
+    /// is in the same space the crops live in.
+    var canvasOrigin: CGPoint = .zero
+    var onChanged: (CGPoint) -> Void
+    var onEnded: (CGPoint) -> Void
+    var onCancelled: () -> Void
+
+    func makeUIView(context: Context) -> SurfaceView {
+        let view = SurfaceView()
+        apply(to: view)
+        return view
+    }
+
+    func updateUIView(_ view: SurfaceView, context: Context) {
+        apply(to: view)
+    }
+
+    private func apply(to view: SurfaceView) {
+        view.touch = touch
+        view.blocksScroll = blocksScroll
+        view.canvasOrigin = canvasOrigin
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+        view.onCancelled = onCancelled
+    }
+
+    final class SurfaceView: UIView, UIGestureRecognizerDelegate {
+        var touch: TouchKind = .pencil {
+            didSet { applyTouchTypes() }
+        }
+        var blocksScroll = false
+        var canvasOrigin: CGPoint = .zero
+        var onChanged: ((CGPoint) -> Void)?
+        var onEnded: ((CGPoint) -> Void)?
+        var onCancelled: (() -> Void)?
+
+        private var pan: UIPanGestureRecognizer!
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isOpaque = false
+            pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            addGestureRecognizer(pan)
+            applyTouchTypes()
+        }
+
+        required init?(coder: NSCoder) { fatalError("not supported") }
+
+        /// The touch type decides which view owns the gesture: the other type
+        /// must keep travelling to the sheet or the scroll view.
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            let touches = event?.allTouches ?? []
+            // The touch that just landed is the one in `.began`; older ones
+            // may still be in the set and must not decide the hit.
+            guard let landed = touches.first(where: { $0.phase == .began })
+                    ?? touches.first
+            else { return true }
+            switch touch {
+            case .pencil: return landed.type == .pencil
+            case .finger: return landed.type == .direct
+            }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            installRequirementIfNeeded()
+        }
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            let hit = super.hitTest(point, with: event)
+            if hit != nil { installRequirementIfNeeded() }
+            return hit
+        }
+
+        private func applyTouchTypes() {
+            guard pan != nil else { return }
+            let type: UITouch.TouchType = touch == .pencil ? .pencil : .direct
+            pan.allowedTouchTypes = [NSNumber(value: type.rawValue)]
+        }
+
+        private func installRequirementIfNeeded() {
+            guard blocksScroll, window != nil, let scroll = enclosingScrollView() else { return }
+            scroll.panGestureRecognizer.require(toFail: pan)
+        }
+
+        private func enclosingScrollView() -> UIScrollView? {
+            var node: UIView? = superview
+            while let current = node {
+                if let scroll = current as? UIScrollView { return scroll }
+                node = current.superview
+            }
+            return nil
+        }
+
+        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            let local = recognizer.location(in: self)
+            let point = CGPoint(
+                x: local.x + canvasOrigin.x,
+                y: local.y + canvasOrigin.y
+            )
+            switch recognizer.state {
+            case .began, .changed:
+                onChanged?(point)
+            case .ended:
+                onEnded?(point)
+            case .cancelled, .failed:
+                onCancelled?()
+            default:
+                break
+            }
+        }
     }
 }

@@ -119,6 +119,27 @@ final class GoogleDriveService {
         return all
     }
 
+    /// One file's metadata, wherever it lives. Sync uses this for the master
+    /// documents: the scheme no longer has to sit inside the work folder to be
+    /// noticed when it changes.
+    func file(id: String) async throws -> DriveFile {
+        if isMockDrive {
+            return try MockDriveService.shared.file(id: id)
+        }
+        let request = try await authorizedRequest(
+            "/files/\(id)",
+            query: [
+                "fields": "id,name,mimeType,md5Checksum,modifiedTime",
+                "supportsAllDrives": "true",
+            ]
+        )
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw apiError(data, response)
+        }
+        return try decoder.decode(DriveFile.self, from: data)
+    }
+
     func downloadFile(id: String) async throws -> Data {
         if isMockDrive {
             return try MockDriveService.shared.downloadFile(id: id)
@@ -445,15 +466,17 @@ final class GoogleDriveService {
         assignment: Assignment,
         replaceFileID: String? = nil
     ) async throws -> String {
-        guard let submissionsFolderID = assignment.driveSubmissionsFolderId else {
-            throw DriveError.notLinked
-        }
         let markedFolderID: String
         if let existing = assignment.driveMarkedFolderId {
+            // The teacher chose where marked papers go; use it as given.
             markedFolderID = existing
-        } else {
+        } else if let submissionsFolderID = assignment.driveSubmissionsFolderId {
+            // Older assignments have no output folder of their own: keep the
+            // Marked/ subfolder they were created with.
             markedFolderID = try await createFolder(named: "Marked", in: submissionsFolderID)
             assignment.driveMarkedFolderId = markedFolderID
+        } else {
+            throw DriveError.notLinked
         }
         do {
             return try await upload(
@@ -480,7 +503,13 @@ final class GoogleDriveService {
                     // The folder is gone too — fall through and recreate it.
                 }
             }
-            let freshFolder = try await createFolder(named: "Marked", in: submissionsFolderID)
+            // A chosen output folder cannot be recreated (we do not know its
+            // parent); fall back to the work folder's Marked/ folder so the
+            // upload still lands somewhere the teacher can find it.
+            guard let fallbackParent = assignment.driveSubmissionsFolderId else {
+                throw DriveError.notLinked
+            }
+            let freshFolder = try await createFolder(named: "Marked", in: fallbackParent)
             assignment.driveMarkedFolderId = freshFolder
             return try await upload(
                 data: data,

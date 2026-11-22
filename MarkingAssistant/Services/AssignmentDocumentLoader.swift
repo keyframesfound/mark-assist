@@ -84,6 +84,13 @@ enum AssignmentDocumentLoader {
             case .blankPaper:
                 assignment.blankPaperRelativePath = "Assignments/\(assignment.id.uuidString)/master/blank_paper/blank_paper.pdf"
                 assignment.blankPaperPageCount = pageCount
+                // The paper decides where its own total goes. Resolving it
+                // here means the canvas and the PDF never have to guess, and
+                // a blank version replaced on Drive re-resolves it.
+                assignment.totalFieldRect = ocrResults
+                    .sorted { $0.pageIndex < $1.pageIndex }
+                    .first
+                    .flatMap { PaperTotal.field(in: $0.blocks) }
             case .scheme:
                 assignment.schemeRelativePath = "Assignments/\(assignment.id.uuidString)/master/scheme/scheme.pdf"
             }

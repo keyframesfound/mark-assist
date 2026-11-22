@@ -120,11 +120,23 @@ final class Assignment {
     var schemeDriveFileId: String?
     var schemeDriveMd5: String?
 
-    // Google Drive binding.
+    // Google Drive binding. Three independent locations: the class's work,
+    // the master documents, and where marked papers are written back.
     var driveSubmissionsFolderId: String?
     var driveSubmissionsFolderName: String?
+    var driveSchemeFolderId: String?
+    var driveSchemeFolderName: String?
     var driveMarkedFolderId: String?
+    var driveMarkedFolderName: String?
     var lastSyncedAt: Date?
+
+    // The paper's own total field, resolved from the blank version's OCR at
+    // import. Page-normalized; nil when the paper prints no such field, in
+    // which case the total goes to the top-right whitespace.
+    var totalFieldX: Double?
+    var totalFieldY: Double?
+    var totalFieldWidth: Double?
+    var totalFieldHeight: Double?
 
     var profile: MarkingProfile?
     var classFolder: ClassFolder?
@@ -157,6 +169,24 @@ final class Assignment {
     var layoutMode: LayoutMode {
         get { LayoutMode(rawValue: layoutModeRaw) ?? .onWorksheet }
         set { layoutModeRaw = newValue.rawValue }
+    }
+
+    /// Where the total belongs on the page, or nil when the paper has no
+    /// printed field to write it in.
+    var totalFieldRect: CGRect? {
+        get {
+            guard let x = totalFieldX, let y = totalFieldY,
+                  let width = totalFieldWidth, let height = totalFieldHeight,
+                  width > 0, height > 0
+            else { return nil }
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+        set {
+            totalFieldX = newValue.map { $0.origin.x }
+            totalFieldY = newValue.map { $0.origin.y }
+            totalFieldWidth = newValue.map { $0.size.width }
+            totalFieldHeight = newValue.map { $0.size.height }
+        }
     }
 
     var schemeStatus: SchemeStatus {

@@ -28,7 +28,15 @@ struct NewAssignmentWizardSheet: View {
     @State private var schemeFileName: String?
     @State private var blankFileID: String?
     @State private var blankFileName: String?
+    /// The masters' own folder, and where marked papers are written. Both are
+    /// independent of the student-work folder above.
+    @State private var schemeFolderID: String?
+    @State private var schemeFolderName: String?
+    @State private var markedFolderID: String?
+    @State private var markedFolderName: String?
     @State private var pickingWorkFolder = false
+    @State private var pickingSchemeFolder = false
+    @State private var pickingMarkedFolder = false
     @State private var pickingScheme = false
     @State private var pickingBlank = false
 
@@ -74,14 +82,28 @@ struct NewAssignmentWizardSheet: View {
                     Task { await countPDFs() }
                 }
             }
+            .sheet(isPresented: $pickingSchemeFolder) {
+                DriveFolderPickerSheet { folderID, folderName in
+                    schemeFolderID = folderID
+                    schemeFolderName = folderName
+                }
+            }
+            .sheet(isPresented: $pickingMarkedFolder) {
+                DriveFolderPickerSheet { folderID, folderName in
+                    markedFolderID = folderID
+                    markedFolderName = folderName
+                }
+            }
             .sheet(isPresented: $pickingScheme) {
-                DriveFilePickerSheet(startFolderID: workFolderID ?? "root") { fileID, fileName in
+                // Start where the masters actually live, so the teacher isn't
+                // sent back to the work folder to find the scheme.
+                DriveFilePickerSheet(startFolderID: schemeFolderID ?? workFolderID ?? "root") { fileID, fileName in
                     schemeFileID = fileID
                     schemeFileName = fileName
                 }
             }
             .sheet(isPresented: $pickingBlank) {
-                DriveFilePickerSheet(startFolderID: workFolderID ?? "root") { fileID, fileName in
+                DriveFilePickerSheet(startFolderID: schemeFolderID ?? workFolderID ?? "root") { fileID, fileName in
                     blankFileID = fileID
                     blankFileName = fileName
                 }
@@ -137,9 +159,10 @@ struct NewAssignmentWizardSheet: View {
         case .workFolder:
             return workFolderID != nil && !checkingFolder
         case .schemeAndBlank:
-            return schemeFileID != nil && blankFileID != nil
+            return schemeFolderID != nil && schemeFileID != nil && blankFileID != nil
         case .details:
-            return !title.trimmingCharacters(in: .whitespaces).isEmpty
+            return markedFolderID != nil
+                && !title.trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
 
@@ -326,31 +349,51 @@ struct NewAssignmentWizardSheet: View {
     }
 
     private var folderPickCard: some View {
-        Button {
+        driveFolderCard(
+            title: "Student Work Folder",
+            message: "Choose the Drive folder that holds one PDF per student.",
+            folderID: workFolderID,
+            folderName: workFolderName,
+            identifier: "wizardPickFolder"
+        ) {
             pickingWorkFolder = true
-        } label: {
+        }
+    }
+
+    /// One tappable Drive-folder card. The wizard links three folders — student
+    /// work, the masters, and where marked papers land — so the row is built
+    /// once here and only its labels change.
+    private func driveFolderCard(
+        title: String,
+        message: String,
+        folderID: String?,
+        folderName: String?,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
             HStack(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
-                        .fill(workFolderID == nil ? MAColor.surfaceContainer : MAColor.secondaryContainer)
+                        .fill(folderID == nil ? MAColor.surfaceContainer : MAColor.secondaryContainer)
                         .frame(width: 56, height: 56)
-                    Image(systemName: workFolderID == nil ? "folder.badge.plus" : "folder.fill")
+                    Image(systemName: folderID == nil ? "folder.badge.plus" : "folder.fill")
                         .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(workFolderID == nil ? MAColor.onSurfaceVariant : MAColor.primary)
+                        .foregroundStyle(folderID == nil ? MAColor.onSurfaceVariant : MAColor.primary)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Student Work Folder")
+                    Text(title)
                         .font(.maLabelMD)
                         .foregroundStyle(MAColor.onSurface)
-                    Text(workFolderName ?? "Choose the Drive folder that holds one PDF per student.")
+                    Text(folderName ?? message)
                         .font(.maBodySM)
                         .foregroundStyle(MAColor.onSurfaceVariant)
                         .lineLimit(2)
                 }
                 Spacer()
                 HStack(spacing: 4) {
-                    Text(workFolderID == nil ? "Choose" : "Change")
+                    Text(folderID == nil ? "Choose" : "Change")
                         .font(.maLabelMD)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
@@ -360,11 +403,11 @@ struct NewAssignmentWizardSheet: View {
             .padding(14)
             .background(MAColor.surfaceLowest)
             .clipShape(RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
-            .overlay { pickCardStyle(picked: workFolderID != nil) }
+            .overlay { pickCardStyle(picked: folderID != nil) }
             .shadow(color: MAShadow.tint.opacity(0.06), radius: 4, x: 0, y: 2)
         }
         .buttonStyle(.pressable)
-        .accessibilityIdentifier("wizardPickFolder")
+        .accessibilityIdentifier(identifier)
     }
 
     // MARK: Step 2 — scheme & blank
@@ -372,6 +415,16 @@ struct NewAssignmentWizardSheet: View {
     private var schemeAndBlankStep: some View {
         ScrollView {
             VStack(spacing: 16) {
+                driveFolderCard(
+                    title: "Scheme & blank folder",
+                    message: "The Drive folder holding the marking scheme and blank paper.",
+                    folderID: schemeFolderID,
+                    folderName: schemeFolderName,
+                    identifier: "wizardSchemeFolder"
+                ) {
+                    pickingSchemeFolder = true
+                }
+
                 docPickRow(
                     title: "Marking Scheme",
                     message: "The rubric or worked solutions PDF.",
@@ -585,6 +638,21 @@ struct NewAssignmentWizardSheet: View {
             } header: {
                 Text("AI Marking")
             }
+            Section {
+                driveFolderCard(
+                    title: "Marked papers folder",
+                    message: "Choose where marked papers and the CSV are saved in Drive.",
+                    folderID: markedFolderID,
+                    folderName: markedFolderName,
+                    identifier: "wizardMarkedFolder"
+                ) {
+                    pickingMarkedFolder = true
+                }
+            } footer: {
+                Text("Marked PDFs and the CSV are written here.")
+                    .font(.maCaption)
+                    .foregroundStyle(MAColor.onSurfaceVariant)
+            }
         }
         .scrollContentBackground(.hidden)
     }
@@ -619,10 +687,16 @@ struct NewAssignmentWizardSheet: View {
         guard !trimmed.isEmpty,
               let workID = workFolderID,
               let schemeID = schemeFileID,
-              let blankID = blankFileID else { return }
+              let blankID = blankFileID,
+              let schemeFolderID,
+              let markedFolderID else { return }
 
         let assignment = Assignment(title: trimmed, maxTotal: clampMarks(maxTotal))
         assignment.markingMode = markingMode
+        assignment.driveSchemeFolderId = schemeFolderID
+        assignment.driveSchemeFolderName = schemeFolderName
+        assignment.driveMarkedFolderId = markedFolderID
+        assignment.driveMarkedFolderName = markedFolderName
         assignment.profile = profiles.first { $0.id == selectedProfileID }
         assignment.classFolder = folder
         folder.assignments.append(assignment)
@@ -635,7 +709,11 @@ struct NewAssignmentWizardSheet: View {
             workFolderID: workID,
             workFolderName: workFolderName ?? "",
             schemeFileID: schemeID,
-            blankFileID: blankID
+            blankFileID: blankID,
+            schemeFolderID: schemeFolderID,
+            schemeFolderName: schemeFolderName ?? "",
+            markedFolderID: markedFolderID,
+            markedFolderName: markedFolderName ?? ""
         )
         Task {
             await AssignmentImportPipeline.run(assignment: assignment, spec: spec, in: modelContext)

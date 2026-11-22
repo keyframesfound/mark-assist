@@ -236,6 +236,22 @@ struct PageCompositeView: View {
                     bookmarkCaptureLayer(width: width, height: height)
                 }
 
+                // The total on the paper itself, in the same rect the
+                // exported PDF uses: the paper's own marks field when it
+                // prints one, the top-right whitespace otherwise.
+                if page.pageIndex == 0,
+                   let submission = page.submission,
+                   submission.results.contains(where: { $0.hasDecidedMark }) {
+                    PaperTotalLabel(
+                        total: submission.totalFinalMark,
+                        maxTotal: submission.assignment?.maxTotal ?? 0,
+                        field: submission.assignment?.totalFieldRect,
+                        pageWidth: width,
+                        pageHeight: height
+                    )
+                    .allowsHitTesting(false)
+                }
+
                 ForEach(pageBookmarks, id: \.id) { bookmark in
                     BookmarkOverlayView(
                         bookmark: bookmark,
@@ -483,5 +499,46 @@ private struct CaptureLayer: View {
                 height: min(rect.height / max(pageHeight, 1), 1)
             ))
         }
+    }
+}
+
+
+/// The paper's total, drawn where the paper prints its own field — and in the
+/// top-right whitespace when it does not. The rect comes from `PaperTotal`, the
+/// same resolver the PDF export uses, so the screen and the paper agree.
+private struct PaperTotalLabel: View {
+    let total: Double
+    let maxTotal: Double
+    let field: CGRect?
+    let pageWidth: CGFloat
+    let pageHeight: CGFloat
+
+    private var string: String {
+        PaperTotal.text(total: total, maxTotal: maxTotal, field: field)
+    }
+
+    private var fontSize: CGFloat {
+        guard let field else { return pageHeight * 0.020 }
+        return max(field.height * pageHeight * 0.70, 9)
+    }
+
+    var body: some View {
+        let size = Self.size(of: string, fontSize: fontSize)
+        let rect = PaperTotal.rect(
+            field: field,
+            pageSize: CGSize(width: pageWidth, height: pageHeight),
+            textSize: size
+        )
+        Text(string)
+            .font(.system(size: fontSize, weight: .bold).monospacedDigit())
+            .foregroundStyle(MAInk.pen)
+            .position(x: rect.midX, y: rect.midY)
+    }
+
+    /// Measured with the same face the PDF uses, so the centred text lands in
+    /// the middle of the printed blank rather than near it.
+    private static func size(of string: String, fontSize: CGFloat) -> CGSize {
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
+        return (string as NSString).size(withAttributes: [.font: font])
     }
 }

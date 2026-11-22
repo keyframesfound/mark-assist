@@ -498,6 +498,75 @@ final class ScoreBoxTests: XCTestCase {
         }
     }
 
+    // MARK: The paper's own total field
+
+    /// A header that prints "Marks: ___/30" owns the total: the number goes in
+    /// that blank, not in the corner.
+    func testTheTotalFieldIsTheBlankAfterMarks() {
+        let line = OCRTextBlock(
+            text: "Class: 2 ___ Name: ___ Date: ___ Marks: ___/30",
+            x: 0.08, y: 0.21, width: 0.84, height: 0.03
+        )
+        let field = PaperTotal.field(in: [line])
+        let unwrapped = try! XCTUnwrap(field)
+        XCTAssertGreaterThan(unwrapped.minX, 0.5, "The field sits after the word Marks")
+        XCTAssertGreaterThan(unwrapped.width, 0.02, "The field has room for a total")
+        XCTAssertEqual(unwrapped.minY, 0.21, accuracy: 0.0001)
+    }
+
+    /// No printed field means no field: the caller falls back to the corner.
+    func testAPaperWithNoTotalFieldHasNone() {
+        let line = OCRTextBlock(
+            text: "Answer all questions in the spaces provided.",
+            x: 0.1, y: 0.4, width: 0.8, height: 0.03
+        )
+        XCTAssertNil(PaperTotal.field(in: [line]))
+    }
+
+    /// OCR often gives the word and the blank separate boxes; the field still
+    /// starts at the end of the word and is wide enough to write in.
+    func testAMarksBlockWithNoSlashStillLeavesRoom() {
+        let line = OCRTextBlock(
+            text: "Marks:",
+            x: 0.70, y: 0.2, width: 0.08, height: 0.03
+        )
+        let field = try! XCTUnwrap(PaperTotal.field(in: [line]))
+        XCTAssertGreaterThanOrEqual(field.width, 0.07)
+        XCTAssertLessThanOrEqual(field.maxX, 1.0)
+    }
+
+    /// The same resolver places the text on screen and in the PDF: inside the
+    /// field when there is one, top-right with the export's margin when not.
+    func testTheTotalRectIsCentredInTheFieldAndPinnedTopRightOtherwise() {
+        let page = CGSize(width: 1000, height: 1400)
+        let text = CGSize(width: 120, height: 30)
+
+        let centre = PaperTotal.rect(
+            field: CGRect(x: 0.5, y: 0.2, width: 0.1, height: 0.03),
+            pageSize: page,
+            textSize: text
+        )
+        XCTAssertEqual(centre.midX, 550, accuracy: 0.5)
+        XCTAssertEqual(centre.midY, page.height * 0.2 + page.height * 0.015, accuracy: 0.5)
+
+        let corner = PaperTotal.rect(field: nil, pageSize: page, textSize: text)
+        XCTAssertEqual(corner.maxX, page.width - 24, accuracy: 0.5)
+        XCTAssertEqual(corner.minY, 24, accuracy: 0.5)
+    }
+
+    /// A printed field already carries "/30", so the blank gets the total
+    /// alone; the corner has no printed maximum and carries the fraction.
+    func testTheTotalTextDropsTheDenominatorInsideAPrintedField() {
+        XCTAssertEqual(
+            PaperTotal.text(total: 26, maxTotal: 30, field: CGRect(x: 0.5, y: 0.2, width: 0.1, height: 0.03)),
+            "26"
+        )
+        XCTAssertEqual(
+            PaperTotal.text(total: 26, maxTotal: 30, field: nil),
+            "26 / 30"
+        )
+    }
+
     // MARK: Drawn question areas
 
     func testCropLabelNamesTheSharedPart() {

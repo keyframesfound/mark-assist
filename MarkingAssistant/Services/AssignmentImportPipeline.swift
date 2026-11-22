@@ -165,6 +165,10 @@ enum AssignmentImportPipeline {
         let workFolderName: String
         let schemeFileID: String
         let blankFileID: String
+        let schemeFolderID: String
+        let schemeFolderName: String
+        let markedFolderID: String
+        let markedFolderName: String
     }
 
     /// Full pipeline after the wizard dismisses: masters → student papers →
@@ -183,6 +187,15 @@ enum AssignmentImportPipeline {
         let assignmentID = assignment.id
         defer { AssignmentPipelineMonitor.shared.clear(assignmentID) }
         assignment.lastPipelineError = nil
+
+        // The three Drive locations are independent: the masters keep their
+        // own folder, and marked papers are written somewhere separate from
+        // the student work. Persist all three before the first download so a
+        // half-finished import still knows where everything belongs.
+        assignment.driveSchemeFolderId = spec.schemeFolderID
+        assignment.driveSchemeFolderName = spec.schemeFolderName
+        assignment.driveMarkedFolderId = spec.markedFolderID
+        assignment.driveMarkedFolderName = spec.markedFolderName
 
         report("Downloading the marking scheme…")
         do {
@@ -406,23 +419,24 @@ enum AssignmentImportPipeline {
         )
         assignment.lastPipelineError = nil
 
-        // Master documents may have been edited on Drive since import.
-        if let folderID = assignment.driveSubmissionsFolderId {
-            let files = try await GoogleDriveService.shared.listChildren(of: folderID, mimeType: "application/pdf")
-            for file in files {
-                if file.id == assignment.schemeDriveFileId, file.md5Checksum != assignment.schemeDriveMd5 {
-                    let data = try await GoogleDriveService.shared.downloadFile(id: file.id)
-                    _ = try await AssignmentDocumentLoader.importMasterDoc(data: data, kind: .scheme, assignment: assignment)
-                    assignment.schemeDriveMd5 = file.md5Checksum
-                    assignment.schemeStatus = .draft // re-extract below
-                }
-                if file.id == assignment.blankPaperDriveFileId, file.md5Checksum != assignment.blankPaperDriveMd5 {
-                    let data = try await GoogleDriveService.shared.downloadFile(id: file.id)
-                    _ = try await AssignmentDocumentLoader.importMasterDoc(data: data, kind: .blankPaper, assignment: assignment)
-                    assignment.blankPaperDriveMd5 = file.md5Checksum
-                    assignment.schemeStatus = .draft
-                }
-            }
+        // Master documents may have been edited on Drive since import. They
+        // are checked by id, wherever they live — neither has to sit inside
+        // the work folder for an edit to be noticed.
+        if let schemeID = assignment.schemeDriveFileId,
+           let file = try? await GoogleDriveService.shared.file(id: schemeID),
+           file.md5Checksum != assignment.schemeDriveMd5 {
+            let data = try await GoogleDriveService.shared.downloadFile(id: schemeID)
+            _ = try await AssignmentDocumentLoader.importMasterDoc(data: data, kind: .scheme, assignment: assignment)
+            assignment.schemeDriveMd5 = file.md5Checksum
+            assignment.schemeStatus = .draft // re-extract below
+        }
+        if let blankID = assignment.blankPaperDriveFileId,
+           let file = try? await GoogleDriveService.shared.file(id: blankID),
+           file.md5Checksum != assignment.blankPaperDriveMd5 {
+            let data = try await GoogleDriveService.shared.downloadFile(id: blankID)
+            _ = try await AssignmentDocumentLoader.importMasterDoc(data: data, kind: .blankPaper, assignment: assignment)
+            assignment.blankPaperDriveMd5 = file.md5Checksum
+            assignment.schemeStatus = .draft
         }
 
         let summary = try await GoogleDriveService.shared.syncSubmissions(

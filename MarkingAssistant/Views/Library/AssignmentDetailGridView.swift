@@ -45,6 +45,8 @@ struct AssignmentDetailGridView: View {
     @State private var importError: String?
     @State private var showingRubricSheet = false
     @State private var showingDrivePicker = false
+    @State private var pickingSchemeFolder = false
+    @State private var pickingMarkedFolder = false
     @State private var showingCropSetup = false
     /// The auto-open is once per visit, not on every re-render.
     @State private var offeredCropSetup = false
@@ -158,6 +160,7 @@ struct AssignmentDetailGridView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         controlStrip
                         masterDocsRow
+                        driveFoldersSection
                         rubricStrip
                         markingEntrySection(submissions)
                         if !bookmarkRows.isEmpty {
@@ -202,6 +205,18 @@ struct AssignmentDetailGridView: View {
                 Task {
                     await runRefresh()
                 }
+            }
+        }
+        .sheet(isPresented: $pickingSchemeFolder) {
+            DriveFolderPickerSheet { folderID, folderName in
+                assignment.driveSchemeFolderId = folderID
+                assignment.driveSchemeFolderName = folderName
+            }
+        }
+        .sheet(isPresented: $pickingMarkedFolder) {
+            DriveFolderPickerSheet { folderID, folderName in
+                assignment.driveMarkedFolderId = folderID
+                assignment.driveMarkedFolderName = folderName
             }
         }
         .alert("Sync Failed", isPresented: Binding(
@@ -619,7 +634,10 @@ struct AssignmentDetailGridView: View {
                 Button(role: .destructive) {
                     assignment.driveSubmissionsFolderId = nil
                     assignment.driveSubmissionsFolderName = nil
+                    assignment.driveSchemeFolderId = nil
+                    assignment.driveSchemeFolderName = nil
                     assignment.driveMarkedFolderId = nil
+                    assignment.driveMarkedFolderName = nil
                 } label: {
                     Label("Unlink Drive Folder", systemImage: "unlink")
                 }
@@ -719,6 +737,37 @@ struct AssignmentDetailGridView: View {
                 ) {
                     pickingScheme = true
                 }
+            }
+        }
+    }
+
+    // MARK: Drive folders
+
+    /// The two Drive locations that older assignments may never have been
+    /// given: the masters' own folder and where marked papers are written.
+    /// Each is independent of the student-work folder, so each is set here.
+    private var driveFoldersSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Drive Folders")
+                .font(.maLabelSM)
+                .tracking(0.8)
+                .textCase(.uppercase)
+                .foregroundStyle(MAColor.onSurfaceVariant)
+            HStack(spacing: 14) {
+                DriveFolderCard(
+                    title: "Scheme & blank folder",
+                    folderName: assignment.driveSchemeFolderName
+                ) {
+                    pickingSchemeFolder = true
+                }
+                .accessibilityIdentifier("detailSchemeFolder")
+                DriveFolderCard(
+                    title: "Marked papers folder",
+                    folderName: assignment.driveMarkedFolderName
+                ) {
+                    pickingMarkedFolder = true
+                }
+                .accessibilityIdentifier("detailMarkedFolder")
             }
         }
     }
@@ -1327,6 +1376,55 @@ struct AssignmentDetailGridView: View {
                 MAHaptic.fire(.error)
             }
         }
+    }
+}
+
+// MARK: - Drive folder card
+
+/// One Drive folder on the detail screen. The stored name is the whole state:
+/// nil means the picker has never been used for this location.
+private struct DriveFolderCard: View {
+    let title: String
+    let folderName: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: folderName == nil ? "folder.badge.plus" : "folder.fill")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(folderName == nil ? MAColor.onSurfaceVariant : MAColor.primary)
+                    .frame(width: 48, height: 64)
+                    .background(
+                        folderName == nil ? MAColor.surfaceContainer : MAColor.secondaryContainer,
+                        in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.maLabelMD)
+                        .foregroundStyle(MAColor.onSurface)
+                    Text(folderName ?? "Not set")
+                        .font(.maCaption)
+                        .foregroundStyle(folderName == nil ? MAColor.onSurfaceVariant : MAColor.primary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(MAColor.outline)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MAColor.surfaceLowest)
+            .clipShape(RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: MARadius.lg, style: .continuous)
+                    .strokeBorder(MAColor.hairline, lineWidth: 0.5)
+            }
+            .shadow(color: MAShadow.tint.opacity(0.06), radius: 4, x: 0, y: 2)
+        }
+        .buttonStyle(.pressable)
     }
 }
 
