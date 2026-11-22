@@ -504,7 +504,7 @@ struct MarkingWorkspaceView: View {
     /// The paper debounces its own reflow, so the drag never re-renders a
     /// page mid-gesture.
     /// Width of the grab strip between paper and drawer.
-    private static let resizeHandleWidth: CGFloat = 22
+    private static let resizeHandleWidth: CGFloat = 24
 
     private func resizeHandle(maxWidth: CGFloat) -> some View {
         // Never let the drawer eat the canvas: cap it at 720, and leave at

@@ -133,7 +133,8 @@ struct PageStackView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.leading, 0)
+                .padding(.trailing, 12)
             }
         }
         .padding(.vertical, 24)
@@ -262,7 +263,7 @@ final class PageScrollContainerVC: UIViewController {
         guard width > 10 else { return }
 
         // The stack's height is deterministic from the page aspect ratios
-        // (24pt padding, 18pt gaps, pages fitted to width - 48), so it is
+        // (24pt vertical padding, 18pt gaps, pages fitted to width - 12), so it is
         // computed rather than measured. `sizeThatFits` lays the whole
         // SwiftUI tree out, and doing that on every divider-drag update made
         // the tear-off feel heavy; the final layout pass still happens when
@@ -294,7 +295,7 @@ final class PageScrollContainerVC: UIViewController {
     /// 18pt between pages, each page fitted to the width minus 24pt a side.
     private func fitSize(forWidth width: CGFloat) -> CGSize? {
         guard !pageSizes.isEmpty else { return nil }
-        let drawWidth = width - 48
+        let drawWidth = width - 12
         guard drawWidth > 10 else { return nil }
         var height: CGFloat = 48
         for (index, size) in pageSizes.enumerated() {
@@ -312,12 +313,17 @@ final class PageScrollContainerVC: UIViewController {
         hosting.view.alpha = 1
     }
 
-    /// Keep the zoomed content centered over any empty space.
+    /// Centre the content across, but pin it to the TOP.
+    ///
+    /// Centring vertically meant the paper slid down the screen whenever the
+    /// column narrowed — opening the reference sidebar re-fitted the page
+    /// shorter, and half of the reclaimed height was added above it. Pinned to
+    /// the top, the same lines stay under the Pencil when the drawer opens.
     private func centerContent() {
         guard let content = hosting?.view else { return }
         let insetH = Swift.max((scrollView.bounds.width - content.frame.width) / 2, 0)
-        let insetV = Swift.max((scrollView.bounds.height - content.frame.height) / 2, 0)
-        scrollView.contentInset = UIEdgeInsets(top: insetV, left: insetH, bottom: insetV, right: insetH)
+        let insetBottom = Swift.max(scrollView.bounds.height - content.frame.height, 0)
+        scrollView.contentInset = UIEdgeInsets(top: 0, left: insetH, bottom: insetBottom, right: insetH)
     }
 
     private func applyInputMode() {
@@ -345,7 +351,7 @@ final class PageScrollContainerVC: UIViewController {
     /// from the stack's deterministic layout (24pt edges, 18pt gaps,
     /// aspect-fit pages).
     private func pageTopOffsets() -> [CGFloat] {
-        let drawWidth = baseContentSize.width - 48
+        let drawWidth = baseContentSize.width - 12
         guard pageSizes.count == pageIndexes.count, drawWidth > 10 else { return [] }
         var tops: [CGFloat] = []
         var y: CGFloat = 24
@@ -433,7 +439,7 @@ extension PageScrollContainerVC: PageCommands {
         guard let position = pageIndexes.firstIndex(where: { $0 == bookmark.pageIndex }) else { return }
         let tops = pageTopOffsets()
         guard tops.indices.contains(position) else { return }
-        let drawWidth = baseContentSize.width - 48
+        let drawWidth = baseContentSize.width - 12
         let size = pageSizes[position]
         let pageHeight = drawWidth * size.height / Swift.max(size.width, 1)
         scrollToBaseY(tops[position] + CGFloat(bookmark.originY + bookmark.height / 2) * pageHeight)
@@ -450,7 +456,7 @@ extension PageScrollContainerVC: PageCommands {
         }
         let tops = pageTopOffsets()
         guard tops.indices.contains(position) else { return }
-        let drawWidth = baseContentSize.width - 48
+        let drawWidth = baseContentSize.width - 12
         let size = pageSizes[position]
         let pageHeight = drawWidth * size.height / Swift.max(size.width, 1)
         let baseY = tops[position] + CGFloat(anchorY) * pageHeight

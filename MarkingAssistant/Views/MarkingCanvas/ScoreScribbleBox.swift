@@ -228,9 +228,12 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
         textContentType = .none
         addInteraction(UIScribbleInteraction(delegate: self))
         addTarget(self, action: #selector(textChanged), for: .editingChanged)
-        // Tapping opens the reasoning sidebar. The recogniser must not cancel
-        // the field's own handling or Scribble's handwriting session.
+        // Tapping opens the reasoning sidebar — with a FINGER. The Pencil is
+        // here to write, and a Pencil tap on the box must not slide the
+        // sidebar open mid-answer. The recogniser must not cancel the field's
+        // own handling or Scribble's handwriting session.
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         tap.cancelsTouchesInView = false
         tap.delaysTouchesBegan = false
         tap.delaysTouchesEnded = false

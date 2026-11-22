@@ -4,8 +4,11 @@ import SwiftUI
 ///
 /// Writing and tapping share the same square: the Scribble field handles taps
 /// when it is mounted, and this target covers the cases where it is not (pan
-/// mode, the simulator, or a device with Scribble unavailable). It is a tap
-/// only — a pencil stroke still belongs to the canvas underneath.
+/// mode, the simulator, or a device with Scribble unavailable).
+///
+/// It is a FINGER-only tap. The Pencil owns the box for writing, so a Pencil
+/// press neither opens the sidebar nor is swallowed — it carries on to the
+/// canvas, which is where a stroke in that square belongs.
 struct ScoreBoxTapTarget: View {
     let box: ScoreBox
     let pageWidth: CGFloat
@@ -18,14 +21,67 @@ struct ScoreBoxTapTarget: View {
     }
 
     var body: some View {
-        Color.clear
-            .frame(width: frame.width, height: frame.height)
-            .contentShape(Rectangle())
-            .position(x: frame.midX, y: frame.midY + pageOffsetY)
-            .onTapGesture(perform: onTap)
-            .accessibilityElement()
-            .accessibilityLabel("Show reasoning for \(box.questionRef)")
-            .accessibilityIdentifier("scoreBoxReasoning-\(box.questionRef)")
+        FingerTapSurface(
+            label: "Show reasoning for \(box.questionRef)",
+            identifier: "scoreBoxReasoning-\(box.questionRef)",
+            onTap: onTap
+        )
+        .frame(width: frame.width, height: frame.height)
+        .position(x: frame.midX, y: frame.midY + pageOffsetY)
+    }
+}
+
+/// A clear tap target that only a finger can hit. UIKit rather than
+/// `.onTapGesture` because SwiftUI's gesture has no touch-type filter, so a
+/// Pencil press used to open the sidebar from the box it was writing in.
+private struct FingerTapSurface: UIViewRepresentable {
+    let label: String
+    let identifier: String
+    let onTap: () -> Void
+
+    func makeUIView(context: Context) -> TapView {
+        let view = TapView()
+        view.onTap = onTap
+        view.accessibilityLabel = label
+        view.accessibilityIdentifier = identifier
+        return view
+    }
+
+    func updateUIView(_ view: TapView, context: Context) {
+        view.onTap = onTap
+        view.accessibilityLabel = label
+        view.accessibilityIdentifier = identifier
+    }
+
+    final class TapView: UIView {
+        var onTap: (() -> Void)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isOpaque = false
+
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            addGestureRecognizer(tap)
+
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+        }
+
+        required init?(coder: NSCoder) { fatalError("not supported") }
+
+        /// A Pencil touch is not hit here at all, so it reaches the canvas.
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            let touches = event?.allTouches ?? []
+            guard let landed = touches.first(where: { $0.phase == .began }) ?? touches.first
+            else { return true }
+            return landed.type == .direct
+        }
+
+        @objc private func handleTap() {
+            onTap?()
+        }
     }
 }
 
@@ -108,9 +164,10 @@ struct ScoreBoxGuide: View {
 
 /// One-tap acceptance of the AI's suggested mark.
 ///
-/// A bar the width of the score box, sitting clear of it: the box is where the
-/// Pencil writes, so this control is finger-only and never overlap the box or
-/// the box below. It disappears the moment a number is written.
+/// A bar the width of the score box, sitting clear of it and never overlapping
+/// the box or the box below. A finger or the Pencil can tap it; a stroke that
+/// begins in the box is untouched, because the bar only ever sees the touch
+/// that lands on the bar itself. It disappears the moment a number is written.
 struct ScoreTickButton: View {
     enum Placement { case below, above }
 
@@ -214,8 +271,7 @@ struct ScoreTickButton: View {
     }
 }
 
-/// The bar itself, in UIKit so the finger target can be larger than the ink
-/// and so the Pencil can never trigger it.
+/// The bar itself, in UIKit so the target can be larger than the ink.
 private struct TickBar: UIViewRepresentable {
     let label: String
     let identifier: String
@@ -258,9 +314,13 @@ private struct TickBar: UIViewRepresentable {
             addSubview(mark)
 
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
-            // The Pencil writes in the box next door; it must never accept a
-            // mark by touching a button.
-            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            // Either hand accepts a mark. The Pencil writes in the box next
+            // door, and that stays true: a stroke that starts in the box never
+            // reaches this view, so only a deliberate tap on the bar counts.
+            tap.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.direct.rawValue),
+                NSNumber(value: UITouch.TouchType.pencil.rawValue),
+            ]
             tap.cancelsTouchesInView = false
             tap.delegate = self
             addGestureRecognizer(tap)
