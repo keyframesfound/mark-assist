@@ -184,7 +184,7 @@ actor MarkingQueueActor {
                                 anchorY: placement.anchorY,
                                 aiMark: marked.awardedMark,
                                 maxMark: marked.maxMark,
-                                aiFeedback: marked.feedback,
+                                aiFeedback: MarkingFeedback.compact(marked.feedback),
                                 confidence: MarkingConfidence(rawValue: marked.confidence) ?? .medium,
                                 state: .suggested
                             )

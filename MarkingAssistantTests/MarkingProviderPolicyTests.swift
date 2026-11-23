@@ -101,4 +101,26 @@ final class MarkingProviderPolicyTests: XCTestCase {
         XCTAssertFalse(message.isEmpty)
         XCTAssertTrue(message.localizedCaseInsensitiveContains("try"))
     }
+
+    /// The sidebar shows this in a narrow panel: one short line, never a
+    /// paragraph, even when the model ignores the prompt.
+    func testFeedbackIsOneShortLine() {
+        XCTAssertEqual(
+            MarkingFeedback.compact("Correct method; arithmetic slip in the last line."),
+            "Correct method; arithmetic slip in the last line."
+        )
+
+        let paragraph = """
+        The student correctly identified that the resultant force is zero and         stated Newton's first law. However, the calculation of acceleration \
+        omitted the mass of the trolley, so the final answer of 4.5 m/s² is \
+        wrong. Method mark awarded for the correct formula and substitution, \
+        but the answer mark is not available.
+        """
+        let compact = MarkingFeedback.compact(paragraph)
+        XCTAssertLessThanOrEqual(compact.count, 161, "A paragraph must be cut down")
+        XCTAssertFalse(compact.contains("\n"), "No line breaks in the panel")
+
+        let long = String(repeating: "word ", count: 80)
+        XCTAssertLessThanOrEqual(MarkingFeedback.compact(long).count, 161)
+    }
 }

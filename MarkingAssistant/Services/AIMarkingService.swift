@@ -244,7 +244,10 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         where the student's answer for that question appears. anchor_x/anchor_y: normalized \
         top-left-origin coordinates pointing at the student's handwritten answer for that \
         question — never on the printed question text; if the student wrote nothing, anchor \
-        just below the question's answer space. Feedback language: \(feedbackLanguage).
+        just below the question's answer space. "feedback": ONE short sentence, at most \
+        18 words, saying why the mark was awarded or lost — no restating the question, no \
+        markdown, no line breaks, no lists. The teacher reads it in a narrow panel while \
+        marking, so a paragraph is worse than useless. Feedback language: \(feedbackLanguage).
         """
 
         let rubricJSON = (try? JSONEncoder().encode(rubric)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
@@ -727,5 +730,28 @@ enum MarkingProviderFactory {
             return MockMarkingProvider()
         }
         return OpenAICompatibleProvider(config: .current())
+    }
+}
+
+/// Text the teacher reads at marking speed.
+enum MarkingFeedback {
+    /// One short sentence.
+    ///
+    /// The prompt asks for it; the model does not always obey, and a paragraph
+    /// in the sidebar is unreadable mid-marking. This trims to the first
+    /// sentence near the limit and never returns a block of prose.
+    static func compact(_ raw: String, limit: Int = 160) -> String {
+        let collapsed = raw
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(separator: " ")
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard collapsed.count > limit else { return collapsed }
+        let head = String(collapsed.prefix(limit))
+        if let stop = head.lastIndex(of: "."),
+           head.distance(from: head.startIndex, to: stop) > 40 {
+            return String(head[...stop])
+        }
+        return head.trimmingCharacters(in: .whitespaces) + "…"
     }
 }
