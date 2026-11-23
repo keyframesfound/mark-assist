@@ -223,6 +223,24 @@ final class CanvasToolController: ObservableObject {
         apply(selectedTool == .eraser ? lastInkTool : .eraser)
     }
 
+    /// The hardware entry point.
+    ///
+    /// UIKit delivers one physical double-tap to both delegate methods on
+    /// iOS 17.5+ — measured 5 ms apart — and a tap can reach more than one
+    /// canvas. Toggling on every delivery flipped to the eraser and straight
+    /// back, which looked exactly like nothing happening. A hand cannot make
+    /// two separate double-taps inside 200 ms, so the first wins and echoes
+    /// are dropped. Living on the controller means one filter for the whole
+    /// workspace, not one per canvas.
+    private var lastPencilTap: TimeInterval = 0
+
+    func handlePencilDoubleTap() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPencilTap > 0.2 else { return }
+        lastPencilTap = now
+        pencilDoubleTapped()
+    }
+
     func setPanMode(_ enabled: Bool) {
         isPanMode = enabled
         if enabled {
@@ -365,7 +383,7 @@ struct CanvasPageView: UIViewRepresentable {
         controller.register(canvas)
         canvas.delegate = context.coordinator
         window.onFingerTap = onFingerTap
-        window.onPencilDoubleTap = { [weak controller] in controller?.pencilDoubleTapped() }
+        window.onPencilDoubleTap = { [weak controller] in controller?.handlePencilDoubleTap() }
         window.allowsPencilDoubleTap = pencilDoubleTapEnabled
 
         if let data = page.pkDrawingData, let drawing = try? PKDrawing(data: data) {
@@ -387,7 +405,7 @@ struct CanvasPageView: UIViewRepresentable {
         window.onFingerTap = onFingerTap
         // View reuse is the leak this closes: a crop reusing the marking
         // canvas's window must not keep answering the Pencil.
-        window.onPencilDoubleTap = { [weak controller] in controller?.pencilDoubleTapped() }
+        window.onPencilDoubleTap = { [weak controller] in controller?.handlePencilDoubleTap() }
         window.allowsPencilDoubleTap = pencilDoubleTapEnabled
         let canvas = window.canvas
         canvas.tool = controller.selectedTool.pkTool
@@ -1013,6 +1031,7 @@ final class CanvasWindowView: UIView, UIGestureRecognizerDelegate, UIPencilInter
     /// Only the full-page marking canvas turns this on; a crop shares the
     /// canvas but not the gesture.
     var allowsPencilDoubleTap = false
+    private var pencilInteraction: UIPencilInteraction?
 
     /// The system preference decides what a double-tap means. The two
     /// switch actions are ours to honour; the palette, ink attributes and
@@ -1058,11 +1077,14 @@ final class CanvasWindowView: UIView, UIGestureRecognizerDelegate, UIPencilInter
         tap.delegate = self
         addGestureRecognizer(tap)
 
-        // Installed once and left inert until a view opts in, so the shared
-        // canvas never gains a second interaction.
+        // On the canvas itself, not the window. The canvas is the view under
+        // the Pencil, and it is the one PencilKit is already managing; an
+        // interaction on an ancestor is not the one UIKit picks here.
+        // Left inert until a view opts in.
         let pencil = UIPencilInteraction()
         pencil.delegate = self
-        addInteraction(pencil)
+        canvas.addInteraction(pencil)
+        self.pencilInteraction = pencil
     }
 
     func gestureRecognizer(
@@ -1071,10 +1093,41 @@ final class CanvasWindowView: UIView, UIGestureRecognizerDelegate, UIPencilInter
     ) -> Bool { true }
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        handlePencilTap()
+    }
+
+    /// iOS 17.5 and later. UIKit calls this instead of the older method when
+    /// both exist, so the toggle has to live in one place.
+    @available(iOS 17.5, *)
+    func pencilInteraction(
+        _ interaction: UIPencilInteraction,
+        didReceiveTap tap: UIPencilInteraction.Tap
+    ) {
+        handlePencilTap()
+    }
+
+    private func handlePencilTap() {
+        if ProcessInfo.processInfo.arguments.contains("-logPencil") {
+            NSLog(
+                "PENCIL tap enabled=%d pref=%d",
+                allowsPencilDoubleTap ? 1 : 0,
+                UIPencilInteraction.preferredTapAction.rawValue
+            )
+        }
         guard allowsPencilDoubleTap,
               Self.flipsTool(for: UIPencilInteraction.preferredTapAction)
         else { return }
         onPencilDoubleTap?()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard ProcessInfo.processInfo.arguments.contains("-logPencil") else { return }
+        NSLog(
+            "PENCIL installed pref=%d canvasInteractions=%d",
+            UIPencilInteraction.preferredTapAction.rawValue,
+            canvas.interactions.filter { $0 is UIPencilInteraction }.count
+        )
     }
 
     @objc private func handleFingerTap(_ recognizer: UITapGestureRecognizer) {

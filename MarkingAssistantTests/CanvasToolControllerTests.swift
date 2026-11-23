@@ -55,6 +55,33 @@ final class CanvasToolControllerTests: XCTestCase {
         XCTAssertTrue(controller.isBookmarkToolActive, "The tap must not leave bookmark mode")
     }
 
+    /// UIKit delivers one physical double-tap to both delegate methods on
+    /// iOS 17.5+ — measured 5 ms apart. The workspace's single filter must
+    /// turn that into one toggle, or the tool flips to the eraser and back
+    /// and the gesture looks dead.
+    func testDoubleDeliveryOfOneGestureTogglesOnce() {
+        let controller = CanvasToolController()
+        controller.apply(.bluePen)
+
+        controller.handlePencilDoubleTap()
+        controller.handlePencilDoubleTap()
+
+        XCTAssertEqual(controller.selectedTool, .eraser, "One gesture, one toggle")
+    }
+
+    /// The filter is a short echo window, not a lock: a real second gesture
+    /// still toggles back.
+    func testASecondGestureAfterTheEchoTogglesBack() async throws {
+        let controller = CanvasToolController()
+        controller.apply(.bluePen)
+
+        controller.handlePencilDoubleTap()
+        try await Task.sleep(nanoseconds: 250_000_000)
+        controller.handlePencilDoubleTap()
+
+        XCTAssertEqual(controller.selectedTool, .bluePen)
+    }
+
     /// Only the two switch preferences hand the gesture to the app; the
     /// palette, ink attributes and ignore belong to the system. The default
     /// case is what keeps a future case from silently toggling the eraser.
