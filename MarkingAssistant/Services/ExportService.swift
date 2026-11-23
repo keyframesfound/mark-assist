@@ -124,76 +124,108 @@ enum ExportService {
     }
 
     /// Does the rasterising. Safe off the main thread: no SwiftData, no models.
+    ///
+    /// One page is decoded, drawn and released inside its own pool. The old
+    /// version materialised every page of a paper before writing anything —
+    /// a full-size base bitmap plus an overlay rendered at screen scale, both
+    /// kept alive until the paper finished — so a class of thirty filled the
+    /// heap with bitmaps and the app was jettisoned. A PDF is written page by
+    /// page anyway; hold one.
     static func renderMarkedPDF(_ job: MarkedPDFJob) -> Data? {
-        var pagePairs: [(base: UIImage, overlay: UIImage?)] = []
-        for page in job.pages {
-            guard let path = page.imagePath,
-                  let base = PDFProcessingService.shared.loadPageImage(relativePath: path) else { continue }
-            let overlay = renderOverlay(
-                for: page,
-                pageSize: base.size,
-                total: job.total,
-                maxTotal: job.maxTotal,
-                totalField: job.totalField
-            )
-            pagePairs.append((base, overlay))
+        let bounds = PDFProcessingService.exportPageBounds
+        let renderer = UIGraphicsPDFRenderer(bounds: bounds)
+        var wroteAPage = false
+
+        let data = renderer.pdfData { context in
+            for page in job.pages {
+                let drew = autoreleasepool { () -> Bool in
+                    guard let path = page.imagePath,
+                          let base = PDFProcessingService.shared.loadPageImageForExport(relativePath: path)
+                    else { return false }
+                    let size = base.size
+                    guard size.width > 0, size.height > 0 else { return false }
+
+                    let scale = min(bounds.width / size.width, bounds.height / size.height)
+                    let drawSize = CGSize(width: size.width * scale, height: size.height * scale)
+                    let origin = CGPoint(
+                        x: (bounds.width - drawSize.width) / 2,
+                        y: (bounds.height - drawSize.height) / 2
+                    )
+
+                    context.beginPage()
+                    let cg = context.cgContext
+                    cg.saveGState()
+                    cg.translateBy(x: origin.x, y: origin.y)
+                    cg.scaleBy(x: scale, y: scale)
+                    // In page coordinates from here — the same ones the teacher
+                    // marked in, so a score lands on the square they saw.
+                    base.draw(in: CGRect(origin: .zero, size: size))
+                    drawOverlay(
+                        for: page,
+                        pageSize: size,
+                        total: job.total,
+                        maxTotal: job.maxTotal,
+                        totalField: job.totalField
+                    )
+                    cg.restoreGState()
+                    return true
+                }
+                if drew { wroteAPage = true }
+            }
         }
-        guard !pagePairs.isEmpty else { return nil }
-        return PDFProcessingService.shared.renderFlattenedPDF(pages: pagePairs)
+
+        return wroteAPage ? data : nil
     }
 
-    private static func renderOverlay(
+    /// Ink, score boxes and the total, drawn straight into the current
+    /// page-transformed context.
+    ///
+    /// This used to be a raster renderer at the screen's scale. On a 3x iPad
+    /// that is a ~130 MB bitmap for a single A4 page, held alongside the page
+    /// it was about to be composited onto.
+    private static func drawOverlay(
         for page: MarkedPDFJob.Page,
         pageSize: CGSize,
         total: Double,
         maxTotal: Double,
         totalField: CGRect?
-    ) -> UIImage? {
-        let needsOverlay = page.drawingData != nil || !page.boxes.isEmpty || page.isTitlePage
-        guard needsOverlay else { return nil }
+    ) {
+        if let drawingData = page.drawingData, let drawing = try? PKDrawing(data: drawingData) {
+            let image = drawing.image(from: CGRect(origin: .zero, size: pageSize), scale: 1.0)
+            image.draw(at: .zero)
+        }
 
-        let renderer = UIGraphicsImageRenderer(size: pageSize)
-        return renderer.image { context in
-            if let drawingData = page.drawingData, let drawing = try? PKDrawing(data: drawingData) {
-                let image = drawing.image(from: CGRect(origin: .zero, size: pageSize), scale: 1.0)
-                image.draw(at: .zero)
-            }
+        // Each decided mark, printed in the score box the teacher saw — the
+        // label on the box's top-left corner, the score in its middle. No tick
+        // and no in-text mark: the box carries the result.
+        for box in page.boxes {
+            draw(box, pageSize: pageSize)
+        }
 
-            // Each decided mark, printed in the score box the teacher saw —
-            // the label on the box's top-left corner, the score in its middle.
-            // No tick and no in-text mark: the box carries the result.
-            for box in page.boxes {
-                draw(box, pageSize: pageSize)
+        // The total, in the paper's own field when it prints one and in the
+        // top-right whitespace when it does not. PaperTotal decides the rect,
+        // and the canvas draws the same number in the same spot.
+        if page.isTitlePage {
+            let fontSize: CGFloat
+            if let totalField {
+                fontSize = max(totalField.height * pageSize.height * 0.72, 10)
+            } else {
+                fontSize = pageSize.width * 0.030
             }
-
-            // The total, in the paper's own field when it prints one and in
-            // the top-right whitespace when it does not. `PaperTotal` decides
-            // the rect, and the canvas draws the same number in the same spot.
-            if page.isTitlePage {
-                // Inside a printed field the text is sized to that field; in
-                // the corner it uses the old summary size.
-                let fontSize: CGFloat
-                if let totalField {
-                    fontSize = max(totalField.height * pageSize.height * 0.72, 10)
-                } else {
-                    fontSize = pageSize.width * 0.030
-                }
-                let text = NSAttributedString(
-                    string: PaperTotal.text(total: total, maxTotal: maxTotal, field: totalField),
-                    attributes: [
-                        .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
-                        .foregroundColor: UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1),
-                    ]
-                )
-                let textSize = text.size()
-                let rect = PaperTotal.rect(
-                    field: totalField,
-                    pageSize: pageSize,
-                    textSize: textSize
-                )
-                text.draw(at: rect.origin)
-                _ = context
-            }
+            let text = NSAttributedString(
+                string: PaperTotal.text(total: total, maxTotal: maxTotal, field: totalField),
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
+                    .foregroundColor: UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1),
+                ]
+            )
+            let textSize = text.size()
+            let rect = PaperTotal.rect(
+                field: totalField,
+                pageSize: pageSize,
+                textSize: textSize
+            )
+            text.draw(at: rect.origin)
         }
     }
 
@@ -236,6 +268,29 @@ enum ExportService {
         )
     }
 
+    /// -logExportMemory on the launch arguments prints the resident size after
+    /// every paper, so a class-sized export can be watched on a device. Silent
+    /// otherwise.
+    private static func logFootprintIfRequested(paper: Int, of total: Int) {
+        guard ProcessInfo.processInfo.arguments.contains("-logExportMemory") else { return }
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size
+        )
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return }
+        NSLog(
+            "EXPORT paper %d/%d footprint %d MB",
+            paper,
+            total,
+            Int(info.resident_size / 1_048_576)
+        )
+    }
+
     // MARK: Bundle export
 
     /// One student's render, snapped out of SwiftData so the rasterising can
@@ -258,7 +313,10 @@ enum ExportService {
     /// CRC32s the archive in a detached task — one call used to do all of that
     /// on the main thread, freezing the screen for as long as it took.
     @MainActor
-    static func exportAll(for assignment: Assignment) async throws -> (csvURL: URL, zipURL: URL, pdfCount: Int) {
+    static func exportAll(
+        for assignment: Assignment,
+        progress: (@Sendable (Int, Int) -> Void)? = nil
+    ) async throws -> (csvURL: URL, zipURL: URL, pdfCount: Int) {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("Export-\(assignment.id.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))", isDirectory: true)
         let csvName = CSVExportService.fileName(for: assignment)
@@ -282,7 +340,8 @@ enum ExportService {
                 csvURL: csvURL,
                 zipURL: zipURL,
                 tempRoot: tempRoot,
-                jobs: jobs
+                jobs: jobs,
+                progress: progress
             )
         }.value
 
@@ -302,7 +361,8 @@ enum ExportService {
         csvURL: URL,
         zipURL: URL,
         tempRoot: URL,
-        jobs: [BundleJob]
+        jobs: [BundleJob],
+        progress: (@Sendable (Int, Int) -> Void)? = nil
     ) throws -> BundleOutcome {
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
         try csvData.write(to: csvURL, options: .atomic)
@@ -313,15 +373,23 @@ enum ExportService {
         // of thirty.
         var files: [(name: String, url: URL)] = [(name: csvName, url: csvURL)]
         var exported: Set<UUID> = []
-        for item in jobs {
-            guard let pdfData = renderMarkedPDF(item.job) else { continue }
-            let name = "\(item.studentName).pdf"
-            let url = tempRoot.appendingPathComponent(
-                name.replacingOccurrences(of: "/", with: "-")
-            )
-            try pdfData.write(to: url, options: .atomic)
-            files.append((name: name, url: url))
-            exported.insert(item.submissionID)
+        let total = jobs.count
+        for (index, item) in jobs.enumerated() {
+            // One paper's bitmaps live and die inside this pool. renderMarkedPDF
+            // has its own per-page pool, but the PDF data and path strings it
+            // brings back would otherwise accumulate for the whole class.
+            try autoreleasepool {
+                guard let pdfData = renderMarkedPDF(item.job) else { return }
+                let name = "\(item.studentName).pdf"
+                let url = tempRoot.appendingPathComponent(
+                    name.replacingOccurrences(of: "/", with: "-")
+                )
+                try pdfData.write(to: url, options: .atomic)
+                files.append((name: name, url: url))
+                exported.insert(item.submissionID)
+            }
+            progress?(index + 1, total)
+            logFootprintIfRequested(paper: index + 1, of: total)
         }
 
         try ZipWriter.write(files: files, to: zipURL)

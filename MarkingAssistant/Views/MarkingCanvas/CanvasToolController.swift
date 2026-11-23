@@ -144,6 +144,9 @@ final class CanvasToolController: ObservableObject {
     /// Interaction and tool state must apply to ALL of them — enabling only
     /// the last-registered canvas left earlier pages un-inkable.
     private let canvases = NSHashTable<AnyObject>.weakObjects()
+    /// The ink tool that was in hand before the eraser, so the Pencil's
+    /// double-tap can give it back. Updated by every non-eraser `apply`.
+    private var lastInkTool: MarkingTool = .redPen
     /// The canvas undo/redo targets (most recently updated page).
     weak var canvas: PKCanvasView? {
         didSet {
@@ -195,6 +198,11 @@ final class CanvasToolController: ObservableObject {
     }
 
     func apply(_ tool: MarkingTool) {
+        // The eraser is a mode, not a pen: remembering it would make the
+        // Pencil's double-tap toggle between two erasers.
+        if tool != .eraser {
+            lastInkTool = tool
+        }
         selectedTool = tool
         isPanMode = false
         isBookmarkToolActive = false
@@ -203,6 +211,16 @@ final class CanvasToolController: ObservableObject {
             canvas.tool = instrument
             canvas.isUserInteractionEnabled = true
         }
+    }
+
+    /// Apple Pencil double-tap: put the eraser in hand, and put the ink tool
+    /// back on the next tap. Panning and bookmarking own the page's touches,
+    /// so a tap there is ignored rather than pulling the teacher out of them.
+    /// Routed through `apply` so every registered canvas — and the rail —
+    /// follows along.
+    func pencilDoubleTapped() {
+        guard !isPanMode, !isBookmarkToolActive else { return }
+        apply(selectedTool == .eraser ? lastInkTool : .eraser)
     }
 
     func setPanMode(_ enabled: Bool) {
@@ -308,6 +326,10 @@ struct CanvasPageView: UIViewRepresentable {
     /// the topmost view over the paper, so this is the one place a tap is
     /// guaranteed to arrive — overlays above or below it were not.
     var onFingerTap: ((CGPoint) -> Void)? = nil
+    /// Apple Pencil double-tap flips between the eraser and the ink tool it
+    /// replaced. Only the full-page marking canvas opts in; the feed's crops
+    /// share this canvas and must stay inert.
+    var pencilDoubleTapEnabled: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -343,6 +365,8 @@ struct CanvasPageView: UIViewRepresentable {
         controller.register(canvas)
         canvas.delegate = context.coordinator
         window.onFingerTap = onFingerTap
+        window.onPencilDoubleTap = { [weak controller] in controller?.pencilDoubleTapped() }
+        window.allowsPencilDoubleTap = pencilDoubleTapEnabled
 
         if let data = page.pkDrawingData, let drawing = try? PKDrawing(data: data) {
             canvas.drawing = drawing
@@ -361,6 +385,10 @@ struct CanvasPageView: UIViewRepresentable {
 
     func updateUIView(_ window: CanvasWindowView, context: Context) {
         window.onFingerTap = onFingerTap
+        // View reuse is the leak this closes: a crop reusing the marking
+        // canvas's window must not keep answering the Pencil.
+        window.onPencilDoubleTap = { [weak controller] in controller?.pencilDoubleTapped() }
+        window.allowsPencilDoubleTap = pencilDoubleTapEnabled
         let canvas = window.canvas
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
@@ -974,11 +1002,30 @@ struct CanvasPageView: UIViewRepresentable {
 /// below it, the feed's scrolling and the tool rail. This view keeps the
 /// page-sized canvas inside a window the size of the band and clips both the
 /// drawing and the touches.
-final class CanvasWindowView: UIView, UIGestureRecognizerDelegate {
+final class CanvasWindowView: UIView, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
     let canvas = PKCanvasView()
 
     /// A finger tap, in page-normalized coordinates.
     var onFingerTap: ((CGPoint) -> Void)?
+    /// The Pencil's double-tap, forwarded to the tool controller by the view
+    /// that mounted this window.
+    var onPencilDoubleTap: (() -> Void)?
+    /// Only the full-page marking canvas turns this on; a crop shares the
+    /// canvas but not the gesture.
+    var allowsPencilDoubleTap = false
+
+    /// The system preference decides what a double-tap means. The two
+    /// switch actions are ours to honour; the palette, ink attributes and
+    /// "ignore" belong to the system, and any future case defaults to no
+    /// action rather than guessing.
+    static func flipsTool(for action: UIPencilPreferredAction) -> Bool {
+        switch action {
+        case .switchEraser, .switchPrevious:
+            true
+        default:
+            false
+        }
+    }
 
     var pageSize: CGSize = .zero {
         didSet {
@@ -1010,12 +1057,25 @@ final class CanvasWindowView: UIView, UIGestureRecognizerDelegate {
         tap.cancelsTouchesInView = false
         tap.delegate = self
         addGestureRecognizer(tap)
+
+        // Installed once and left inert until a view opts in, so the shared
+        // canvas never gains a second interaction.
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        addInteraction(pencil)
     }
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool { true }
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        guard allowsPencilDoubleTap,
+              Self.flipsTool(for: UIPencilInteraction.preferredTapAction)
+        else { return }
+        onPencilDoubleTap?()
+    }
 
     @objc private func handleFingerTap(_ recognizer: UITapGestureRecognizer) {
         guard pageSize.width > 1, pageSize.height > 1 else { return }

@@ -87,17 +87,16 @@ final class MarkedPDFSyncService {
         return hasAcceptedMark || hasInk
     }
 
-    private func upload(_ submission: Submission, _ assignment: Assignment) async {
-        guard !uploading.contains(submission.id) else { return }
-        uploading.insert(submission.id)
-        defer { uploading.remove(submission.id) }
-
-        guard isSyncable(submission, assignment) else { return }
-        guard let job = ExportService.makeMarkedPDFJob(for: submission, assignment: assignment) else { return }
+    /// Render and upload one paper. Returns false when there is nothing to
+    /// send or Drive refused it, so the caller can decide whether that is a
+    /// failure worth counting.
+    private func uploadNow(_ submission: Submission, _ assignment: Assignment) async -> Bool {
+        guard isSyncable(submission, assignment) else { return false }
+        guard let job = ExportService.makeMarkedPDFJob(for: submission, assignment: assignment) else { return false }
         // Rasterising pages and ink at full size is hundreds of ms — keep it off
         // the main thread so a tick never freezes the canvas.
         let data = await Task.detached(priority: .utility) { ExportService.renderMarkedPDF(job) }.value
-        guard let data else { return }
+        guard let data else { return false }
         do {
             let fileID = try await GoogleDriveService.shared.uploadMarkedPDF(
                 data: data,
@@ -108,9 +107,110 @@ final class MarkedPDFSyncService {
             submission.driveMarkedFileId = fileID
             try? submission.modelContext?.save()
             NSLog("DRIVE-SYNC uploaded %@ (%d bytes)", submission.studentName, data.count)
+            return true
         } catch {
             // Offline or not signed in — the next decision retries.
             NSLog("DRIVE-SYNC failed %@: %@", submission.studentName, String(describing: error))
+            return false
+        }
+    }
+
+    private func upload(_ submission: Submission, _ assignment: Assignment) async {
+        guard !uploading.contains(submission.id) else { return }
+        uploading.insert(submission.id)
+        defer { uploading.remove(submission.id) }
+        await uploadNow(submission, assignment)
+    }
+
+    /// Stops the debounced uploads for an assignment. The refresh button
+    /// re-uploads the whole folder itself; a timer firing mid-restore would
+    /// race it with a render taken before the pull finished.
+    func cancelPending(for assignment: Assignment) {
+        for submission in assignment.submissions {
+            pending[submission.id]?.cancel()
+            pending[submission.id] = nil
+        }
+        pendingCSV[assignment.id]?.cancel()
+        pendingCSV[assignment.id] = nil
+    }
+
+    /// Re-uploads every marked paper and the scores CSV into `Marked/`,
+    /// whether or not Drive still has them, so a folder emptied — or deleted
+    /// outright — in Drive fills back up on the next refresh tap.
+    ///
+    /// Uploads run one paper at a time. `uploaded` counts papers only: the
+    /// CSV is restored too, but it is not a paper and would make the count
+    /// the teacher sees wrong by one.
+    ///
+    /// Throws only when there is no `Marked/` folder to write into; a single
+    /// paper that fails is counted and the restore carries on.
+    @discardableResult
+    func restoreMarkedFolder(
+        for assignment: Assignment,
+        progress: (@MainActor (Int, Int) -> Void)? = nil
+    ) async throws -> (uploaded: Int, failed: Int) {
+        cancelPending(for: assignment)
+        await waitForInFlightUploads()
+
+        // Nothing linked, nothing to restore to.
+        guard assignment.driveSubmissionsFolderId != nil else { return (0, 0) }
+
+        // Also replaces a cached id whose folder was deleted in Drive. If even
+        // this fails there is nowhere to put anything, so the caller shows the
+        // Drive error rather than a half-filled folder.
+        let folderID = try await GoogleDriveService.shared.markedFolder(for: assignment)
+
+        let papers = assignment.submissions.filter { isSyncable($0, assignment) }
+        let total = papers.count + 1 // the scores CSV counts as one step
+        var done = 0
+        var uploaded = 0
+        var failed = 0
+        progress?(done, total)
+
+        do {
+            try await GoogleDriveService.shared.uploadReplacing(
+                named: CSVExportService.fileName(for: assignment),
+                data: CSVExportService.csvData(for: assignment),
+                mimeType: "text/csv",
+                in: folderID
+            )
+            NSLog("DRIVE-SYNC restored scores CSV")
+        } catch {
+            NSLog("DRIVE-SYNC restore scores CSV failed: %@", String(describing: error))
+            failed += 1
+        }
+        done += 1
+        progress?(done, total)
+
+        for submission in papers {
+            // A debounce that survived the cancel, or a paper the teacher just
+            // opened, could still be mid-upload. Wait rather than inherit
+            // `upload`'s silent drop.
+            if uploading.contains(submission.id) {
+                await waitForInFlightUploads()
+            }
+            uploading.insert(submission.id)
+            let restored = await uploadNow(submission, assignment)
+            uploading.remove(submission.id)
+            if restored {
+                uploaded += 1
+            } else {
+                failed += 1
+            }
+            done += 1
+            progress?(done, total)
+        }
+        return (uploaded, failed)
+    }
+
+    /// `upload` drops a paper whose upload is already in flight, so the
+    /// restore waits for those to land instead of losing them. Bounded, so a
+    /// stuck request cannot leave the refresh spinning forever.
+    private func waitForInFlightUploads() async {
+        var waited = 0.0
+        while !uploading.isEmpty, waited < 30 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            waited += 0.1
         }
     }
 }

@@ -13,6 +13,11 @@ final class GoogleDriveService {
     /// `--` of the boundary.
     private let uploadBase = "https://www.googleapis.com/upload/drive/v3"
 
+    /// One in-flight Marked/ resolution per work folder, plus the lock that
+    /// guards it. Concurrent uploads must not each create a folder.
+    private let markedFolderLock = NSLock()
+    private var markedFolderResolutions: [String: Task<String, Error>] = [:]
+
     private let decoder = JSONDecoder()
     private let isoFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -580,29 +585,148 @@ final class GoogleDriveService {
     /// reliably, so every sync made another `Marked/` and the work folder
     /// filled up with identical folders. Finding an existing one first is
     /// self-healing even when the cached id has gone stale.
+    /// The Marked/ folder inside the work folder, made once and then reused.
+    ///
+    /// Exactly one, even when a dozen papers finish together. Resolution is
+    /// single-flight per work folder: the old code let every caller list, see
+    /// nothing and create, so two uploads landing at once made two folders.
+    /// A cached id is verified first, so a folder deleted in Drive is replaced
+    /// rather than written into. Duplicates that already exist are consolidated
+    /// into the one holding the most files.
     func markedFolder(for assignment: Assignment) async throws -> String {
         guard let workFolderID = assignment.driveSubmissionsFolderId else {
             throw DriveError.notLinked
         }
+
         if let cached = assignment.driveMarkedFolderId {
-            return cached
+            do {
+                if try await file(id: cached).mimeType == "application/vnd.google-apps.folder" {
+                    return cached
+                }
+                assignment.driveMarkedFolderId = nil
+            } catch let error as DriveError where error.isNotFound {
+                // Deleted in Drive. Forget it and make a fresh one below.
+                assignment.driveMarkedFolderId = nil
+            } catch {
+                // Offline or a transient failure: trust the cached folder and
+                // let the upload itself report the real problem.
+                return cached
+            }
         }
+
+        let folderID = try await markedFolderResolution(for: workFolderID).value
+        assignment.driveMarkedFolderId = folderID
+        return folderID
+    }
+
+    /// The one in-flight resolution for a work folder. Every concurrent caller
+    /// awaits the same task, so only one Marked/ can be created.
+    private func markedFolderResolution(for workFolderID: String) -> Task<String, Error> {
+        markedFolderLock.lock()
+        defer { markedFolderLock.unlock() }
+        if let inFlight = markedFolderResolutions[workFolderID] {
+            return inFlight
+        }
+        let task = Task { [weak self] () throws -> String in
+            defer { self?.clearMarkedFolderResolution(for: workFolderID) }
+            guard let self else { throw DriveError.notLinked }
+            return try await self.resolveMarkedFolder(in: workFolderID)
+        }
+        markedFolderResolutions[workFolderID] = task
+        return task
+    }
+
+    private func clearMarkedFolderResolution(for workFolderID: String) {
+        markedFolderLock.lock()
+        markedFolderResolutions[workFolderID] = nil
+        markedFolderLock.unlock()
+    }
+
+    /// Finds the folder, or creates exactly one. If old builds or another
+    /// device left duplicates, keeps the one with the most files, moves the
+    /// others' files into it, drops same-named copies, and trashes the empties.
+    private func resolveMarkedFolder(in workFolderID: String) async throws -> String {
         let folderMime = "application/vnd.google-apps.folder"
         let children = try await listChildren(of: workFolderID)
-        // Old builds left several `Marked/` folders in one work folder; the
-        // most recently written one is the one a teacher would call "the"
-        // folder, so reuse that rather than whichever Drive lists first.
-        let candidates = children.filter { $0.mimeType == folderMime && $0.name == "Marked" }
-        if let existing = candidates.max(by: {
-            ($0.modifiedTime ?? "") < ($1.modifiedTime ?? "")
-        }) {
-            assignment.driveMarkedFolderId = existing.id
-            return existing.id
+        let candidates = children.filter {
+            $0.mimeType == folderMime
+                && $0.name.compare("Marked", options: .caseInsensitive) == .orderedSame
         }
-        let created = try await createFolder(named: "Marked", in: workFolderID)
-        assignment.driveMarkedFolderId = created
-        return created
+        guard !candidates.isEmpty else {
+            return try await createFolder(named: "Marked", in: workFolderID)
+        }
+
+        // A duplicate left by a race is empty or nearly so; the folder with
+        // the work in it is the one to keep.
+        var ranked: [(file: DriveFile, count: Int)] = []
+        for candidate in candidates {
+            let count = (try? await listChildren(of: candidate.id).count) ?? 0
+            ranked.append((candidate, count))
+        }
+        ranked.sort {
+            if $0.count != $1.count { return $0.count > $1.count }
+            return ($0.file.modifiedTime ?? "") < ($1.file.modifiedTime ?? "")
+        }
+        let keeper = ranked[0].file
+
+        // The mock has no move or trash, and no duplicates to clean up.
+        if !isMockDrive {
+            for extra in candidates where extra.id != keeper.id {
+                try? await merge(extra, into: keeper.id)
+            }
+        }
+        return keeper.id
     }
+
+    /// Moves a duplicate's files into the kept folder, trashes same-named
+    /// copies, then trashes the empty duplicate. Reversible from Drive's trash.
+    private func merge(_ extra: DriveFile, into keeperID: String) async throws {
+        let incoming = try await listChildren(of: extra.id)
+        var existing = Set(try await listChildren(of: keeperID).map(\.name))
+        for child in incoming {
+            if existing.contains(child.name) {
+                try await trash(fileID: child.id)
+            } else {
+                try await move(fileID: child.id, from: extra.id, to: keeperID)
+                existing.insert(child.name)
+            }
+        }
+        try await trash(fileID: extra.id)
+    }
+
+    private func move(fileID: String, from parentID: String, to newParentID: String) async throws {
+        let request = try await authorizedRequest(
+            "/files/\(fileID)",
+            method: "PATCH",
+            query: [
+                "addParents": newParentID,
+                "removeParents": parentID,
+                "supportsAllDrives": "true",
+                "fields": "id",
+            ],
+            body: try JSONSerialization.data(withJSONObject: [String: Any]()),
+            contentType: "application/json"
+        )
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw apiError(data, response)
+        }
+    }
+
+    private func trash(fileID: String) async throws {
+        let request = try await authorizedRequest(
+            "/files/\(fileID)",
+            method: "PATCH",
+            query: ["supportsAllDrives": "true", "fields": "id"],
+            body: try JSONSerialization.data(withJSONObject: ["trashed": true]),
+            contentType: "application/json"
+        )
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw apiError(data, response)
+        }
+    }
+
 
     func uploadMarkedPDF(
         data: Data,

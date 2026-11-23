@@ -12,6 +12,10 @@ final class PDFProcessingService {
     /// display, not for recognition — a vision API downscales anything bigger.
     static let storedLongEdge: CGFloat = 1600
 
+    /// The page every flattened export PDF is written on. Shared so the
+    /// renderer and the page-by-page writer cannot drift apart.
+    static let exportPageBounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+
     /// The size pages are rendered at *for OCR*. Handwriting needs more pixels
     /// per glyph than printed text, but the bigger buffer costs memory on the
     /// oldest iPads, so it steps down on low-RAM hardware. The extra pixels
@@ -122,6 +126,16 @@ final class PDFProcessingService {
         return image
     }
 
+    /// Loads a stored page without touching the scroll cache.
+    ///
+    /// An export walks every page of every paper; putting those bitmaps in the
+    /// 256 MB canvas cache would evict the pages the teacher is actually
+    /// looking at, and buy nothing — the export never revisits a page.
+    func loadPageImageForExport(relativePath: String) -> UIImage? {
+        let url = FileStorageManager.shared.resolve(relativePath)
+        return UIImage(contentsOfFile: url.path)
+    }
+
     /// Decodes a stored page off the main thread, so the canvas never stalls on
     /// a JPEG decode the first time a page comes into view.
     ///
@@ -205,19 +219,4 @@ final class PDFProcessingService {
 
     // MARK: - Flattened export (used by the export pipeline)
 
-    /// Composes base page images with optional annotation overlays into a PDF.
-    func renderFlattenedPDF(pages: [(base: UIImage, overlay: UIImage?)]) -> Data {
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
-        return renderer.pdfData { context in
-            for page in pages {
-                context.beginPage()
-                let size = page.base.size
-                let scale = min(595 / size.width, 842 / size.height)
-                let drawSize = CGSize(width: size.width * scale, height: size.height * scale)
-                let origin = CGPoint(x: (595 - drawSize.width) / 2, y: (842 - drawSize.height) / 2)
-                page.base.draw(in: CGRect(origin: origin, size: drawSize))
-                page.overlay?.draw(in: CGRect(origin: origin, size: drawSize))
-            }
-        }
-    }
 }

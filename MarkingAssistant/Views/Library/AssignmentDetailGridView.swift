@@ -59,6 +59,9 @@ struct AssignmentDetailGridView: View {
     @State private var autoAdvanceStarted = false
     @State private var shareItems: [Any]?
     @State private var isExporting = false
+    /// Papers written so far in a ZIP export. A class takes long enough that a
+    /// silent button looks broken, and the old export showed nothing at all.
+    @State private var exportProgress: (done: Int, total: Int)?
     /// The paper the teacher tapped. Set → the marking canvas covers the window.
     @State private var workspaceLaunch: WorkspaceLaunch?
     /// Bumped on bookmark store changes — relationship-array mutations from
@@ -170,6 +173,32 @@ struct AssignmentDetailGridView: View {
             }
         }
         .background(MAColor.surface)
+        .overlay(alignment: .bottom) {
+            if let exportProgress {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(MAColor.primary)
+                    Text(exportProgress.total > 0
+                        ? "Building PDFs \(exportProgress.done) of \(exportProgress.total)"
+                        : "Building PDFs…")
+                        .font(.maLabelMD)
+                        .monospacedDigit()
+                        .foregroundStyle(MAColor.onSurface)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(MAColor.surfaceLowest, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(MAColor.paperEdge, lineWidth: 1)
+                }
+                .maElevation(.floating)
+                .padding(.bottom, 24)
+                .accessibilityIdentifier("exportProgress")
+                .accessibilityLabel("Building PDFs")
+                .accessibilityValue("\(exportProgress.done) of \(exportProgress.total)")
+            }
+        }
         .task {
             // Papers marked before completion was checked against the rubric
             // can carry the wrong status. Re-derive them whenever the class
@@ -1230,7 +1259,10 @@ struct AssignmentDetailGridView: View {
     private func runRefresh() {
         isSyncing = true
         Task {
-            defer { isSyncing = false }
+            defer {
+                isSyncing = false
+                syncProgress = nil
+            }
             do {
                 let summary = try await AssignmentImportPipeline.refresh(
                     assignment: assignment,
@@ -1239,9 +1271,36 @@ struct AssignmentDetailGridView: View {
                         syncProgress = (done, total)
                     }
                 )
-                let message = "Synced: \(summary.downloaded) new, \(summary.updated) updated, \(summary.unchanged) unchanged"
+                // The pull only brings work in. Push the marked folder back
+                // out too, so papers or the whole folder deleted in Drive are
+                // back after this tap.
+                var restored = (uploaded: 0, failed: 0)
+                var restoreError: String?
+                do {
+                    restored = try await MarkedPDFSyncService.shared.restoreMarkedFolder(
+                        for: assignment,
+                        progress: { done, total in
+                            syncProgress = (done, total)
+                        }
+                    )
+                } catch {
+                    restoreError = error.localizedDescription
+                }
+
+                var message = "Synced: \(summary.downloaded) new, \(summary.updated) updated"
+                if summary.unchanged > 0 {
+                    message += ", \(summary.unchanged) unchanged"
+                }
+                if restored.uploaded > 0 {
+                    message += " · restored \(restored.uploaded) PDFs"
+                }
+                let failureCount = summary.failed + restored.failed
+                if failureCount > 0 {
+                    message += " · \(failureCount) failed"
+                }
                 syncSummary = message
-                MAHaptic.fire(summary.failed == 0 ? .success : .warning)
+                syncError = restoreError
+                MAHaptic.fire(failureCount == 0 && restoreError == nil ? .success : .warning)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                     if syncSummary == message {
                         syncSummary = nil
@@ -1292,10 +1351,18 @@ struct AssignmentDetailGridView: View {
 
     private func exportZip() {
         isExporting = true
+        exportProgress = (0, 0)
         Task {
-            defer { isExporting = false }
+            defer {
+                isExporting = false
+                exportProgress = nil
+            }
             do {
-                let result = try await ExportService.exportAll(for: assignment)
+                let result = try await ExportService.exportAll(for: assignment) { done, total in
+                    Task { @MainActor in
+                        exportProgress = (done, total)
+                    }
+                }
                 shareItems = [result.zipURL]
                 MAHaptic.fire(.success)
             } catch {

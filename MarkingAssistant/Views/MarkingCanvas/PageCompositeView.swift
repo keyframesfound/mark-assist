@@ -140,7 +140,10 @@ struct PageCompositeView: View {
                                   let owner = resultsByRef[box.questionRef]
                             else { return }
                             onShowReasoning(owner)
-                        }
+                        },
+                        // The whole-paper screen is where the Pencil's
+                        // double-tap flips to the eraser; a crop must not.
+                        pencilDoubleTapEnabled: true
                     )
                     // The canvas lives in the page image's own coordinate space
                     // (1 pt = 1 px), so strokes mean the same thing on the paper,
