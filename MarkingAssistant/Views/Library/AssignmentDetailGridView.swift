@@ -636,13 +636,6 @@ struct AssignmentDetailGridView: View {
                 } label: {
                     Label("Marked PDFs (.zip)", systemImage: "doc.badge.arrow.up")
                 }
-                if assignment.driveSubmissionsFolderId != nil {
-                    Button {
-                        exportAndUploadToDrive()
-                    } label: {
-                        Label("Upload to Drive Marked/", systemImage: "icloud.and.arrow.up")
-                    }
-                }
             } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
             }
@@ -1311,23 +1304,6 @@ struct AssignmentDetailGridView: View {
         }
     }
 
-    private func exportAndUploadToDrive() {
-        isExporting = true
-        Task {
-            defer { isExporting = false }
-            do {
-                let count = try await ExportService.uploadAllToDrive(for: assignment)
-                syncSummary = "Uploaded \(count) file\(count == 1 ? "" : "s") to Drive Marked/"
-                MAHaptic.fire(.success)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                    syncSummary = nil
-                }
-            } catch {
-                syncError = error.localizedDescription
-                MAHaptic.fire(.error)
-            }
-        }
-    }
 }
 
 // MARK: - Master document card

@@ -328,52 +328,5 @@ enum ExportService {
         return BundleOutcome(pdfCount: exported.count, exportedIDs: exported)
     }
 
-    /// Writes marked PDFs + CSV back to the linked Drive folder's `Marked/`.
-    /// Each student's PDF is replaced in place after the first upload, so the
-    /// folder always holds one file per student.
-    ///
-    /// Renders are snapshotted up front and rasterised off the main actor; the
-    /// uploads themselves stay here, since they write model state back.
-    @MainActor
-    static func uploadAllToDrive(for assignment: Assignment) async throws -> Int {
-        var uploaded = 0
-        let csvData = CSVExportService.csvData(for: assignment)
-        let csvName = CSVExportService.fileName(for: assignment)
-        let folderID = try await GoogleDriveService.shared.markedFolder(for: assignment)
 
-        var jobs: [BundleJob] = []
-        for submission in assignment.submissions.sorted(by: { $0.studentName < $1.studentName }) {
-            guard submission.results.contains(where: { $0.state == .confirmed }) else { continue }
-            guard let job = makeMarkedPDFJob(for: submission, assignment: assignment) else { continue }
-            jobs.append(BundleJob(submissionID: submission.id, studentName: submission.studentName, job: job))
-        }
-
-        try await GoogleDriveService.shared.uploadReplacing(
-            named: csvName,
-            data: csvData,
-            mimeType: "text/csv",
-            in: folderID
-        )
-        uploaded += 1
-
-        for item in jobs {
-            let pdfData = await Task.detached(priority: .userInitiated) {
-                renderMarkedPDF(item.job)
-            }.value
-            guard let pdfData else { continue }
-            guard let submission = assignment.submissions.first(where: { $0.id == item.submissionID }) else { continue }
-            let fileID = try await GoogleDriveService.shared.uploadMarkedPDF(
-                data: pdfData,
-                studentName: item.studentName,
-                assignment: assignment,
-                replaceFileID: submission.driveMarkedFileId
-            )
-            submission.driveMarkedFileId = fileID
-            if submission.status == .reviewed {
-                submission.status = .exported
-            }
-            uploaded += 1
-        }
-        return uploaded
-    }
 }
