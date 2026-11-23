@@ -549,11 +549,29 @@ final class GoogleDriveService {
     /// new file. Returns the Drive file id that future uploads should replace.
     @discardableResult
     /// The id of a file with this exact name in a folder, if there is one.
-    private func fileID(named name: String, in folderID: String) async throws -> String? {
+    func fileID(named name: String, in folderID: String) async throws -> String? {
         let children = try await listChildren(of: folderID)
-        return children.first {
-            $0.name == name && $0.mimeType == "application/pdf"
-        }?.id
+        return children.first { $0.name == name }?.id
+    }
+
+    /// Upload a file that must exist once in a folder: whatever already
+    /// carries the name is replaced. The CSV used to be posted with no id,
+    /// which left a second copy of it in `Marked/` on every upload.
+    @discardableResult
+    func uploadReplacing(
+        named name: String,
+        data: Data,
+        mimeType: String,
+        in folderID: String
+    ) async throws -> String {
+        let existing = try? await fileID(named: name, in: folderID)
+        return try await upload(
+            data: data,
+            name: name,
+            mimeType: mimeType,
+            to: folderID,
+            replaceFileID: existing ?? nil
+        )
     }
 
     /// The `Marked/` folder inside the work folder, made once and then reused.

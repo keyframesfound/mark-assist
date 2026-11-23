@@ -18,12 +18,16 @@ final class MarkedPDFSyncService {
     private var pending: [UUID: Task<Void, Never>] = [:]
     /// Submissions with an upload in flight — a second schedule waits its turn.
     private var uploading: Set<UUID> = []
+    /// One debounce per assignment for the scores CSV, which changes whenever
+    /// any student's mark does.
+    private var pendingCSV: [UUID: Task<Void, Never>] = [:]
 
     private init() {}
 
     /// Debounced upload. Safe to call on every decision and ink change.
     func schedule(for submission: Submission, assignment: Assignment, debounce: Double = 2.0) {
         guard isSyncable(submission, assignment) else { return }
+        scheduleCSV(for: assignment)
         pending[submission.id]?.cancel()
         pending[submission.id] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(debounce * 1_000_000_000))
@@ -36,9 +40,41 @@ final class MarkedPDFSyncService {
     /// students, so nothing is left waiting on a timer.
     func flush(for submission: Submission, assignment: Assignment) {
         guard isSyncable(submission, assignment) else { return }
+        scheduleCSV(for: assignment)
         pending[submission.id]?.cancel()
         pending[submission.id] = nil
+        scheduleCSV(for: assignment)
         Task { await upload(submission, assignment) }
+    }
+
+    /// The scores CSV is part of the marked folder, not a thing the teacher
+    /// has to re-export: it is rewritten a few seconds after the last mark
+    /// changes, and replaced in place rather than added again.
+    private func scheduleCSV(for assignment: Assignment) {
+        pendingCSV[assignment.id]?.cancel()
+        pendingCSV[assignment.id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.uploadCSV(for: assignment)
+        }
+    }
+
+    private func uploadCSV(for assignment: Assignment) async {
+        guard AuthService.shared.isSignedIn,
+              assignment.driveSubmissionsFolderId != nil
+        else { return }
+        guard let folderID = try? await GoogleDriveService.shared.markedFolder(for: assignment) else { return }
+        do {
+            try await GoogleDriveService.shared.uploadReplacing(
+                named: CSVExportService.fileName(for: assignment),
+                data: CSVExportService.csvData(for: assignment),
+                mimeType: "text/csv",
+                in: folderID
+            )
+            NSLog("DRIVE-SYNC uploaded scores CSV")
+        } catch {
+            NSLog("DRIVE-SYNC scores CSV failed: %@", String(describing: error))
+        }
     }
 
     private func isSyncable(_ submission: Submission, _ assignment: Assignment) -> Bool {

@@ -348,12 +348,11 @@ enum ExportService {
             jobs.append(BundleJob(submissionID: submission.id, studentName: submission.studentName, job: job))
         }
 
-        try await GoogleDriveService.shared.upload(
+        try await GoogleDriveService.shared.uploadReplacing(
+            named: csvName,
             data: csvData,
-            name: csvName,
             mimeType: "text/csv",
-            to: folderID,
-            replaceFileID: nil
+            in: folderID
         )
         uploaded += 1
 
