@@ -134,16 +134,28 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(2)
     }
 
+    /// Class folders are no longer mirrored into the sidebar; they open from
+    /// the shelf card on Documents.
+    private func openClass(_ app: XCUIApplication, named name: String) {
+        let card = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-\(name)")
+            .firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), "Class card \(name) should sit on the shelf")
+        card.tap()
+    }
+
     /// Navigate to the physics class grid through the Goodnotes-style shell.
     private func openPhysicsClass(_ app: XCUIApplication) {
-        let physicsRow = app.buttons["sidebarClass-S.4 Physics (A)"]
-        XCTAssertTrue(physicsRow.waitForExistence(timeout: 8), "Seeded class folder should appear in the sidebar")
-        physicsRow.tap()
+        openClass(app, named: "S.4 Physics (A)")
 
         let assignmentCard = cardButton(app, "HW 3 — Newton's Laws")
         if !assignmentCard.waitForExistence(timeout: 8) {
-            // Cold-launch accessibility trees can lag the first push — retry once.
-            physicsRow.tap()
+            // Cold-launch accessibility trees can lag the first push — retry
+            // once, if the shelf card is still on screen.
+            let card = app.descendants(matching: .any)
+                .matching(identifier: "folderCard-S.4 Physics (A)")
+                .firstMatch
+            if card.exists { card.tap() }
             XCTAssertTrue(assignmentCard.waitForExistence(timeout: 10), "Assignment card should appear in the grid")
         }
     }
@@ -708,9 +720,7 @@ final class LibraryFlowUITests: XCTestCase {
 
         // Maths class -> WS 5 assignment (draft): the fully automatic path —
         // one tap extracts the rubric, marks it ready, and starts the queue.
-        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
-        XCTAssertTrue(mathsRow.waitForExistence(timeout: 8))
-        mathsRow.tap()
+        openClass(app, named: "S.2 Mathematics (C)")
         sleep(1)
 
         let wsCard = cardButton(app, "WS 5 — Quadratic Equations")
@@ -808,9 +818,7 @@ final class LibraryFlowUITests: XCTestCase {
         settleLaunch(app)
 
         // Documents home -> maths class grid -> Add Work.
-        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
-        XCTAssertTrue(mathsRow.waitForExistence(timeout: 8), "Class should be reachable from the sidebar")
-        mathsRow.tap()
+        openClass(app, named: "S.2 Mathematics (C)")
         sleep(1)
 
         let addWork = app.buttons["classAddWork"]
@@ -984,20 +992,7 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertFalse(mathsCard.exists, "The class folder should be gone from the shelf")
         shot(app, "47b-folder-deleted")
 
-        // The sidebar's folder icons carry the same action. The rows moved up
-        // when maths went, so press the freshly resolved coordinate.
-        sleep(1)
-        let physicsRow = app.buttons["sidebarClass-S.4 Physics (A)"]
-        XCTAssertTrue(physicsRow.waitForExistence(timeout: 6), "Remaining class should stay in the sidebar")
-        physicsRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.1)
-        let sidebarDelete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete Class Folder'")).firstMatch
-        XCTAssertTrue(sidebarDelete.waitForExistence(timeout: 5), "Sidebar folders should offer the same delete")
-        sidebarDelete.tap()
-        let confirmAgain = app.alerts.buttons["Delete Class Folder"]
-        XCTAssertTrue(confirmAgain.waitForExistence(timeout: 5), "Deleting a class should ask first")
-        confirmAgain.tap()
-        sleep(1)
-        XCTAssertFalse(physicsRow.exists, "The sidebar row should disappear with its class")
+
     }
 
     /// Format menu: Select Items, Grid/List, and the sort order.
@@ -1335,9 +1330,7 @@ final class LibraryFlowUITests: XCTestCase {
         app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-uiTesting"]
         app.launch()
 
-        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
-        XCTAssertTrue(mathsRow.waitForExistence(timeout: 8))
-        mathsRow.tap()
+        openClass(app, named: "S.2 Mathematics (C)")
 
         let wsCard = cardButton(app, "WS 5 — Quadratic Equations")
         XCTAssertTrue(wsCard.waitForExistence(timeout: 8))
@@ -1377,11 +1370,13 @@ final class LibraryFlowUITests: XCTestCase {
         app.launch()
         settleLaunch(app)
 
-        let mathsRow = app.buttons["sidebarClass-S.2 Mathematics (C)"]
-        guard mathsRow.waitForExistence(timeout: 6) else {
+        let mathsCard = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-S.2 Mathematics (C)")
+            .firstMatch
+        guard mathsCard.waitForExistence(timeout: 6) else {
             throw XCTSkip("No live results in the store — run testLiveMarkingPipeline first")
         }
-        mathsRow.tap()
+        mathsCard.tap()
         sleep(1)
 
         let wsCard = cardButton(app, "WS 5 — Quadratic Equations")

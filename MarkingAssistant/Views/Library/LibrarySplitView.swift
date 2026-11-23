@@ -77,8 +77,6 @@ final class LibraryShellModel: ObservableObject {
 struct LibrarySplitView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var activeProfile: ActiveProfileStore
-    @Query(sort: [SortDescriptor(\ClassFolder.sortOrder), SortDescriptor(\ClassFolder.createdAt)])
-    private var classFolders: [ClassFolder]
     @Query(sort: [SortDescriptor(\MarkingProfile.updatedAt, order: .reverse)])
     private var markingProfiles: [MarkingProfile]
 
@@ -195,31 +193,11 @@ struct LibrarySplitView: View {
                 sidebarRow(row)
             }
 
-            // Class folders mirror into the sidebar for quick jumps, keeping
-            // the Documents shelf as the primary surface. They sit directly
-            // beneath the fixed nav rows in their own scroll area: a long
-            // class list scrolls here while Documents/Favorites/Settings and
-            // the profile switcher stay exactly where they are.
-            if !classFolders.isEmpty {
-                Text("Classes")
-                    .font(.maLabelSM)
-                    .tracking(0.8)
-                    .textCase(.uppercase)
-                    .foregroundStyle(MAColor.outline)
-                    .padding(.top, 14)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 6)
-            }
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(classFolders) { folder in
-                        classRow(folder)
-                    }
-                }
-                .padding(.bottom, 6)
-            }
-            // No rubber-banding when every class already fits.
-            .scrollBounceBehavior(.basedOnSize)
+            // The panel is navigation only. Class folders live on the home
+            // shelf, one tap away, and mirroring them here made two places to
+            // keep in step. The spacer keeps the profile switcher on the
+            // panel's bottom edge.
+            Spacer(minLength: 0)
 
             // The switcher pins to the panel's bottom edge; the class scroll
             // area above absorbs all leftover height.
@@ -305,42 +283,6 @@ struct LibrarySplitView: View {
 
     /// Quick class jump: a miniature of the real folder shape in the class
     /// color, name, and paper count.
-    private func classRow(_ folder: ClassFolder) -> some View {
-        Button {
-            // Unwind whatever the current root pushed (e.g. an open
-            // assignment detail) so the class grid lands on a clean stack
-            // instead of stacking on top of it.
-            libraryPath = NavigationPath()
-            pushedFolder = folder
-        } label: {
-            HStack(spacing: 10) {
-                MiniFolderGlyph(color: Color(hex: folder.colorHex))
-                Text(folder.name)
-                    .font(.maBodyMD)
-                    .foregroundStyle(MAColor.onSurface)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Text("\(folder.assignments.count)")
-                    .font(.maCaption.monospacedDigit())
-                    .foregroundStyle(MAColor.outline)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 8)
-        // Sidebar rows are compact — the shelf cards use their caption as the
-        // menu handle, but a row has no caption, so it keeps the hold gesture.
-        .contextMenu {
-            Button(role: .destructive) {
-                shell.deleteRequest = .folder(folder)
-            } label: {
-                Label("Delete Class Folder", systemImage: "trash")
-            }
-        }
-        .accessibilityIdentifier("sidebarClass-\(folder.name)")
-    }
 
     /// Deletes the confirmed item: on-disk papers go first, then SwiftData
     /// cascades the records (a class takes its assignments with it).
