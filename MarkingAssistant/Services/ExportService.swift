@@ -215,15 +215,15 @@ enum ExportService {
         path.setLineDash([6, 4], count: 2, phase: 0)
         path.stroke()
 
-        // The question label, hanging on the top-left corner.
-        let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.16, 10), 7), weight: .bold)
+        // The question label, inside the box's top-left corner.
+        let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.22, 13), 9), weight: .bold)
         let label = box.label as NSString
         let labelSize = label.size(withAttributes: [.font: labelFont])
         let labelRect = CGRect(
-            x: rect.minX - 3,
-            y: rect.minY - labelSize.height - 1,
-            width: labelSize.width + 8,
-            height: labelSize.height + 2
+            x: rect.minX + 2,
+            y: rect.minY + 2,
+            width: labelSize.width + 6,
+            height: labelSize.height + 1
         )
         UIColor.white.withAlphaComponent(0.92).setFill()
         UIBezierPath(roundedRect: labelRect, cornerRadius: labelRect.height / 2).fill()
@@ -232,7 +232,7 @@ enum ExportService {
         labelOutline.lineWidth = 0.5
         labelOutline.stroke()
         label.draw(
-            at: CGPoint(x: labelRect.minX + 4, y: labelRect.minY + 1),
+            at: CGPoint(x: labelRect.minX + 3, y: labelRect.minY),
             withAttributes: [.font: labelFont, .foregroundColor: pen]
         )
 

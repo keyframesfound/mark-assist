@@ -37,6 +37,12 @@ struct ScoreBoxGuide: View {
         ink.opacity(isActive ? 0.7 : 0.45)
     }
 
+    /// The label tracks the box: large on the paper, still legible in a small
+    /// crop. The same formula sizes it in the exported PDF.
+    private var labelFontSize: CGFloat {
+        min(max(frame.height * 0.22, 9), 13)
+    }
+
     var body: some View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(ink.opacity(isActive ? 0.07 : 0.035))
@@ -50,19 +56,20 @@ struct ScoreBoxGuide: View {
                         )
                     )
             }
-            // Which question this box answers, on its top-left corner — the
-            // label hangs on the edge so it never sits in the writing space.
+            // Which question this box answers, inside its top-left corner.
             .overlay(alignment: .topLeading) {
                 Text(box.questionRef)
-                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .font(.system(size: labelFontSize, weight: .bold).monospacedDigit())
                     .foregroundStyle(ink)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 0.5)
                     .background(MAColor.surfaceLowest.opacity(0.92), in: Capsule())
                     .overlay {
                         Capsule().strokeBorder(ink.opacity(0.3), lineWidth: 0.5)
                     }
-                    .offset(x: -3, y: -9)
+                    .padding(2)
             }
             .overlay(alignment: .bottomLeading) {
                 // Only when the score box displaced an approved AI mark.
