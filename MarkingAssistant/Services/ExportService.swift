@@ -218,21 +218,8 @@ enum ExportService {
         // The question label, inside the box's top-left corner.
         let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.22, 13), 9), weight: .bold)
         let label = box.label as NSString
-        let labelSize = label.size(withAttributes: [.font: labelFont])
-        let labelRect = CGRect(
-            x: rect.minX + 2,
-            y: rect.minY + 2,
-            width: labelSize.width + 6,
-            height: labelSize.height + 1
-        )
-        UIColor.white.withAlphaComponent(0.92).setFill()
-        UIBezierPath(roundedRect: labelRect, cornerRadius: labelRect.height / 2).fill()
-        pen.setStroke()
-        let labelOutline = UIBezierPath(roundedRect: labelRect, cornerRadius: labelRect.height / 2)
-        labelOutline.lineWidth = 0.5
-        labelOutline.stroke()
         label.draw(
-            at: CGPoint(x: labelRect.minX + 3, y: labelRect.minY),
+            at: CGPoint(x: rect.minX + 2, y: rect.minY + 2),
             withAttributes: [.font: labelFont, .foregroundColor: pen]
         )
 

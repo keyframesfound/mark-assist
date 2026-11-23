@@ -63,12 +63,6 @@ struct ScoreBoxGuide: View {
                     .foregroundStyle(ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .padding(.horizontal, 3)
-                    .padding(.vertical, 0.5)
-                    .background(MAColor.surfaceLowest.opacity(0.92), in: Capsule())
-                    .overlay {
-                        Capsule().strokeBorder(ink.opacity(0.3), lineWidth: 0.5)
-                    }
                     .padding(2)
             }
             .overlay(alignment: .bottomLeading) {
