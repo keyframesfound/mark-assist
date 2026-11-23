@@ -548,6 +548,14 @@ final class GoogleDriveService {
     /// returned by the previous upload to replace it in place; nil creates a
     /// new file. Returns the Drive file id that future uploads should replace.
     @discardableResult
+    /// The id of a file with this exact name in a folder, if there is one.
+    private func fileID(named name: String, in folderID: String) async throws -> String? {
+        let children = try await listChildren(of: folderID)
+        return children.first {
+            $0.name == name && $0.mimeType == "application/pdf"
+        }?.id
+    }
+
     /// The `Marked/` folder inside the work folder, made once and then reused.
     ///
     /// Resolving by listing matters: the created id was never persisted
@@ -585,13 +593,21 @@ final class GoogleDriveService {
         replaceFileID: String? = nil
     ) async throws -> String {
         let markedFolderID = try await markedFolder(for: assignment)
+        // Trust the stored id, but do not depend on it: an upload that runs
+        // before the id was saved — or after the record was lost — used to
+        // create a second copy of the same student's paper. The name is the
+        // identity the teacher sees, so reuse whatever already carries it.
+        var target = replaceFileID
+        if target == nil {
+            target = try? await fileID(named: "\(studentName).pdf", in: markedFolderID)
+        }
         do {
             return try await upload(
                 data: data,
                 name: "\(studentName).pdf",
                 mimeType: "application/pdf",
                 to: markedFolderID,
-                replaceFileID: replaceFileID
+                replaceFileID: target
             )
         } catch let error as DriveError where error.isNotFound {
             // The file we meant to replace, or the folder itself, was deleted

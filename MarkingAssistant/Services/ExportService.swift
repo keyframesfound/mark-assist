@@ -10,7 +10,16 @@ struct MarkedPDFJob: Sendable {
         let imagePath: String?
         let drawingData: Data?
         let results: [Mark]
+        let boxes: [Box]
         let isTitlePage: Bool
+    }
+
+    /// One score box as it appears on the teacher's page: where it sits, the
+    /// question it answers, and the score if one has been decided.
+    struct Box: Sendable {
+        let rect: CGRect
+        let label: String
+        let score: Double?
     }
 
     struct Mark: Sendable {
@@ -71,6 +80,7 @@ enum ExportService {
                 imagePath: page.imageRelativePath,
                 drawingData: page.pkDrawingData,
                 results: marks,
+                boxes: scoreBoxes(for: page, in: submission),
                 isTitlePage: page.pageIndex == 0
             )
         }
@@ -80,6 +90,37 @@ enum ExportService {
             maxTotal: assignment.maxTotal,
             totalField: assignment.totalFieldRect
         )
+    }
+
+    /// The page's score boxes, placed exactly as the canvas places them.
+    ///
+    /// The teacher's boxes are a pure function of the answers' anchors, the
+    /// margin and the box size, so the export can ask the same question and
+    /// get the same squares. The page's OCR blocks are empty on the canvas
+    /// too, which is why both come out right-margin.
+    private static func scoreBoxes(
+        for page: SubmissionPage,
+        in submission: Submission
+    ) -> [MarkedPDFJob.Box] {
+        let onPage = submission.results.filter { $0.pageIndex == page.pageIndex }
+        guard !onPage.isEmpty else { return [] }
+        let aspect = page.height / max(page.width, 1)
+        let size = ScoreBox.sizeForMargin(blocks: [], margin: .right, pageAspect: aspect)
+        let placements = ScoreBox.placements(
+            for: onPage.map { ($0.questionRef, $0.anchorY) },
+            margin: .right,
+            size: size,
+            minimumGap: ScoreBox.gap,
+            bottomReserve: ScoreBox.gap
+        )
+        return placements.map { box in
+            let result = onPage.first { $0.questionRef == box.questionRef }
+            return MarkedPDFJob.Box(
+                rect: box.rect,
+                label: box.questionRef,
+                score: result?.state == .confirmed ? result?.finalMark : nil
+            )
+        }
     }
 
     /// Does the rasterising. Safe off the main thread: no SwiftData, no models.
@@ -108,7 +149,7 @@ enum ExportService {
         maxTotal: Double,
         totalField: CGRect?
     ) -> UIImage? {
-        let needsOverlay = page.drawingData != nil || !page.results.isEmpty || page.isTitlePage
+        let needsOverlay = page.drawingData != nil || !page.boxes.isEmpty || page.isTitlePage
         guard needsOverlay else { return nil }
 
         let renderer = UIGraphicsImageRenderer(size: pageSize)
@@ -118,36 +159,11 @@ enum ExportService {
                 image.draw(at: .zero)
             }
 
-            // Accepted marks in red-pen style (plan: #D32F2F at anchor).
-            for mark in page.results {
-                let color = UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1)
-                let text = NSMutableAttributedString()
-                let fontSize = pageSize.width * 0.024
-                text.append(NSAttributedString(
-                    string: "✓ \(mark.questionRef) \(Format.mark(mark.finalMark))/\(Format.mark(mark.maxMark))  ",
-                    attributes: [
-                        .font: UIFont.systemFont(ofSize: fontSize, weight: .black),
-                        .foregroundColor: color,
-                    ]
-                ))
-                if !mark.feedback.isEmpty {
-                    text.append(NSAttributedString(
-                        string: mark.feedback,
-                        attributes: [
-                            .font: UIFont.italicSystemFont(ofSize: fontSize * 0.8),
-                            .foregroundColor: color,
-                        ]
-                    ))
-                }
-                let boxSize = text.size()
-                let origin = CGPoint(
-                    x: CGFloat(mark.anchorX) * pageSize.width,
-                    y: CGFloat(mark.anchorY) * pageSize.height
-                )
-                // Keep the badge inside the page.
-                let clampedX = min(origin.x, pageSize.width - boxSize.width - 8)
-                let clampedY = min(max(origin.y, 8), pageSize.height - boxSize.height - 8)
-                text.draw(at: CGPoint(x: max(8, clampedX), y: clampedY))
+            // Each decided mark, printed in the score box the teacher saw —
+            // the label on the box's top-left corner, the score in its middle.
+            // No tick and no in-text mark: the box carries the result.
+            for box in page.boxes {
+                draw(box, pageSize: pageSize)
             }
 
             // The total, in the paper's own field when it prints one and in
@@ -179,6 +195,58 @@ enum ExportService {
                 _ = context
             }
         }
+    }
+
+    private static let pen = UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1)
+
+    private static func draw(_ box: MarkedPDFJob.Box, pageSize: CGSize) {
+        let rect = CGRect(
+            x: box.rect.minX * pageSize.width,
+            y: box.rect.minY * pageSize.height,
+            width: box.rect.width * pageSize.width,
+            height: box.rect.height * pageSize.height
+        )
+        guard rect.width > 4, rect.height > 4 else { return }
+
+        // The same dashed square the teacher sees on screen.
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: 7)
+        pen.withAlphaComponent(0.45).setStroke()
+        path.lineWidth = 1.5
+        path.setLineDash([6, 4], count: 2, phase: 0)
+        path.stroke()
+
+        // The question label, hanging on the top-left corner.
+        let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.16, 10), 7), weight: .bold)
+        let label = box.label as NSString
+        let labelSize = label.size(withAttributes: [.font: labelFont])
+        let labelRect = CGRect(
+            x: rect.minX - 3,
+            y: rect.minY - labelSize.height - 1,
+            width: labelSize.width + 8,
+            height: labelSize.height + 2
+        )
+        UIColor.white.withAlphaComponent(0.92).setFill()
+        UIBezierPath(roundedRect: labelRect, cornerRadius: labelRect.height / 2).fill()
+        pen.setStroke()
+        let labelOutline = UIBezierPath(roundedRect: labelRect, cornerRadius: labelRect.height / 2)
+        labelOutline.lineWidth = 0.5
+        labelOutline.stroke()
+        label.draw(
+            at: CGPoint(x: labelRect.minX + 4, y: labelRect.minY + 1),
+            withAttributes: [.font: labelFont, .foregroundColor: pen]
+        )
+
+        guard let score = box.score else { return }
+        let scoreText = Format.mark(score) as NSString
+        let scoreFont = UIFont.systemFont(ofSize: max(rect.height * 0.42, 8), weight: .semibold)
+        let scoreSize = scoreText.size(withAttributes: [.font: scoreFont])
+        scoreText.draw(
+            at: CGPoint(
+                x: rect.midX - scoreSize.width / 2,
+                y: rect.midY - scoreSize.height / 2
+            ),
+            withAttributes: [.font: scoreFont, .foregroundColor: pen]
+        )
     }
 
     // MARK: Bundle export
@@ -252,17 +320,24 @@ enum ExportService {
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
         try csvData.write(to: csvURL, options: .atomic)
 
-        var entries: [ZipWriter.Entry] = [ZipWriter.Entry(name: csvName, data: csvData)]
+        // One file on disk per paper, then the archive is written from those
+        // files. Holding every rendered PDF in memory and then building a
+        // second full copy inside the zip is what killed the app on a class
+        // of thirty.
+        var files: [(name: String, url: URL)] = [(name: csvName, url: csvURL)]
         var exported: Set<UUID> = []
         for item in jobs {
             guard let pdfData = renderMarkedPDF(item.job) else { continue }
             let name = "\(item.studentName).pdf"
-            try pdfData.write(to: tempRoot.appendingPathComponent(name), options: .atomic)
-            entries.append(ZipWriter.Entry(name: name, data: pdfData))
+            let url = tempRoot.appendingPathComponent(
+                name.replacingOccurrences(of: "/", with: "-")
+            )
+            try pdfData.write(to: url, options: .atomic)
+            files.append((name: name, url: url))
             exported.insert(item.submissionID)
         }
 
-        try ZipWriter.archive(entries: entries).write(to: zipURL, options: .atomic)
+        try ZipWriter.write(files: files, to: zipURL)
         return BundleOutcome(pdfCount: exported.count, exportedIDs: exported)
     }
 

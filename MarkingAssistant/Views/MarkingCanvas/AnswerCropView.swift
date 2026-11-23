@@ -151,10 +151,10 @@ struct AnswerCropView: View {
             band: band,
             margin: margin,
             size: boxSize,
-            // Leave room under every box for its tick, so the control can sit
-            // in the column's gap rather than on a neighbour.
-            minimumGap: ScoreTickButton.reservedHeight / max(pageHeight, 1),
-            bottomReserve: ScoreTickButton.reservedHeight / max(pageHeight, 1)
+            // A plain gap: nothing sits between two boxes any more, and the
+            // export uses the same numbers.
+            minimumGap: ScoreBox.gap,
+            bottomReserve: ScoreBox.gap
         )
         func result(_ ref: String) -> QuestionResult? {
             results.first { $0.questionRef == ref }
@@ -214,32 +214,6 @@ struct AnswerCropView: View {
                                 onWrittenMark(box.questionRef, value)
                             },
                             onTap: { onShowReasoning(owner) }
-                        )
-                    }
-                }
-            }
-
-            // One tap takes the AI's number as the teacher's own. It is a
-            // finger target placed clear of the box, and it disappears the
-            // moment a number is written — the box is the source of truth,
-            // not a decision.
-            if scoreBoxesInteractive {
-                ForEach(scoreBoxes, id: \.questionRef) { box in
-                    if let owner = result(box.questionRef), !owner.markedByNumber {
-                        ScoreTickButton(
-                            box: box,
-                            pageWidth: width,
-                            pageHeight: pageHeight,
-                            pageOffsetY: -CGFloat(band.top) * pageHeight,
-                            placement: ScoreTickButton.placement(
-                                for: box,
-                                among: scoreBoxes,
-                                pageWidth: width,
-                                pageHeight: pageHeight
-                            ),
-                            onTap: {
-                                onWrittenMark(box.questionRef, owner.aiMark)
-                            }
                         )
                     }
                 }

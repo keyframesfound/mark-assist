@@ -64,7 +64,7 @@ struct PageCompositeView: View {
             // re-places every box, and it used to run on each of the dozen
             // accesses below; the per-box result lookups used to be linear
             // scans of `pageResults`. Same boxes, same first-match semantics.
-            let boxes = scoreBoxes(onScreenHeight: height)
+            let boxes = scoreBoxes()
             let marginForPage = margin
             let resultsByRef = Dictionary(
                 pageResults.map { ($0.questionRef, $0) },
@@ -174,32 +174,6 @@ struct PageCompositeView: View {
                                     applyWrittenMark(value, to: box.questionRef)
                                 },
                                 onTap: { onShowReasoning(owner) }
-                            )
-                        }
-                    }
-                }
-
-                // One tap takes the AI's number as the teacher's own. It is a
-                // finger target placed clear of the box, and it disappears the
-                // moment a number is written — the box is the source of truth,
-                // not a decision.
-                if scoreBoxesInteractive {
-                    ForEach(boxes.indices, id: \.self) { index in
-                        let box = boxes[index]
-                        if let owner = resultsByRef[box.questionRef], !owner.markedByNumber {
-                            ScoreTickButton(
-                                box: box,
-                                pageWidth: width,
-                                pageHeight: height,
-                                placement: ScoreTickButton.placement(
-                                    for: box,
-                                    among: boxes,
-                                    pageWidth: width,
-                                    pageHeight: height
-                                ),
-                                onTap: {
-                                    applyWrittenMark(owner.aiMark, to: box.questionRef)
-                                }
                             )
                         }
                     }
@@ -340,7 +314,7 @@ struct PageCompositeView: View {
     /// close to their own answer as that allows. These mirror what the feed
     /// draws: ink written in one settles that question, ink anywhere else
     /// does not.
-    private func scoreBoxes(onScreenHeight height: CGFloat) -> [ScoreBox] {
+    private func scoreBoxes() -> [ScoreBox] {
         let size = ScoreBox.sizeForMargin(
             blocks: pageBlocks,
             margin: margin,
@@ -350,11 +324,11 @@ struct PageCompositeView: View {
             for: pageResults.map { ($0.questionRef, $0.anchorY) },
             margin: margin,
             size: size,
-            // Leave room under every box for its tick. The gap is a page
-            // fraction, so the reserved space is the control's height taken
-            // at the size the page is actually drawn.
-            minimumGap: ScoreTickButton.reservedHeight / max(height, 1),
-            bottomReserve: ScoreTickButton.reservedHeight / max(height, 1)
+            // A plain gap: nothing sits between two boxes any more. The same
+            // numbers are used by the PDF export, so a score lands on exactly
+            // the square the teacher saw.
+            minimumGap: ScoreBox.gap,
+            bottomReserve: ScoreBox.gap
         )
     }
 

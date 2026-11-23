@@ -3,8 +3,8 @@ import SwiftUI
 /// Draws a question's score box on the page.
 ///
 /// The box is a guide, not a control: it never takes touches, so the canvas
-/// underneath receives the stroke. The mark's maximum is printed faintly in
-/// the corner — the one number that belongs in this box.
+/// underneath receives the stroke. Its question label is pinned to the
+/// top-left corner; the score itself is printed in the middle.
 struct ScoreBoxGuide: View {
     let box: ScoreBox
     /// The question's maximum, shown as "/3".
@@ -49,6 +49,20 @@ struct ScoreBoxGuide: View {
                             dash: [6, 4]
                         )
                     )
+            }
+            // Which question this box answers, on its top-left corner — the
+            // label hangs on the edge so it never sits in the writing space.
+            .overlay(alignment: .topLeading) {
+                Text(box.questionRef)
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(MAColor.surfaceLowest.opacity(0.92), in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(ink.opacity(0.3), lineWidth: 0.5)
+                    }
+                    .offset(x: -3, y: -9)
             }
             .overlay(alignment: .bottomLeading) {
                 // Only when the score box displaced an approved AI mark.
