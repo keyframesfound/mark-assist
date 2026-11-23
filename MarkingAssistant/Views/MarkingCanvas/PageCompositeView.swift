@@ -179,6 +179,33 @@ struct PageCompositeView: View {
                     }
                 }
 
+                // One tap takes the AI's number as the teacher's own. A
+                // finger or the Pencil can press it, and it disappears the
+                // moment a number is written — the box is the source of
+                // truth, not a decision. The ✓ printed beside a mark in the
+                // PDF is gone; this is the control, not that glyph.
+                if scoreBoxesInteractive {
+                    ForEach(boxes.indices, id: \.self) { index in
+                        let box = boxes[index]
+                        if let owner = resultsByRef[box.questionRef], !owner.markedByNumber {
+                            ScoreTickButton(
+                                box: box,
+                                pageWidth: width,
+                                pageHeight: height,
+                                placement: ScoreTickButton.placement(
+                                    for: box,
+                                    among: boxes,
+                                    pageWidth: width,
+                                    pageHeight: height
+                                ),
+                                onTap: {
+                                    applyWrittenMark(owner.aiMark, to: box.questionRef)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 ForEach(pageResults, id: \.id) { result in
                     // The mark sits in the margin beside its own score box —
                     // the same rule the feed uses. Parked at the answer's end
@@ -324,11 +351,11 @@ struct PageCompositeView: View {
             for: pageResults.map { ($0.questionRef, $0.anchorY) },
             margin: margin,
             size: size,
-            // A plain gap: nothing sits between two boxes any more. The same
-            // numbers are used by the PDF export, so a score lands on exactly
-            // the square the teacher saw.
-            minimumGap: ScoreBox.gap,
-            bottomReserve: ScoreBox.gap
+            // Room for the accept bar in the column's gap. It is a page
+            // fraction, not a point height, so the PDF export can ask for the
+            // same gap and land on the same square.
+            minimumGap: ScoreBox.tickRowFraction,
+            bottomReserve: ScoreBox.tickRowFraction
         )
     }
 

@@ -110,8 +110,8 @@ enum ExportService {
             for: onPage.map { ($0.questionRef, $0.anchorY) },
             margin: .right,
             size: size,
-            minimumGap: ScoreBox.gap,
-            bottomReserve: ScoreBox.gap
+            minimumGap: ScoreBox.tickRowFraction,
+            bottomReserve: ScoreBox.tickRowFraction
         )
         return placements.map { box in
             let result = onPage.first { $0.questionRef == box.questionRef }

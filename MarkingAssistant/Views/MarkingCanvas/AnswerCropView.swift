@@ -151,10 +151,10 @@ struct AnswerCropView: View {
             band: band,
             margin: margin,
             size: boxSize,
-            // A plain gap: nothing sits between two boxes any more, and the
-            // export uses the same numbers.
-            minimumGap: ScoreBox.gap,
-            bottomReserve: ScoreBox.gap
+            // Room for the accept bar in the column's gap, as a page
+            // fraction so the PDF export can match it.
+            minimumGap: ScoreBox.tickRowFraction,
+            bottomReserve: ScoreBox.tickRowFraction
         )
         func result(_ ref: String) -> QuestionResult? {
             results.first { $0.questionRef == ref }
@@ -214,6 +214,31 @@ struct AnswerCropView: View {
                                 onWrittenMark(box.questionRef, value)
                             },
                             onTap: { onShowReasoning(owner) }
+                        )
+                    }
+                }
+            }
+
+            // One tap takes the AI's number as the teacher's own. A finger or
+            // the Pencil can press it, and it disappears the moment a number
+            // is written.
+            if scoreBoxesInteractive {
+                ForEach(scoreBoxes, id: \.questionRef) { box in
+                    if let owner = result(box.questionRef), !owner.markedByNumber {
+                        ScoreTickButton(
+                            box: box,
+                            pageWidth: width,
+                            pageHeight: pageHeight,
+                            pageOffsetY: -CGFloat(band.top) * pageHeight,
+                            placement: ScoreTickButton.placement(
+                                for: box,
+                                among: scoreBoxes,
+                                pageWidth: width,
+                                pageHeight: pageHeight
+                            ),
+                            onTap: {
+                                onWrittenMark(box.questionRef, owner.aiMark)
+                            }
                         )
                     }
                 }
