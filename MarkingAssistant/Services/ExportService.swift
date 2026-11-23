@@ -216,7 +216,7 @@ enum ExportService {
         path.stroke()
 
         // The question label, inside the box's top-left corner.
-        let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.22, 13), 9), weight: .bold)
+        let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.28, 16), 10), weight: .bold)
         let label = box.label as NSString
         label.draw(
             at: CGPoint(x: rect.minX + 2, y: rect.minY + 2),
