@@ -117,10 +117,10 @@ final class MarkingProviderPolicyTests: XCTestCase {
         but the answer mark is not available.
         """
         let compact = MarkingFeedback.compact(paragraph)
-        XCTAssertLessThanOrEqual(compact.count, 161, "A paragraph must be cut down")
+        XCTAssertLessThanOrEqual(compact.count, 241, "A paragraph must be cut down")
         XCTAssertFalse(compact.contains("\n"), "No line breaks in the panel")
 
         let long = String(repeating: "word ", count: 80)
-        XCTAssertLessThanOrEqual(MarkingFeedback.compact(long).count, 161)
+        XCTAssertLessThanOrEqual(MarkingFeedback.compact(long).count, 241)
     }
 }

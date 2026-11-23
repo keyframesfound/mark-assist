@@ -244,10 +244,11 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         where the student's answer for that question appears. anchor_x/anchor_y: normalized \
         top-left-origin coordinates pointing at the student's handwritten answer for that \
         question — never on the printed question text; if the student wrote nothing, anchor \
-        just below the question's answer space. "feedback": ONE short sentence, at most \
-        18 words, saying why the mark was awarded or lost — no restating the question, no \
-        markdown, no line breaks, no lists. The teacher reads it in a narrow panel while \
-        marking, so a paragraph is worse than useless. Feedback language: \(feedbackLanguage).
+        just below the question's answer space. "feedback": the reasons the mark was \
+        awarded or lost, written as briefly as the point allows — usually one sentence, \
+        never a paragraph, never a restatement of the question, no markdown, no line \
+        breaks, no lists. The teacher reads it in a narrow panel while marking, so short \
+        is kind. Feedback language: \(feedbackLanguage).
         """
 
         let rubricJSON = (try? JSONEncoder().encode(rubric)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
@@ -735,12 +736,12 @@ enum MarkingProviderFactory {
 
 /// Text the teacher reads at marking speed.
 enum MarkingFeedback {
-    /// One short sentence.
+    /// A short answer, cut down only if it becomes a wall of text.
     ///
-    /// The prompt asks for it; the model does not always obey, and a paragraph
-    /// in the sidebar is unreadable mid-marking. This trims to the first
-    /// sentence near the limit and never returns a block of prose.
-    static func compact(_ raw: String, limit: Int = 160) -> String {
+    /// The prompt asks for brevity; this is the guard for when a model ignores
+    /// it. The limit is deliberately generous — a sentence that needs 200
+    /// characters keeps them — but a paragraph still cannot fill the panel.
+    static func compact(_ raw: String, limit: Int = 240) -> String {
         let collapsed = raw
             .replacingOccurrences(of: "\n", with: " ")
             .split(separator: " ")
