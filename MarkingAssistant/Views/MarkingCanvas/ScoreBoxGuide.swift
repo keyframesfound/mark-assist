@@ -40,7 +40,7 @@ struct ScoreBoxGuide: View {
     /// The label tracks the box: large on the paper, still legible in a small
     /// crop. The same formula sizes it in the exported PDF.
     private var labelFontSize: CGFloat {
-        min(max(frame.height * 0.24, 10), 14)
+        min(max(frame.height * 0.26, 10), 15)
     }
 
     var body: some View {
