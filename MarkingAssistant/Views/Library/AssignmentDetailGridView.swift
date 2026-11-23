@@ -1264,13 +1264,15 @@ struct AssignmentDetailGridView: View {
                 syncProgress = nil
             }
             do {
-                let summary = try await AssignmentImportPipeline.refresh(
+                let result = try await AssignmentImportPipeline.refresh(
                     assignment: assignment,
                     in: modelContext,
                     progress: { done, total in
                         syncProgress = (done, total)
                     }
                 )
+                let summary = result.summary
+
                 // The pull only brings work in. Push the marked folder back
                 // out too, so papers or the whole folder deleted in Drive are
                 // back after this tap.
@@ -1293,6 +1295,9 @@ struct AssignmentDetailGridView: View {
                 }
                 if restored.uploaded > 0 {
                     message += " · restored \(restored.uploaded) PDFs"
+                }
+                if result.retried > 0 {
+                    message += " · retried \(result.retried) failed"
                 }
                 let failureCount = summary.failed + restored.failed
                 if failureCount > 0 {

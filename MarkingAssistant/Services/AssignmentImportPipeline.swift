@@ -397,7 +397,7 @@ enum AssignmentImportPipeline {
         assignment: Assignment,
         in context: ModelContext,
         progress: (@MainActor (Int, Int) -> Void)? = nil
-    ) async throws -> GoogleDriveService.SyncSummary {
+    ) async throws -> (summary: GoogleDriveService.SyncSummary, retried: Int) {
         let assignmentID = assignment.id
         defer { AssignmentPipelineMonitor.shared.clear(assignmentID) }
         AssignmentPipelineMonitor.shared.set(
@@ -440,6 +440,17 @@ enum AssignmentImportPipeline {
             }
         )
 
+        // One more pass at papers that failed to mark. A failure is often
+        // transient — the provider was busy, the PDF had not finished
+        // downloading, or its page images were not on disk yet — and refresh
+        // is exactly when the teacher expects another try. The re-queue is
+        // before the branch below so both a fresh rubric and an existing one
+        // pick the papers up.
+        let retried = requeueFailed(in: assignment)
+        if retried > 0 {
+            try? context.save()
+        }
+
         // Resume the pipeline if it never completed, or start marking any
         // freshly synced papers.
         if assignment.schemeStatus == .draft,
@@ -450,7 +461,25 @@ enum AssignmentImportPipeline {
             await MarkingQueueActor.shared.processQueued(assignment: assignment, in: context)
         }
         AssignmentPipelineMonitor.shared.clear(assignmentID)
-        return summary
+        return (summary, retried)
+    }
+
+    /// Puts failed papers back in the queue for one more marking pass.
+    ///
+    /// Anything the teacher has decided is left alone: a paper holding a
+    /// confirmed or rejected mark went wrong *after* a decision and must not
+    /// be re-marked over the top of it. Suggested rows do not count — those
+    /// are exactly what a retry is meant to replace.
+    @discardableResult
+    static func requeueFailed(in assignment: Assignment) -> Int {
+        var retried = 0
+        for submission in assignment.submissions where submission.status == .failed {
+            guard !submission.results.contains(where: { $0.state != .suggested }) else { continue }
+            submission.status = .queued
+            submission.errorMessage = nil
+            retried += 1
+        }
+        return retried
     }
 
     private static func replaceSpecs(

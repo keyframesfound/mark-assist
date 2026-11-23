@@ -123,4 +123,62 @@ final class MarkingProviderPolicyTests: XCTestCase {
         let long = String(repeating: "word ", count: 80)
         XCTAssertLessThanOrEqual(MarkingFeedback.compact(long).count, 241)
     }
+
+    /// Refresh puts failed papers back in the queue for one more pass. A paper
+    /// the teacher has already decided is left alone: the decision outranks a
+    /// retry, and re-marking would replace work they approved.
+    @MainActor
+    func testRefreshRequeuesFailedPapersButNeverDecidedWork() {
+        let assignment = Assignment(title: "Test", maxTotal: 10, schemeStatus: .ready)
+
+        let failed = Submission(
+            studentName: "Ali",
+            originalFilename: "Ali.pdf",
+            localPdfRelativePath: "Papers/Ali.pdf",
+            status: .failed
+        )
+        failed.errorMessage = "Provider busy"
+        failed.assignment = assignment
+        assignment.submissions.append(failed)
+
+        let decided = Submission(
+            studentName: "Bo",
+            originalFilename: "Bo.pdf",
+            localPdfRelativePath: "Papers/Bo.pdf",
+            status: .failed
+        )
+        decided.assignment = assignment
+        let confirmed = QuestionResult(
+            questionRef: "1(a)",
+            questionSpecId: nil,
+            pageIndex: 0,
+            anchorX: 0.5,
+            anchorY: 0.5,
+            aiMark: 1,
+            maxMark: 2,
+            aiFeedback: "",
+            confidence: .high,
+            state: .confirmed
+        )
+        confirmed.submission = decided
+        decided.results.append(confirmed)
+        assignment.submissions.append(decided)
+
+        let reviewed = Submission(
+            studentName: "Chai",
+            originalFilename: "Chai.pdf",
+            localPdfRelativePath: "Papers/Chai.pdf",
+            status: .needsReview
+        )
+        reviewed.assignment = assignment
+        assignment.submissions.append(reviewed)
+
+        let retried = AssignmentImportPipeline.requeueFailed(in: assignment)
+
+        XCTAssertEqual(retried, 1)
+        XCTAssertEqual(failed.status, .queued)
+        XCTAssertNil(failed.errorMessage, "A retry clears the old reason")
+        XCTAssertEqual(decided.status, .failed, "An accepted mark outranks a retry")
+        XCTAssertEqual(reviewed.status, .needsReview, "Only failures are retried")
+    }
 }
