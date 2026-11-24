@@ -851,7 +851,7 @@ extension Double {
 enum MarkingProviderFactory {
     /// The offline provider needs no credential; the real one does.
     static var usesMockProvider: Bool {
-        ProcessInfo.processInfo.arguments.contains("-mockMarking")
+        DemoMode.isActive || ProcessInfo.processInfo.arguments.contains("-mockMarking")
     }
 
     static func make() -> AIMarkingProvider {

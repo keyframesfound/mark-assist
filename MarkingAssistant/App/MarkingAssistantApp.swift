@@ -116,11 +116,14 @@ struct MarkingAssistantApp: App {
             // The 2026-11 design guidelines define a light-only warm-paper
             // theme — lock the appearance so every token renders as specced.
             .preferredColorScheme(.light)
-            .sheet(isPresented: Binding(
-                get: { queueMonitor.needsAPIKey },
-                set: { if !$0 { queueMonitor.clearAPIKeyRequirement() } }
-            )) {
-                AIKeySheet()
+            .sheet(item: Binding(
+                get: { queueMonitor.prompt },
+                set: { if $0 == nil { queueMonitor.clearPrompt() } }
+            )) { prompt in
+                switch prompt {
+                case .apiKey: AIKeySheet()
+                case .aiConsent: AIConsentSheet()
+                }
             }
         }
     }

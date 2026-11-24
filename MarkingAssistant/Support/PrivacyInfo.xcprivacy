@@ -3,26 +3,59 @@
 <plist version="1.0">
 <dict>
 	<!--
-	  Required-reason API declarations (App Store requirement since May 2024).
+	  App privacy declarations.
 
-	  UserDefaults: the app stores the active marking profile, the selected
-	  canvas tool style, and the marking-concurrency preference. All of it is
-	  local to the app and never read by anything else.
-	  CA92.1 = "access user defaults to read and write information that is only
-	  accessible to the app itself."
-
-	  TODO before App Store submission (not needed for TestFlight):
-	  NSPrivacyCollectedDataTypes is intentionally empty here. Marking requests
-	  send page images to a third-party AI endpoint, so the App Privacy
-	  questionnaire in App Store Connect will need to declare "User Content"
-	  before you submit publicly. Keep this file in sync with that answer.
+	  Marking requests send the page images, the OCR text for those pages and
+	  the student name to api.deepseek.com, authenticated with an API key the
+	  teacher supplies and which is stored in the Keychain. Nothing is sent to
+	  the developer: there is no analytics, advertising or tracking SDK, so
+	  NSPrivacyTracking stays false and NSPrivacyTrackingDomains stays empty.
+	  The three collected data types below are linked to the app's own data
+	  (the teacher's marking records) but are not used for tracking.
 	-->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
 	<key>NSPrivacyCollectedDataTypes</key>
-	<array/>
+	<array>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeName</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeUserID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>
@@ -31,6 +64,21 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
+			</array>
+		</dict>
+		<!--
+		  System boot time: MarkingAssistant/Views/MarkingCanvas/CanvasToolController.swift:238
+		  reads ProcessInfo.processInfo.systemUptime to measure the gap between the
+		  two Pencil double-tap callbacks and drop the duplicate echo.
+		  35F9.1 = "access system boot time to measure the amount of time that has
+		  elapsed between events that occurred within the app."
+		-->
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
 			</array>
 		</dict>
 	</array>

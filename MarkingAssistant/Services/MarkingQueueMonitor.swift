@@ -15,18 +15,29 @@ final class MarkingQueueMonitor: ObservableObject {
         case paused(done: Int, total: Int)
     }
 
+    /// What the queue needs from the teacher before it can dispatch. Held as
+    /// one value so the root view presents exactly one sheet at a time — two
+    /// booleans could both be set and SwiftUI would drop one of them.
+    enum Prompt: String, Identifiable {
+        case apiKey
+        case aiConsent
+        var id: String { rawValue }
+    }
+
     /// Phase per assignment currently known to the queue.
     @Published private(set) var phases: [UUID: Phase] = [:]
 
     /// The assignment the queue is (or was last) working through.
     @Published private(set) var activeAssignmentID: UUID?
 
-    /// Set when a run was attempted with no AI key. The root view presents the
-    /// key sheet; nothing is dispatched until a key exists.
-    @Published private(set) var needsAPIKey = false
+    /// Set when a run was attempted without a credential or without the
+    /// teacher's agreement to send papers to the AI service. Nothing is
+    /// dispatched until this clears.
+    @Published private(set) var prompt: Prompt?
 
-    func requireAPIKey() { needsAPIKey = true }
-    func clearAPIKeyRequirement() { needsAPIKey = false }
+    func requireAPIKey() { prompt = .apiKey }
+    func requireAIConsent() { prompt = .aiConsent }
+    func clearPrompt() { prompt = nil }
 
     private init() {}
 

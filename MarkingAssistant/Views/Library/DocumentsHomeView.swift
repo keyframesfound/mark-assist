@@ -78,13 +78,40 @@ struct DocumentsHomeView: View {
         let work = recentWork
         Group {
             if classFolders.isEmpty && assignments.isEmpty {
-                EmptyStateView(
-                    symbol: "doc.on.doc",
-                    title: "Welcome to Mark Assist",
-                    message: "Upload student work, the blank version, and the marking scheme to your Google Drive, then tap New to add work.",
-                    actionTitle: "New Class Folder",
-                    action: { newClassPresented = true }
-                )
+                VStack(spacing: 6) {
+                    EmptyStateView(
+                        symbol: "doc.on.doc",
+                        title: "Welcome to Mark Assist",
+                        message: "Upload student work, the blank version, and the marking scheme to your Google Drive, then tap New to add work.",
+                        actionTitle: "New Class Folder",
+                        action: { newClassPresented = true }
+                    )
+                    // EmptyStateView fills its pane by design; shrink it to its
+                    // content so the demo button sits under the primary action
+                    // instead of sliding off the bottom edge.
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    // An Apple reviewer has no school account. One tap opens a
+                    // complete, offline sample class — and the sidebar banner
+                    // is the way back out.
+                    Button {
+                        DemoMode.start(in: modelContext.container)
+                        MAHaptic.fire(.light)
+                    } label: {
+                        Text("Explore a Sample Class")
+                            .font(.maLabelMD)
+                            .foregroundStyle(MAColor.primary)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 9)
+                            .background(MAColor.surfaceLowest, in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(MAColor.outlineVariant, lineWidth: 1)
+                            }
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityIdentifier("startDemo")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {

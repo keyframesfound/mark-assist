@@ -17,10 +17,48 @@ struct SettingsView: View {
     @State private var maskedKey: String?
     @State private var isTestingKey = false
     @State private var keyTest: KeyTest?
+    @State private var showConsentSheet = false
+    /// AIConsent is a plain namespace, so the row needs its own mirror.
+    @State private var consentGranted = AIConsent.isGranted
+    /// One sheet for all three legal documents — a bool each would let two
+    /// present at once.
+    @State private var legalSheet: LegalSheet?
 
     private enum KeyTest {
         case success(String)
         case failure(String)
+    }
+
+    private enum LegalSheet: String, Identifiable {
+        case privacyPolicy
+        case termsOfUse
+        case howMarkingWorks
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .privacyPolicy: "Privacy Policy"
+            case .termsOfUse: "Terms of Use"
+            case .howMarkingWorks: "How Papers Are Marked"
+            }
+        }
+
+        var resource: String {
+            switch self {
+            case .privacyPolicy: "PrivacyPolicy"
+            case .termsOfUse: "TermsOfUse"
+            case .howMarkingWorks: "HowMarkingWorks"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .privacyPolicy: "lock.shield.fill"
+            case .termsOfUse: "checkmark.shield.fill"
+            case .howMarkingWorks: "shield.lefthalf.filled"
+            }
+        }
     }
 
     var body: some View {
@@ -30,6 +68,7 @@ struct SettingsView: View {
             googleSection
             storageSection
             aboutSection
+            legalSection
         }
         .navigationTitle("Settings")
         .fullScreenCover(isPresented: $showScribbleSetup) {
@@ -37,6 +76,24 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showKeySheet) {
             AIKeySheet(onSaved: { maskedKey = AIKeyStore.maskedKey })
+        }
+        .sheet(isPresented: $showConsentSheet) {
+            AIConsentSheet()
+        }
+        .onChange(of: showConsentSheet) { _, presented in
+            if !presented { consentGranted = AIConsent.isGranted }
+        }
+        // Its own NavigationStack: Settings is hosted inside the split view's
+        // detail column today, but this must not depend on that.
+        .sheet(item: $legalSheet) { document in
+            NavigationStack {
+                LegalDocumentView(resource: document.resource, title: document.title)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { legalSheet = nil }
+                        }
+                    }
+            }
         }
         .onAppear { maskedKey = AIKeyStore.maskedKey }
         .drivePrompt(
@@ -94,6 +151,30 @@ struct SettingsView: View {
                 showKeySheet = true
             } label: {
                 Label(maskedKey == nil ? "Add API Key" : "Replace API Key", systemImage: "key.horizontal")
+            }
+
+            HStack(spacing: 12) {
+                SettingsIcon(
+                    system: consentGranted ? "checkmark.shield.fill" : "shield.slash",
+                    tint: consentGranted ? MAColor.primary : MAColor.error
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Send papers to DeepSeek")
+                        .font(.maBodyMD)
+                    Text(consentGranted ? "Agreed — marking may send pages" : "Off — nothing is sent")
+                        .font(.maCaption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(consentGranted ? "Turn Off" : "Review") {
+                    if consentGranted {
+                        AIConsent.revoke()
+                        consentGranted = false
+                    } else {
+                        showConsentSheet = true
+                    }
+                }
+                .font(.footnote)
             }
 
             if maskedKey != nil {
@@ -264,6 +345,31 @@ struct SettingsView: View {
             Text("An AI-assisted marking companion for teachers.")
         }
     }
+
+    private var legalSection: some View {
+        Section {
+            ForEach([LegalSheet.privacyPolicy, .termsOfUse, .howMarkingWorks]) { document in
+                Button {
+                    legalSheet = document
+                } label: {
+                    HStack(spacing: 12) {
+                        SettingsIcon(system: document.systemImage, tint: MAColor.primary)
+                        Text(document.title)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(MAColor.onSurface)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(MAColor.outline)
+                    }
+                }
+            }
+        } header: {
+            Text("Legal")
+        } footer: {
+            Text("These documents describe what leaves this iPad when a paper is marked.")
+        }
+    }
 }
 
 /// Goodnotes-style settings row icon: tinted rounded tile.
@@ -362,9 +468,11 @@ struct AIKeySheet: View {
             do {
                 try await AIKeyValidator.verify(candidate)
             } catch let error as URLError {
+                // Saved, but unverified. Keep the sheet up so the message can
+                // be read; the next marking run will surface a bad key as a
+                // plain 401 instead of a silent failure.
                 errorMessage = "Saved. DeepSeek could not be reached to confirm it (\(error.localizedDescription))."
                 onSaved?()
-                MarkingQueueMonitor.shared.clearAPIKeyRequirement()
                 return
             } catch {
                 errorMessage = "Saved, but DeepSeek rejected it: \(error.localizedDescription)"
@@ -372,7 +480,7 @@ struct AIKeySheet: View {
                 return
             }
             onSaved?()
-            MarkingQueueMonitor.shared.clearAPIKeyRequirement()
+            MarkingQueueMonitor.shared.clearPrompt()
             dismiss()
         }
     }

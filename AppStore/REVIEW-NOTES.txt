@@ -1,0 +1,46 @@
+Mark Assist is an iPad app for teachers. It reads student papers from a Google
+Drive folder, proposes marks against the teacher's marking scheme using an AI
+service, and writes the marked PDFs back to a "Marked" folder in that same Drive
+folder.
+
+HOW TO REVIEW WITHOUT A SCHOOL ACCOUNT
+
+Sign-in is restricted to the school's Google Workspace domain, so an Apple
+account cannot get past the sign-in screen. A self-contained sample is built in:
+
+1. Launch the app. The first screen is an empty library.
+2. Tap "Explore a Sample Class" (under "New Class Folder").
+3. Two classes and their papers load. Open "S.4 Physics (A)" and then
+   "HW 3 — Newton's Laws" to see the marking workspace, the score boxes and the
+   review flow.
+4. A banner at the top of the sidebar says "Sample class — no account needed".
+   Tap "Exit" there to remove everything the sample created.
+
+In the sample, marking uses a bundled offline provider. No network request is
+made and no data leaves the device.
+
+ABOUT THE AI SERVICE
+
+Marking sends page images, the recognised text, the student's name, and the
+marking criteria to DeepSeek's API. The teacher supplies and stores their own
+API key (iOS Keychain); nothing is embedded in the app. The first marking run
+shows a disclosure and requires agreement, which can be revoked in
+Settings → AI Provider. Papers, marks and exports otherwise stay on the device
+and in the teacher's own Google Drive. There is no analytics, advertising or
+tracking SDK.
+
+LOGIN SERVICES (GUIDELINE 4.8)
+
+The app is a Google Drive client: it reads and writes files in a folder the
+teacher selects. Sign in with Apple cannot grant Drive access, so it cannot be
+offered as an equivalent login. The app is also used by a school, under the
+education exemption.
+
+ACCOUNTS
+
+The app does not create accounts. It authenticates an existing Google account;
+the teacher can sign out in Settings or revoke access at myaccount.google.com.
+
+CONTACT
+
+developer@ssc.edu.hk

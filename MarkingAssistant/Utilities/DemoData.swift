@@ -2,8 +2,77 @@ import Foundation
 import SwiftData
 import UIKit
 
-/// Seeds realistic sample data when launched with `-seedDemoData`,
-/// used for simulator testing before the Drive/PDF pipeline is wired up.
+/// The no-account sample library App Review walks through.
+///
+/// Every screen it opens is local: while the flag is on, Drive and the marking
+/// provider both resolve to their mocks, so the demo is complete with the
+/// network switched off. It writes its own classes and remembers their UUIDs,
+/// so leaving removes exactly what it made and nothing else.
+enum DemoMode {
+    /// Shared with the views, which observe it through `@AppStorage`.
+    static let sessionKey = "demo.session"
+    /// Comma-joined UUIDs of the class folders the demo created.
+    static let folderIDsKey = "demo.folderIDs"
+
+    static var isActive: Bool {
+        UserDefaults.standard.bool(forKey: sessionKey)
+    }
+
+    /// Turns the demo on and seeds it. Idempotent: the seed returns early once
+    /// classes exist, so a second tap keeps the one sample library.
+    @MainActor
+    static func start(in container: ModelContainer) {
+        UserDefaults.standard.set(true, forKey: sessionKey)
+        // Drive availability is gated on being signed in; the demo is signed
+        // in with no token, so no screen asks a reviewer for a school account.
+        AuthService.shared.enterDemo()
+        DemoData.seedIfNeeded(container)
+        // Rasterising and OCR'ing the sample papers takes seconds; it runs
+        // behind the shelf, exactly as it does on the launch path.
+        Task { @MainActor in
+            await DemoData.loadSampleDocsIfNeeded(container)
+        }
+    }
+
+    /// Deletes the demo's classes — identified by the UUIDs it recorded, never
+    /// by name — then clears the flags. A real library is left alone.
+    @MainActor
+    static func exit(in context: ModelContext) {
+        let ids = recordedFolderIDs
+        if !ids.isEmpty {
+            let folders = (try? context.fetch(FetchDescriptor<ClassFolder>()))?
+                .filter { ids.contains($0.id) } ?? []
+            for folder in folders {
+                for assignment in folder.assignments {
+                    FileStorageManager.shared.removeAssignment(assignment.id)
+                    context.delete(assignment)
+                }
+                context.delete(folder)
+            }
+            try? context.save()
+        }
+        UserDefaults.standard.removeObject(forKey: folderIDsKey)
+        UserDefaults.standard.removeObject(forKey: sessionKey)
+    }
+
+    /// Called by the seeder with the folders it just inserted. Merged, so a
+    /// later seed pass cannot drop earlier IDs.
+    @MainActor
+    static func recordCreatedFolders(_ folders: [ClassFolder]) {
+        let merged = recordedFolderIDs.union(folders.map(\.id))
+        let value = merged.map(\.uuidString).sorted().joined(separator: ",")
+        UserDefaults.standard.set(value, forKey: folderIDsKey)
+    }
+
+    private static var recordedFolderIDs: Set<UUID> {
+        let raw = UserDefaults.standard.string(forKey: folderIDsKey) ?? ""
+        return Set(raw.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
+    }
+}
+
+/// Seeds realistic sample data when launched with `-seedDemoData`, or while
+/// `DemoMode` is on — used for simulator testing before the Drive/PDF
+/// pipeline is wired up.
 enum DemoData {
     @MainActor
     static func seedIfNeeded(_ container: ModelContainer) {
@@ -11,7 +80,11 @@ enum DemoData {
             Task { @MainActor in await seedQuiz2C(in: container.mainContext) }
             return
         }
-        guard ProcessInfo.processInfo.arguments.contains("-seedDemoData") else { return }
+        // The shipped demo is the same content, reachable without a launch
+        // argument: App Review has no school account to sign in with.
+        guard DemoMode.isActive
+            || ProcessInfo.processInfo.arguments.contains("-seedDemoData")
+        else { return }
         let context = container.mainContext
 
         let folderFetch = FetchDescriptor<ClassFolder>()
@@ -21,6 +94,11 @@ enum DemoData {
         let maths = ClassFolder(name: "S.2 Mathematics (C)", colorHex: "2E7D32", sortOrder: 1)
         context.insert(physics)
         context.insert(maths)
+        // Remember what the demo owns, so leaving removes its own classes and
+        // never a teacher's lookalike.
+        if DemoMode.isActive {
+            DemoMode.recordCreatedFolders([physics, maths])
+        }
 
         let newton = Assignment(title: "HW 3 — Newton's Laws", maxTotal: 35)
         newton.classFolder = physics
@@ -455,7 +533,9 @@ enum DemoData {
     /// master docs onto the first assignment, plus one student submission.
     @MainActor
     static func loadSampleDocsIfNeeded(_ container: ModelContainer) async {
-        guard ProcessInfo.processInfo.arguments.contains("-loadSampleDocs") else { return }
+        guard DemoMode.isActive
+            || ProcessInfo.processInfo.arguments.contains("-loadSampleDocs")
+        else { return }
         let context = container.mainContext
 
         let assignmentFetch = FetchDescriptor<Assignment>(

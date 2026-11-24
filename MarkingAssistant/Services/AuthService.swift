@@ -174,6 +174,16 @@ final class AuthService: ObservableObject {
         Self.deleteAuthState()
     }
 
+    /// App Review walks the product without a school account: this is the same
+    /// trusted state `-mockDrive` sets, with no token and no network.
+    func enterDemo() {
+        isMockSignedIn = true
+    }
+
+    func exitDemo() {
+        isMockSignedIn = false
+    }
+
     /// Fresh access token for Drive REST calls.
     func accessToken() async throws -> String {
         if isMockSignedIn { return "mock-token" }

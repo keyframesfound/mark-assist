@@ -98,6 +98,10 @@ struct LibrarySplitView: View {
     /// The selected pill glides between sidebar rows.
     @Namespace private var sidebarPill
 
+    /// The demo flag, mirrored for observation: `DemoMode.isActive` reads
+    /// UserDefaults directly, which SwiftUI cannot see change.
+    @AppStorage(DemoMode.sessionKey) private var demoSession = false
+
     /// Scribble is a system setting the app cannot turn on for anyone. The
     /// first launch explains it once, and the live test on its last page is
     /// what actually tells the teacher whether it is on.
@@ -189,6 +193,10 @@ struct LibrarySplitView: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
 
+            if demoSession {
+                demoBanner
+            }
+
             ForEach(sidebarRows, id: \.section) { row in
                 sidebarRow(row)
             }
@@ -216,6 +224,54 @@ struct LibrarySplitView: View {
                 .strokeBorder(MAColor.paperSeam, lineWidth: 1)
         }
         .maElevation(.card)
+    }
+
+    /// A slim strip above the nav rows: names the sample class and offers the
+    /// only way out of it. The panel keeps its width and its rows untouched.
+    private var demoBanner: some View {
+        HStack(spacing: 8) {
+            Text("Sample class — no account needed")
+                .font(.maLabelSM)
+                .foregroundStyle(MAColor.onSecondaryContainer)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 4)
+            Button {
+                // Same rule as the delete confirmation: an open class or
+                // assignment screen reads the model in its own body, so it
+                // leaves first and the demo's records go a beat later.
+                withAnimation(MASpring.resolved(.snap, reduceMotion: false)) {
+                    pushedFolder = nil
+                    libraryPath = NavigationPath()
+                    selection = .documents
+                    stackToken += 1
+                }
+                let context = modelContext
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    DemoMode.exit(in: context)
+                    AuthService.shared.exitDemo()
+                    MAHaptic.fire(.light)
+                }
+            } label: {
+                Text("Exit")
+                    .font(.maLabelSM)
+                    .foregroundStyle(MAColor.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(MAColor.surfaceLowest, in: Capsule())
+            }
+            .buttonStyle(.pressable)
+            .accessibilityIdentifier("exitDemo")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            MAColor.secondaryContainer,
+            in: RoundedRectangle(cornerRadius: MARadius.sm, style: .continuous)
+        )
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
     }
 
     private struct SidebarRow {

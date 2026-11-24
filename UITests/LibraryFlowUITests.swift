@@ -1727,4 +1727,32 @@ final class LibraryFlowUITests: XCTestCase {
                       "Choosing Add should arm the highlight tool")
     }
 
+
+    /// App Review reaches this app with no school account. The sample class is
+    /// the only way in, so it has to work from a cold, empty store — not from a
+    /// launch argument a reviewer cannot pass.
+    func testSampleClassOpensWithoutAnAccount() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetStore", "-uiTesting"]
+        app.launch()
+        settleLaunch(app)
+
+        let startDemo = app.buttons["startDemo"]
+        XCTAssertTrue(startDemo.waitForExistence(timeout: 12), "An empty library must offer the sample class")
+
+        startDemo.tap()
+
+        let physics = app.descendants(matching: .any)
+            .matching(identifier: "folderCard-S.4 Physics (A)")
+            .firstMatch
+        XCTAssertTrue(physics.waitForExistence(timeout: 25), "The sample class should appear on the shelf")
+        shot(app, "50-sample-class")
+
+        let exit = app.buttons["exitDemo"]
+        XCTAssertTrue(exit.waitForExistence(timeout: 8), "The demo should be labelled and exitable")
+        exit.tap()
+
+        XCTAssertTrue(startDemo.waitForExistence(timeout: 15), "Exiting should return to the empty library")
+        XCTAssertFalse(physics.exists, "Demo classes must not survive the exit")
+    }
 }

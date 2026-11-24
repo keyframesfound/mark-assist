@@ -76,6 +76,15 @@ actor MarkingQueueActor {
             return
         }
 
+        // The papers themselves leave the device on the first dispatch, so the
+        // teacher has to agree before it happens — not after. Same shape as the
+        // key guard above: nothing is dispatched, nothing is failed, the rows
+        // stay queued and the root view asks.
+        guard MarkingProviderFactory.usesMockProvider || AIConsent.isGranted else {
+            await MainActor.run { MarkingQueueMonitor.shared.requireAIConsent() }
+            return
+        }
+
         let queued = assignment.submissions.filter { $0.status == .queued }
         guard !queued.isEmpty else {
             await MainActor.run {

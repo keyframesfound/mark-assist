@@ -42,10 +42,11 @@ final class GoogleDriveService {
 
     // MARK: - Requests
 
-    /// `-mockDrive` launch arg routes listing/downloads to the in-memory
-    /// stand-in so tests and demos run without a Google account.
+    /// `-mockDrive` launch arg — or the no-account demo — routes
+    /// listing/downloads to the in-memory stand-in so the app runs without a
+    /// Google account or a network.
     private var isMockDrive: Bool {
-        ProcessInfo.processInfo.arguments.contains("-mockDrive")
+        DemoMode.isActive || ProcessInfo.processInfo.arguments.contains("-mockDrive")
     }
 
     private func authorizedRequest(

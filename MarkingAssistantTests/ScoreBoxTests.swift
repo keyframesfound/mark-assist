@@ -334,8 +334,34 @@ final class ScoreBoxTests: XCTestCase {
 
     /// Let the deferred half of a settle run: callbacks are dispatched a
     /// runloop turn after the stroke so they never run inside it.
-    private func pumpMainLoop() {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    /// Runs the main loop for a real interval.
+    ///
+    /// RunLoop.run(until:) returns as soon as it has serviced one source, so a
+    /// single call never guaranteed that deferred work had landed. That made
+    /// the score-settling tests flaky whenever the machine was busy — a
+    /// concurrent UI-test launch was enough. Re-entering until the clock has
+    /// actually moved costs a few milliseconds and removes the race.
+    private func pumpMainLoop(_ interval: TimeInterval = 0.05) {
+        let deadline = Date().addingTimeInterval(interval)
+        while Date() < deadline {
+            RunLoop.current.run(until: deadline)
+        }
+    }
+
+    /// Pumps until the deferred work has actually landed.
+    ///
+    /// A fixed interval cannot express "the callback has run": the score
+    /// callbacks are deliberately deferred so the touch that asked for them is
+    /// never spent on a model save, and behind a full suite's main-queue
+    /// backlog that can take longer than any constant worth picking. Waiting
+    /// on the condition keeps the assertion about the value, not the clock.
+    @discardableResult
+    private func pumpUntil(_ condition: () -> Bool, timeout: TimeInterval = 3) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
     }
 
     /// Writing a number and moving straight to the next box used to leave the
@@ -370,15 +396,14 @@ final class ScoreBoxTests: XCTestCase {
         // left, synchronously; its callbacks land on the next runloop turn so
         // the touch that asked for them is never spent on a model save.
         XCTAssertEqual(first.text, "", "The first box is cleared after its score is taken")
-        pumpMainLoop()
-        XCTAssertEqual(firstScores, [1], "The first box must settle as focus moves")
+        XCTAssertTrue(pumpUntil { !firstScores.isEmpty }, "The first box must settle as focus moves")
+        XCTAssertEqual(firstScores, [1], "The first box must settle to the number that was written")
         XCTAssertTrue(secondScores.isEmpty, "The second box must not inherit the first score")
 
         second.text = "2"
         second.sendActions(for: .editingChanged)
         second.scribbleInteractionDidFinishWriting(interaction)
-        pumpMainLoop()
-
+        XCTAssertTrue(pumpUntil { !secondScores.isEmpty }, "The second box settles its own number")
         XCTAssertEqual(secondScores, [2], "The second box settles its own number")
         XCTAssertEqual(firstScores, [1], "The first score is not repeated")
     }
