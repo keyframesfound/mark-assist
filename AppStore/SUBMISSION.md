@@ -50,6 +50,31 @@ consent screen to External by accident, because that reinstates both.
 3. **Apple Developer Program agreements** must be active, and the app record
    must exist before a build can be attached.
 
+## 2a. Why the first uploads to the new record failed
+
+The upload failed for ~75 minutes with:
+
+    App record with bundle identifier "hk.edu.ssc.markassist" not found on
+    App Store Connect...
+
+The record existed and the team was right. The upload authenticates as
+`developer@ssc.edu.hk`, and that account had not been granted access to the
+new app. App Store Connect scopes visibility per app: the account could see
+`Mark Assist - OLD` (set to All Users) and therefore uploaded build 15, but a
+newly created record is limited to its creator until User Access is changed.
+
+Two symptoms, one cause:
+
+- `iris/provider/69a6de8f-.../v1/apps?filter[bundleId]=...` returned
+  `total: 0` from that account.
+- Bypassing the lookup via Xcode Organizer instead made it try to create a
+  record, which failed with "you do not have permission to perform requests
+  of this type" - that account can upload builds but cannot create apps.
+
+Fix: the app's App Information -> User Access set to All Users (or
+`developer@ssc.edu.hk` added with App Manager). Upload then succeeded first
+time. Anyone creating a replacement record later will hit this again.
+
 ## 3. App Privacy questionnaire
 
 These answers must match `MarkingAssistant/Support/PrivacyInfo.xcprivacy`
