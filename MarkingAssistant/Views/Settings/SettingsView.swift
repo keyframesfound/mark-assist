@@ -1,14 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// Read-only provider info, Google Drive sign-in, and local storage overview.
-/// The AI provider itself is shared school configuration baked into the app
-/// (`SchoolAIProvider` in AIMarkingService.swift) — nothing to configure here.
+/// AI provider key, Google Drive sign-in, and local storage overview.
+///
+/// The key is the teacher's own: nothing is baked into the app, and the sheet
+/// is reachable from here and from the root when marking is attempted without
+/// one.
 struct SettingsView: View {
     @State private var storageSize: String = "…"
     @State private var isSigningIn = false
     @State private var signInError: String?
     @State private var showScribbleSetup = false
+    @State private var showKeySheet = false
+    /// Mirrors the Keychain so the row updates when a key is saved or removed —
+    /// AIKeyStore is not observable.
+    @State private var maskedKey: String?
+    @State private var isTestingKey = false
+    @State private var keyTest: KeyTest?
+
+    private enum KeyTest {
+        case success(String)
+        case failure(String)
+    }
 
     var body: some View {
         Form {
@@ -22,6 +35,10 @@ struct SettingsView: View {
         .fullScreenCover(isPresented: $showScribbleSetup) {
             AppTutorialView()
         }
+        .sheet(isPresented: $showKeySheet) {
+            AIKeySheet(onSaved: { maskedKey = AIKeyStore.maskedKey })
+        }
+        .onAppear { maskedKey = AIKeyStore.maskedKey }
         .drivePrompt(
             isPresented: Binding(
                 get: { signInError != nil },
@@ -48,13 +65,6 @@ struct SettingsView: View {
     private var aiSection: some View {
         Section {
             HStack(spacing: 12) {
-                SettingsIcon(system: "sparkles", tint: MAInk.ai)
-                Text("Service")
-                Spacer()
-                Text("School AI service")
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 12) {
                 SettingsIcon(system: "cpu", tint: MAColor.primary)
                 Text("Model")
                 Spacer()
@@ -62,10 +72,76 @@ struct SettingsView: View {
                     .font(.callout.monospaced())
                     .foregroundStyle(.secondary)
             }
+
+            HStack(spacing: 12) {
+                SettingsIcon(system: "key.fill", tint: MAInk.ai)
+                Text("API Key")
+                Spacer()
+                Text(maskedKey ?? "Not set")
+                    .font(maskedKey == nil ? .body : .callout.monospaced())
+                    .foregroundStyle(maskedKey == nil ? MAColor.error : .secondary)
+                if maskedKey != nil {
+                    Button("Remove", role: .destructive) {
+                        AIKeyStore.clear()
+                        maskedKey = nil
+                        keyTest = nil
+                    }
+                    .font(.footnote)
+                }
+            }
+
+            Button {
+                showKeySheet = true
+            } label: {
+                Label(maskedKey == nil ? "Add API Key" : "Replace API Key", systemImage: "key.horizontal")
+            }
+
+            if maskedKey != nil {
+                Button {
+                    testKey()
+                } label: {
+                    HStack(spacing: 12) {
+                        Label("Test Connection", systemImage: "bolt.horizontal.circle")
+                        Spacer()
+                        if isTestingKey { ProgressView() }
+                    }
+                }
+                .disabled(isTestingKey)
+
+                switch keyTest {
+                case .success(let message):
+                    Label(message, systemImage: "checkmark.seal.fill")
+                        .font(.footnote)
+                        .foregroundStyle(MAColor.primary)
+                case .failure(let message):
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(MAColor.error)
+                case nil:
+                    EmptyView()
+                }
+            }
         } header: {
             Text("AI Provider")
         } footer: {
-            Text("All marking requests use the school's shared AI service — no setup needed on this iPad.")
+            Text("Marking runs on DeepSeek using your own API key. The key is stored in this iPad's Keychain and sent only to api.deepseek.com.")
+        }
+    }
+
+    /// GET /models costs no tokens and answers the only question that matters:
+    /// is this key accepted?
+    private func testKey() {
+        guard let key = AIKeyStore.key, !isTestingKey else { return }
+        isTestingKey = true
+        keyTest = nil
+        Task {
+            defer { isTestingKey = false }
+            do {
+                try await AIKeyValidator.verify(key)
+                keyTest = .success("Connected — DeepSeek accepted this key.")
+            } catch {
+                keyTest = .failure(error.localizedDescription)
+            }
         }
     }
 
@@ -201,5 +277,103 @@ private struct SettingsIcon: View {
             .foregroundStyle(tint)
             .frame(width: 30, height: 30)
             .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// Adds or replaces the teacher's DeepSeek credential.
+///
+/// Presented from Settings, and from the root when a marking run is attempted
+/// with none — so the fix is one tap from wherever the run was started.
+struct AIKeySheet: View {
+    var onSaved: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var errorMessage: String?
+    @State private var isSaving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("sk-…", text: $key)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.password)
+                        .font(.body.monospaced())
+                } header: {
+                    Text("DeepSeek API Key")
+                } footer: {
+                    Text("Create a key in the DeepSeek platform, then paste it here. It is saved in this iPad's Keychain and used only for marking requests.")
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(MAColor.error)
+                    }
+                }
+
+                Section {
+                    Button {
+                        save()
+                    } label: {
+                        HStack {
+                            Text("Save Key")
+                            Spacer()
+                            if isSaving { ProgressView() }
+                        }
+                    }
+                    .disabled(isSaving || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Link(destination: SchoolAIProvider.keySignupURL) {
+                        Label("Get a key at platform.deepseek.com", systemImage: "arrow.up.right.square")
+                    }
+                }
+            }
+            .navigationTitle("AI Provider")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func save() {
+        guard !isSaving else { return }
+        isSaving = true
+        errorMessage = nil
+        let candidate = key.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        do {
+            try AIKeyStore.save(candidate)
+        } catch {
+            isSaving = false
+            errorMessage = error.localizedDescription
+            return
+        }
+
+        // Saved before verifying: a flaky network must not cost the paste.
+        Task {
+            defer { isSaving = false }
+            do {
+                try await AIKeyValidator.verify(candidate)
+            } catch let error as URLError {
+                errorMessage = "Saved. DeepSeek could not be reached to confirm it (\(error.localizedDescription))."
+                onSaved?()
+                MarkingQueueMonitor.shared.clearAPIKeyRequirement()
+                return
+            } catch {
+                errorMessage = "Saved, but DeepSeek rejected it: \(error.localizedDescription)"
+                onSaved?()
+                return
+            }
+            onSaved?()
+            MarkingQueueMonitor.shared.clearAPIKeyRequirement()
+            dismiss()
+        }
     }
 }

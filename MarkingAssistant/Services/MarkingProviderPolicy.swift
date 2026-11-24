@@ -74,9 +74,9 @@ enum MarkingFailure {
         }
         switch provider {
         case .http(401, _), .http(403, _):
-            return "The AI provider rejected the key. Check Settings."
+            return "DeepSeek rejected your API key. Replace it in Settings → AI Provider."
         case .http(402, _):
-            return "The school's AI account is out of credit. Top it up, then mark again."
+            return "Your DeepSeek account is out of credit. Top it up, then mark again."
         case .http(429, _):
             return "The AI provider is busy. Try marking this paper again in a moment."
         case .http(400, _):
@@ -95,6 +95,8 @@ enum MarkingFailure {
             return "The AI provider returned nothing for this paper."
         case .badJSON:
             return "The AI provider's marking came back in an unreadable format."
+        case .missingAPIKey:
+            return "No DeepSeek API key is set. Add yours in Settings → AI Provider."
         }
     }
 }

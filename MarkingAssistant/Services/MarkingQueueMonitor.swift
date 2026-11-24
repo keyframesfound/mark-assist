@@ -21,6 +21,13 @@ final class MarkingQueueMonitor: ObservableObject {
     /// The assignment the queue is (or was last) working through.
     @Published private(set) var activeAssignmentID: UUID?
 
+    /// Set when a run was attempted with no AI key. The root view presents the
+    /// key sheet; nothing is dispatched until a key exists.
+    @Published private(set) var needsAPIKey = false
+
+    func requireAPIKey() { needsAPIKey = true }
+    func clearAPIKeyRequirement() { needsAPIKey = false }
+
     private init() {}
 
     func phase(for assignmentID: UUID) -> Phase {

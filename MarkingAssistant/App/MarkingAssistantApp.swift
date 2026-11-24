@@ -12,6 +12,10 @@ struct MarkingAssistantApp: App {
     /// rather than popping out mid-stroke.
     @State private var launchDone = false
 
+    /// Presented at the root so no entry point — refresh, the rubric sheet,
+    /// the crop screen — can start a run that silently has no credential.
+    @ObservedObject private var queueMonitor = MarkingQueueMonitor.shared
+
     /// UI tests tap by identifier, and a full-bleed plate would swallow the
     /// first taps. They skip the plate; the suite stays deterministic.
     private var showsLaunchPlate: Bool {
@@ -112,6 +116,12 @@ struct MarkingAssistantApp: App {
             // The 2026-11 design guidelines define a light-only warm-paper
             // theme — lock the appearance so every token renders as specced.
             .preferredColorScheme(.light)
+            .sheet(isPresented: Binding(
+                get: { queueMonitor.needsAPIKey },
+                set: { if !$0 { queueMonitor.clearAPIKeyRequirement() } }
+            )) {
+                AIKeySheet()
+            }
         }
     }
 }

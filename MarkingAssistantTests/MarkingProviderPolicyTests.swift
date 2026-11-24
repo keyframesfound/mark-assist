@@ -181,4 +181,38 @@ final class MarkingProviderPolicyTests: XCTestCase {
         XCTAssertEqual(decided.status, .failed, "An accepted mark outranks a retry")
         XCTAssertEqual(reviewed.status, .needsReview, "Only failures are retried")
     }
+
+    /// The credential has to survive a relaunch and never be readable back as
+    /// plain text in the UI.
+    func testAPIKeyRoundTripsThroughTheKeychain() throws {
+        let original = AIKeyStore.key
+        defer {
+            if let original { try? AIKeyStore.save(original) } else { AIKeyStore.clear() }
+        }
+
+        AIKeyStore.clear()
+        XCTAssertNil(AIKeyStore.key)
+        XCTAssertFalse(AIKeyStore.hasKey)
+        XCTAssertFalse(AIProviderConfig.current().isConfigured)
+
+        try AIKeyStore.save("  sk-test-0123456789abcdef  ")
+
+        XCTAssertEqual(AIKeyStore.key, "sk-test-0123456789abcdef", "Pasted whitespace is not part of the key")
+        XCTAssertTrue(AIKeyStore.hasKey)
+        XCTAssertTrue(AIProviderConfig.current().isConfigured)
+        XCTAssertEqual(AIKeyStore.maskedKey, "sk-…cdef")
+        XCTAssertFalse(AIKeyStore.maskedKey?.contains("0123456789ab") == true, "Only the last four characters are shown")
+
+        AIKeyStore.clear()
+        XCTAssertNil(AIKeyStore.key)
+    }
+
+    /// A paste with the wrong shape is rejected at the point of entry instead
+    /// of becoming a 401 in the middle of marking a class.
+    func testAPIKeyRejectsValuesThatAreNotDeepSeekKeys() {
+        XCTAssertThrowsError(try AIKeyStore.save(""))
+        XCTAssertThrowsError(try AIKeyStore.save("   "))
+        XCTAssertThrowsError(try AIKeyStore.save("sk-short"))
+        XCTAssertThrowsError(try AIKeyStore.save("ghp_notadeepseekkey_at_all"))
+    }
 }

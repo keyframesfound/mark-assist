@@ -64,6 +64,18 @@ actor MarkingQueueActor {
             }
         }
 
+        // Without a credential every paper would be dispatched and come back
+        // 401, turning a missing setting into a class full of failures. Stop
+        // before dispatch: the rows stay queued and the root view asks for a
+        // key.
+        guard MarkingProviderFactory.usesMockProvider || AIKeyStore.hasKey else {
+            await MainActor.run {
+                MarkingQueueMonitor.shared.setPhase(.idle, for: assignment.id)
+                MarkingQueueMonitor.shared.requireAPIKey()
+            }
+            return
+        }
+
         let queued = assignment.submissions.filter { $0.status == .queued }
         guard !queued.isEmpty else {
             await MainActor.run {

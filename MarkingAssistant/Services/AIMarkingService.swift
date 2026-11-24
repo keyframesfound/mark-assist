@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import UIKit
 
 // MARK: - DTOs
@@ -61,16 +62,16 @@ struct MarkingOutput: Codable {
     }
 }
 
-/// The school's shared AI service. Every installation of the app calls the
-/// same endpoint with the same key — pasted here once at build time, not
-/// configured per user.
+/// The AI service the app marks with.
 ///
-/// To rotate credentials, edit the three values below and rebuild.
+/// No credential ships in the binary. Each teacher connects their own key and
+/// it lives in the iPad's Keychain — a bearer token that can spend money does
+/// not belong in source, in a plist, or in a build artifact.
 enum SchoolAIProvider {
     static let baseURL = "https://api.deepseek.com"
     static let modelName = "deepseek-flash"
-    /// Paste the school's API key here before shipping.
-    static let apiKey = "sk-6e76ff1562614ae491ff1e5911d1d643"
+    /// Where a teacher creates a key.
+    static let keySignupURL = URL(string: "https://platform.deepseek.com/api_keys")!
 }
 
 struct AIProviderConfig {
@@ -82,8 +83,117 @@ struct AIProviderConfig {
         AIProviderConfig(
             baseURL: SchoolAIProvider.baseURL,
             modelName: SchoolAIProvider.modelName,
-            apiKey: SchoolAIProvider.apiKey
+            apiKey: AIKeyStore.key ?? ""
         )
+    }
+
+    var isConfigured: Bool { !apiKey.isEmpty }
+}
+
+/// The teacher's own DeepSeek credential.
+///
+/// Keychain, not UserDefaults: this token can spend the account holder's
+/// credit, and the app container is readable from a device backup.
+/// ThisDeviceOnly keeps it out of iCloud Keychain as well.
+enum AIKeyStore {
+    private static let service = "com.markassist.MarkingAssistant.ai"
+    private static let account = "deepseek.apiKey"
+
+    enum StoreError: LocalizedError {
+        case empty
+        case malformed
+        case keychain(OSStatus)
+
+        var errorDescription: String? {
+            switch self {
+            case .empty:
+                "Paste your DeepSeek API key first."
+            case .malformed:
+                "That does not look like a DeepSeek key — they start with “sk-”."
+            case .keychain(let status):
+                "The key could not be saved (Keychain error \(status))."
+            }
+        }
+    }
+
+    /// nil when no key has been added. Read on every request, so replacing or
+    /// removing a key takes effect on the next paper, not the next launch.
+    static var key: String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let value = String(data: data, encoding: .utf8),
+              !value.isEmpty
+        else { return nil }
+        return value
+    }
+
+    static var hasKey: Bool { key != nil }
+
+    /// "sk-…9f2a" — enough to recognise which key is installed, not enough to
+    /// use it. The sheet never reads the full value back.
+    static var maskedKey: String? {
+        guard let key else { return nil }
+        return "sk-…" + key.suffix(4)
+    }
+
+    static func save(_ raw: String) throws {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw StoreError.empty }
+        guard trimmed.hasPrefix("sk-"), trimmed.count >= 20 else { throw StoreError.malformed }
+
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(base as CFDictionary)
+
+        var add = base
+        add[kSecValueData as String] = Data(trimmed.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(add as CFDictionary, nil)
+        guard status == errSecSuccess else { throw StoreError.keychain(status) }
+    }
+
+    static func clear() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+/// Confirms a key with the cheapest request the provider offers: GET /models
+/// lists models and costs no tokens.
+enum AIKeyValidator {
+    static func verify(_ key: String) async throws {
+        guard let url = URL(string: SchoolAIProvider.baseURL + "/models") else {
+            throw OpenAICompatibleProvider.ProviderError.badURL
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw OpenAICompatibleProvider.ProviderError.badResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw OpenAICompatibleProvider.ProviderError.http(
+                status: http.statusCode,
+                detail: String(data: data.prefix(200), encoding: .utf8) ?? ""
+            )
+        }
     }
 }
 
@@ -523,9 +633,11 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         // — four attempts at 300s was a twenty-minute spinner.
         request.timeoutInterval = 120
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !config.apiKey.isEmpty {
-            request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-        }
+        // Fail here, with a message the teacher can act on, instead of sending
+        // an unauthenticated request and turning every paper in the class into
+        // a 401.
+        guard !config.apiKey.isEmpty else { throw ProviderError.missingAPIKey }
+        request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let started = Date()
@@ -614,15 +726,26 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         case http(status: Int, detail: String)
         case emptyResponse
         case badJSON(underlying: String)
+        case missingAPIKey
 
         var errorDescription: String? {
             switch self {
             case .badURL: "The AI provider URL is invalid."
             case .badResponse: "The AI provider returned an invalid response."
             case .imageRejected: "The model rejected image input."
-            case .http(let status, let detail): "AI provider error \(status): \(detail)"
+            case .http(let status, let detail):
+                switch status {
+                case 401, 403:
+                    "DeepSeek rejected the API key (\(status)). Check it in Settings → AI Provider."
+                case 402:
+                    "The DeepSeek account has no credit left (\(status))."
+                default:
+                    "AI provider error \(status): \(detail)"
+                }
             case .emptyResponse: "The AI provider returned no content."
             case .badJSON(let underlying): "The AI response was not valid JSON: \(underlying)"
+            case .missingAPIKey:
+                "No DeepSeek API key is set. Add yours in Settings → AI Provider, then start marking again."
             }
         }
     }
@@ -726,8 +849,13 @@ extension Double {
 // MARK: - Provider selection
 
 enum MarkingProviderFactory {
+    /// The offline provider needs no credential; the real one does.
+    static var usesMockProvider: Bool {
+        ProcessInfo.processInfo.arguments.contains("-mockMarking")
+    }
+
     static func make() -> AIMarkingProvider {
-        if ProcessInfo.processInfo.arguments.contains("-mockMarking") {
+        if usesMockProvider {
             return MockMarkingProvider()
         }
         return OpenAICompatibleProvider(config: .current())
