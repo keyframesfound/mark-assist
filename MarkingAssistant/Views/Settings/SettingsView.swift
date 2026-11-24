@@ -248,14 +248,16 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     SettingsIcon(
                         system: "person.crop.circle.fill",
-                        tint: auth.domainIsAllowed ? MAColor.surfaceTint : MAColor.onTertiaryFixedVariant
+                        tint: MAColor.surfaceTint
                     )
                     VStack(alignment: .leading, spacing: 3) {
                         Text(auth.email ?? "Signed in")
                             .font(.maBodyMD.weight(.medium))
-                        Text(auth.domainIsAllowed ? "ssc.edu.hk account" : "Personal Google account")
+                        // Any Google account can use the app; the school domain
+                        // only changes how the account is described.
+                        Text(auth.domainIsAllowed ? "School account" : "Google account")
                             .font(.maCaption)
-                            .foregroundStyle(auth.domainIsAllowed ? MAColor.onSurfaceVariant : MAColor.onTertiaryFixedVariant)
+                            .foregroundStyle(MAColor.onSurfaceVariant)
                     }
                     Spacer()
                     Button("Sign Out", role: .destructive) {

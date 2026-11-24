@@ -3,10 +3,13 @@ Drive folder, proposes marks against the teacher's marking scheme using an AI
 service, and writes the marked PDFs back to a "Marked" folder in that same Drive
 folder.
 
-HOW TO REVIEW WITHOUT A SCHOOL ACCOUNT
+HOW TO REVIEW
 
-Sign-in is restricted to the school's Google Workspace domain, so an Apple
-account cannot get past the sign-in screen. A self-contained sample is built in:
+Mark Assist works with any Google account. Sign in with Google, choose a Drive
+folder, and the app reads the PDFs in it. There is no Mark Assist account and
+nothing to register: the Google account is the Drive account.
+
+If you would rather not sign in to Drive, a self-contained sample is built in:
 
 1. Launch the app. The first screen is an empty library.
 2. Tap "Explore a Sample Class" (under "New Class Folder").
@@ -31,10 +34,11 @@ tracking SDK.
 
 LOGIN SERVICES (GUIDELINE 4.8)
 
-The app is a Google Drive client: it reads and writes files in a folder the
-teacher selects. Sign in with Apple cannot grant Drive access, so it cannot be
-offered as an equivalent login. The app is also used by a school, under the
-education exemption.
+Mark Assist is a Google Drive client. It lists the folders in the teacher's
+Drive, downloads the PDFs they select, and writes marked PDFs back into the same
+folder. The app's data lives in Drive, so the Google account is the service
+account rather than a Mark Assist account. Sign in with Apple cannot grant Drive
+access and therefore cannot be offered as an equivalent option.
 
 ACCOUNTS
 

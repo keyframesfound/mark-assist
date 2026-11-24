@@ -75,6 +75,11 @@ final class AuthService: ObservableObject {
         return Self.email(fromJWT: token)
     }
 
+    /// Whether the connected account is on the school's domain.
+    ///
+    /// This is a label, not a permission: the app works with any Google
+    /// account, because each teacher uses their own Drive and their own AI key.
+    /// If that ever changes, change it here and delete the misleading name.
     var domainIsAllowed: Bool {
         guard let email else { return false }
         return email.hasSuffix("@ssc.edu.hk")

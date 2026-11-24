@@ -10,7 +10,7 @@ Mark Assist is operated by the team that publishes it on the App Store. For any 
 
 - Student papers you add, as PDF files, together with the page images the app renders from them and the text it recognises on those pages.
 - The student name taken from the paper's file name, which is used to label the paper and its marks.
-- Your Google account email address, used to confirm that you are signed in with a school account.
+- Your Google account email address, shown in Settings so you can see which account is connected.
 - The contents of the Google Drive folder you connect, limited to the folders and files you choose for a piece of work.
 - Marks, feedback, scores, crops and bookmarks you create in the app.
 
