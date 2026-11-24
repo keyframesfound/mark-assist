@@ -1,0 +1,35 @@
+1. Screen Recording:
+Please view the screen recording of Mark Assist running on a physical iPad here: <SCREEN RECORDING LINK>
+
+The recording shows: launching the app, opening the sample class, opening a marked paper, writing a mark in a score box with the Apple Pencil so the red proposal turns to a green confirmed mark, and exiting the sample. Mark Assist has no in-app purchases, no advertising and no user-generated content feed, so those flows are not applicable.
+
+2. Purpose and Audience:
+Mark Assist is an iPad app for teachers who mark handwritten homework. A teacher places one PDF per student in a Google Drive folder along with their marking scheme, and the app proposes a mark for every question against that scheme. The teacher then settles each question by writing their own number in the margin score box with the Apple Pencil, and the marked pages are written back to Drive as PDFs. The target audience is secondary-school teachers; the app is used by one school, which is why sign-in is restricted as described below.
+
+3. Setup and Access Instructions:
+Sign-in uses Google, because Google Drive is where the papers and the marking schemes already live. The OAuth client is set to Internal in the school's Google Workspace, so only accounts in that organisation can authorise it. Google enforces this; the app has no invitation screen and no bypass. We cannot publish a school account's credentials, so a self-contained sample is built in for review:
+
+  1. Launch the app. The first screen is an empty library.
+  2. Under "New Class Folder", tap "Explore a Sample Class".
+  3. Two classes and their papers load. Open "S.4 Physics (A)", then "HW 3 — Newton's Laws".
+  4. The marking workspace, margin score boxes, review bookmarks and the question-by-question marking mode are all reachable from there.
+  5. A banner in the sidebar reads "Sample class — no account needed". Tap "Exit" to remove everything the sample created.
+
+In the sample, marking uses a bundled offline provider. No network request is made and no data leaves the device.
+
+<OPTIONAL: if a test Google account can be issued, replace this paragraph with the address and password, and say it is restricted to the app.>
+Should you require a live Google sign-in, we can provide a test account in the school's Workspace. Please ask and we will issue one for the duration of the review.
+
+4. External Services and Tools:
+Google Sign-In (with the Drive API) authenticates the teacher and lists, downloads and uploads files in the teacher's own Drive. Marking uses a vision API that the teacher configures — DeepSeek by default — called with the teacher's own API key, which is stored in the iOS Keychain. No key is embedded in the app. The first marking run shows a disclosure and requires consent, which can be revoked in Settings; that consent screen is shown when marking a live class, not in the sample.
+
+5. Regional Differences:
+There are no regional differences. The app is offered in Hong Kong only, and the content is the teacher's own papers and marking schemes rather than a catalogue.
+
+6. Regulated Industry and Third-Party Material:
+Not applicable. The app does not operate in a regulated industry. It ships no third-party text, images, music or video — the sample class uses fixtures created for it, and all other content is supplied by the teacher.
+
+7. Data:
+Papers, marks and exports stay on the iPad and in the teacher's own Google Drive. The only outbound transfer is a page image, its recognised text, the student's name and the marking criteria sent to the AI service the teacher configured, under the teacher's own key. There is no analytics, advertising or tracking SDK. This is reflected in the App Privacy answers (Other User Content, Name and User ID, all linked, all App Functionality, none used for tracking) and in the privacy policy at https://sites.google.com/ssc.edu.hk/mark-assist.
+
+Thank you.
