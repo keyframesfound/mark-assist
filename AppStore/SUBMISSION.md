@@ -110,3 +110,9 @@ in Review Notes if asked.
   restrict who can use the app, that is a real code change, not a setting.
 - No automated test drives Apple Pencil input; Pencil paths are verified on
   device. This does not affect review.
+- The UI suite is written for an 11-inch simulator. On a 13-inch device class
+  both testLibraryFlow and testMarkingCanvasFlow fail: some waits are too tight
+  for a cold larger simulator, and the bookmark test drags to absolute points
+  that land off the paper. AppStore/screenshots were captured with a separate
+  harness (UITests/ScreenshotTests.swift) that taps by identifier instead.
+  Worth fixing before a second device size joins CI; it does not affect 1.0.
