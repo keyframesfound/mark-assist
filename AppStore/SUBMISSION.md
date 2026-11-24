@@ -111,6 +111,30 @@ in Review Notes if asked.
 - No automated test drives Apple Pencil input; Pencil paths are verified on
   device. This does not affect review.
 - The UI suite is written for an 11-inch simulator and does not pass on a
+  13-inch one. Three fixes were tried and all three failed; they were reverted,
+  so nobody repeats them:
+  - The element query in openClass used
+    descendants(matching: .any).matching(identifier:), which does not resolve
+    the shelf card. Switching to app.buttons[...] did not fix it either.
+  - The failure happens after the Favorites -> Documents round trip. Retrying
+    the sidebar tap when the shelf did not return did not fix it.
+  - testMarkingCanvasFlow's drag started in the paper header, which is not
+    drawable, so it created nothing. Anchoring the drag to the seeded overlay's
+    frame still produced one overlay instead of two.
+  - A hierarchy dump taken at launch shows folderCard-S.4 Physics (A) present
+    and the flow's first assertion on it passes. Something changes during the
+    section round trip, and that moment has not been observed.
+  - Next step: capture a screenshot exactly where openClass fails, and inspect
+    what the bookmark surface is hit-testing, before changing code again.
+  - These simulators are also unreliable for UI tests: two different 13-inch
+    device types produced runs with totalTestCount 0 and xcodebuild silently
+    retrying. Erase the device or use a different type before trusting a red
+    result.
+  None of this affects 1.0. AppStore/screenshots were captured with a separate
+  harness (UITests/ScreenshotTests.swift).
+- No automated test drives Apple Pencil input; Pencil paths are verified on
+  device. This does not affect review.
+- The UI suite is written for an 11-inch simulator and does not pass on a
   13-inch one. Investigated; the evidence, so nobody repeats the detours:
   - The shelf is present. A hierarchy dump on 13-inch shows
     folderCard-S.4 Physics (A) at launch, and the first assertion in
