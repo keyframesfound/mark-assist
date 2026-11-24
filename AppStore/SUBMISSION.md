@@ -32,8 +32,9 @@ own AI key, so a public listing is the correct shape for the product.
    `AppStore/privacy-policy.html` is the same text as one self-contained file —
    upload it unchanged to GitHub Pages, Google Sites, or the school's web
    server, then paste the URL into App Privacy → Privacy Policy URL.
-2. **Screenshots.** iPad 13-inch, 2048×2732, at least 3. iPad 11-inch is
-   optional. No iPhone shots — the target family is iPad only.
+2. **Screenshots.** Four are in AppStore/screenshots, 2064×2752 — the 13-inch
+   iPad size App Store Connect requires. Upload them to the 13-inch slot; the
+   11-inch slot is optional and iPhone slots do not apply to an iPad-only app.
 3. **Apple Developer Program agreements** must be active, and the app record
    must exist before a build can be attached.
 
