@@ -1,0 +1,27 @@
+Mark Assist is an iPad app for teachers who mark handwritten homework.
+
+Papers come from Google Drive. Put one PDF per student in a folder, add the marking scheme and a blank copy, and Mark Assist imports the class, reads the handwriting, and proposes a mark for every question against your scheme.
+
+Every question's score box sits in the page margin. The AI's figure appears in red - a proposal, not a mark. You settle a question by writing your own number in that box with the Pencil: the same number or a different one, your mark wins and the box turns green. Ink anywhere else on the page is ordinary annotation. Ticks and crosses are drafting and never change a mark. Erase the written digit and the box returns to the proposal.
+
+Nothing counts until it is written. A red figure is not in the total and never appears on an exported PDF.
+
+Mark a whole paper at a time, or a single question across the class: in question mode one screen holds every student's page for that question, so 1(a) sits under 1(a) for the whole class.
+
+Flag work with draggable bookmarks - a good wrong answer, a model answer, something to revisit - and find them from the assignment screen or the Highlights tab.
+
+Written marks and your ink are flattened into each student's PDF and written back to a "Marked" folder inside the Drive folder the papers came from. Nothing is uploaded anywhere else.
+
+WHO IT IS FOR
+
+Teachers and tutors marking handwritten work on iPad with a Pencil, in a school that already keeps student work in Google Drive.
+
+ABOUT THE AI
+
+Marking uses a vision service the teacher configures - DeepSeek by default - with the teacher's own API key, stored in the iOS Keychain. Nothing is embedded in the app. The first run asks for consent and states exactly what is sent: page images, recognised text, the student's name and your marking criteria. Consent can be revoked in Settings at any time.
+
+YOUR DATA
+
+Papers, marks and exports stay on the iPad and in your own Google Drive. No analytics, no advertising, no tracking.
+
+Sign-in uses Google because Drive is where the work already lives.
