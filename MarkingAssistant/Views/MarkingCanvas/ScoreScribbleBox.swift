@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 import os
 
-private let scribbleLog = Logger(subsystem: "com.markassist.MarkingAssistant", category: "scribble")
+private let scribbleLog = Logger(subsystem: "hk.edu.ssc.markassist", category: "scribble")
 
 /// Watches the one flag that decides whether a score box can host Scribble.
 ///

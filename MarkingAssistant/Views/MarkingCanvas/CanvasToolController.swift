@@ -574,7 +574,7 @@ struct CanvasPageView: UIViewRepresentable {
         }
 
         private static let encodeQueue = DispatchQueue(
-            label: "com.markassist.ink-encode",
+            label: "hk.edu.ssc.ink-encode",
             qos: .utility
         )
 

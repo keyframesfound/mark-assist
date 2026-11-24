@@ -5,7 +5,7 @@
 set -euo pipefail
 SIM="${1:-A8AFB23F-7B34-4384-9E1E-8522EA73D3BE}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CONTAINER=$(xcrun simctl get_app_container "$SIM" com.markassist.MarkingAssistant data)
+CONTAINER=$(xcrun simctl get_app_container "$SIM" hk.edu.ssc.markassist data)
 DEST="$CONTAINER/Documents/Quiz2C"
 rm -rf "$DEST"
 mkdir -p "$DEST/students"

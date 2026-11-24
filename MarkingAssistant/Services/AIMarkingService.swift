@@ -96,7 +96,7 @@ struct AIProviderConfig {
 /// credit, and the app container is readable from a device backup.
 /// ThisDeviceOnly keeps it out of iCloud Keychain as well.
 enum AIKeyStore {
-    private static let service = "com.markassist.MarkingAssistant.ai"
+    private static let service = "hk.edu.ssc.markassist.ai"
     private static let account = "deepseek.apiKey"
 
     enum StoreError: LocalizedError {

@@ -29,7 +29,7 @@ final class AuthService: ObservableObject {
         "https://www.googleapis.com/auth/drive",
     ]
 
-    private static let keychainService = "com.markassist.MarkingAssistant.oauth"
+    private static let keychainService = "hk.edu.ssc.markassist.oauth"
     private static let keychainAccount = "authState"
 
     init() {

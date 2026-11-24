@@ -69,7 +69,7 @@ Or open `MarkingAssistant.xcodeproj` in Xcode and press ⌘R on an iPad simulato
 Example: fully offline end-to-end demo:
 
 ```sh
-xcrun simctl launch <UDID> com.markassist.MarkingAssistant \
+xcrun simctl launch <UDID> hk.edu.ssc.markassist \
   -seedDemoData -mockDrive -mockMarking
 ```
 

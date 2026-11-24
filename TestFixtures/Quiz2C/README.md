@@ -14,7 +14,7 @@ Real class material used for app testing.
 3. Launch with `-seedQuiz2C`:
 
    ```sh
-   xcrun simctl launch booted com.markassist.MarkingAssistant -seedQuiz2C
+   xcrun simctl launch booted hk.edu.ssc.markassist -seedQuiz2C
    ```
 
 The app creates a **Quiz 2C** class with a **Science Quiz 2C** assignment in
