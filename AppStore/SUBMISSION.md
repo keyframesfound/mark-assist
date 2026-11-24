@@ -37,11 +37,13 @@ consent screen to External by accident, because that reinstates both.
 
 ## 2. Blocking items only you can clear
 
-1. **Host the privacy policy.** App Store Connect requires a live, public URL
-   that loads without a login; the in-app copy does not satisfy that field.
-   `AppStore/privacy-policy.html` is the same text as one self-contained file —
-   upload it unchanged to GitHub Pages, Google Sites, or the school's web
-   server, then paste the URL into App Privacy → Privacy Policy URL.
+1. **Privacy Policy URL — live.** https://sites.google.com/ssc.edu.hk/mark-assist
+   Verified 2026-11-24: HTTP 200, no redirect to accounts.google.com, and the
+   policy text is present. Paste it into App Privacy → Privacy Policy URL. The
+   in-app copy does not satisfy that field.
+   If it ever needs re-hosting, `AppStore/privacy-policy.html` is the same text as
+   one self-contained file, and `AppStore/privacy-policy-google-sites.txt` is the
+   paste-ready version for a Sites page.
 2. **Screenshots.** Four are in AppStore/screenshots, 2064×2752 — the 13-inch
    iPad size App Store Connect requires. Upload them to the 13-inch slot; the
    11-inch slot is optional and iPhone slots do not apply to an iPad-only app.
