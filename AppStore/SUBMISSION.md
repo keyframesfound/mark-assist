@@ -110,28 +110,20 @@ in Review Notes if asked.
   restrict who can use the app, that is a real code change, not a setting.
 - No automated test drives Apple Pencil input; Pencil paths are verified on
   device. This does not affect review.
-- The UI suite is written for an 11-inch simulator and does not pass on a
-  13-inch one. Three fixes were tried and all three failed; they were reverted,
-  so nobody repeats them:
-  - The element query in openClass used
-    descendants(matching: .any).matching(identifier:), which does not resolve
-    the shelf card. Switching to app.buttons[...] did not fix it either.
-  - The failure happens after the Favorites -> Documents round trip. Retrying
-    the sidebar tap when the shelf did not return did not fix it.
-  - testMarkingCanvasFlow's drag started in the paper header, which is not
-    drawable, so it created nothing. Anchoring the drag to the seeded overlay's
-    frame still produced one overlay instead of two.
-  - A hierarchy dump taken at launch shows folderCard-S.4 Physics (A) present
-    and the flow's first assertion on it passes. Something changes during the
-    section round trip, and that moment has not been observed.
-  - Next step: capture a screenshot exactly where openClass fails, and inspect
-    what the bookmark surface is hit-testing, before changing code again.
-  - These simulators are also unreliable for UI tests: two different 13-inch
-    device types produced runs with totalTestCount 0 and xcodebuild silently
-    retrying. Erase the device or use a different type before trusting a red
-    result.
-  None of this affects 1.0. AppStore/screenshots were captured with a separate
-  harness (UITests/ScreenshotTests.swift).
+- The UI suite originally passed only on an 11-inch simulator. It now passes on
+  both 11-inch and 13-inch. Both causes were in the tests, not the app:
+  - openClass demanded a shelf card even when the app was already inside a
+    class: openNewtonDetail re-enters it after the Add Work wizard dismisses
+    back to the grid. On 11-inch the old generic query matched the hidden shelf
+    card in the split view and tapped a no-op, which is what hid the bug. The
+    helper is idempotent now.
+  - testMarkingCanvasFlow asserted that a finger drag creates a highlight.
+    Creating one is Pencil-only — BookmarkCaptureSurface restricts its pan to
+    .pencil so a finger keeps scrolling the paper — so a UI test, which can only
+    send fingers, can never create one. It passed by accident on 11-inch, where
+    the generic query also matched a hidden duplicate overlay. It now asserts
+    the real rule: a finger drag creates nothing and opens no note composer.
+  Verified on iPad Pro 11-inch (M4) and iPad Air 13-inch (M2).
 - No automated test drives Apple Pencil input; Pencil paths are verified on
   device. This does not affect review.
 - The UI suite is written for an 11-inch simulator and does not pass on a

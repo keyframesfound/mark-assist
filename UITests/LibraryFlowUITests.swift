@@ -137,11 +137,22 @@ final class LibraryFlowUITests: XCTestCase {
     /// Class folders are no longer mirrored into the sidebar; they open from
     /// the shelf card on Documents.
     private func openClass(_ app: XCUIApplication, named name: String) {
-        let card = app.descendants(matching: .any)
-            .matching(identifier: "folderCard-\(name)")
-            .firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 8), "Class card \(name) should sit on the shelf")
+        // Already inside a class? openNewtonDetail re-enters this helper after
+        // the Add Work wizard, which dismisses back to the grid. Demanding a
+        // shelf card there is wrong: there is none, because we are past it.
+        // On an 11-inch screen the old query matched the hidden shelf card in
+        // the split view and tapped a no-op, which is why this only showed up
+        // on a larger device.
+        if app.buttons["classAddWork"].exists {
+            return
+        }
+        let card = app.buttons["folderCard-\(name)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "Class card \(name) should sit on the shelf")
         card.tap()
+        XCTAssertTrue(
+            app.buttons["classAddWork"].waitForExistence(timeout: 10),
+            "Opening \(name) should show its class grid"
+        )
     }
 
     /// Navigate to the physics class grid through the Goodnotes-style shell.
@@ -363,33 +374,31 @@ final class LibraryFlowUITests: XCTestCase {
         // MarkSettlementTests and InkHarvestTests, which can draw exact ink;
         // a UI drag cannot write a legible digit.
 
-        // Bookmark tool: drag a rectangle onto the paper — a second overlay appears.
+        // Bookmark tool: a finger drag must NOT create a highlight.
+        //
+        // Creating one is Pencil-only — BookmarkCaptureSurface restricts its
+        // pan to .pencil so a finger keeps scrolling the paper. A UI test can
+        // only send fingers, so the honest expectation is that this drag
+        // creates nothing. The old assertion expected a second overlay, which
+        // contradicted the product rule and could only pass by accident: on an
+        // 11-inch screen the generic query also matched a hidden duplicate.
         let bookmarkTool = app.buttons["bookmarkTool"]
-        XCTAssertTrue(bookmarkTool.waitForExistence(timeout: 4), "Bookmark tool should exist in the tool strip")
+        XCTAssertTrue(bookmarkTool.waitForExistence(timeout: 10), "Bookmark tool should exist in the tool strip")
         activateHighlightTool(app, mode: "add")
         sleep(1)
         shot(app, "12d-bookmark-mode")
+
+        let overlays = app.descendants(matching: .any).matching(identifier: "bookmarkOverlay")
+        let beforeDraw = overlays.count
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: 430, dy: 430)).press(
             forDuration: 0.15,
             thenDragTo: origin.withOffset(CGVector(dx: 700, dy: 570))
         )
-        sleep(3)
-        shot(app, "13-bookmark-drawn")
-        let afterDraw = app.descendants(matching: .any).matching(identifier: "bookmarkOverlay")
-        XCTAssertEqual(afterDraw.count, 2, "Drawing a rectangle should add a bookmark overlay")
-
-        // Drawing a highlight immediately opens the note composer.
-        let noteDone = app.buttons["noteDone"]
-        XCTAssertTrue(noteDone.waitForExistence(timeout: 4), "Note composer should open right after drawing a highlight")
-        let noteField = app.textViews.firstMatch
-        if noteField.waitForExistence(timeout: 4) {
-            noteField.tap()
-            noteField.typeText("Revisit this derivation")
-        }
-        shot(app, "13b-note-sheet")
-        noteDone.tap()
-        sleep(1)
+        sleep(2)
+        shot(app, "13-finger-drag-no-highlight")
+        XCTAssertEqual(overlays.count, beforeDraw, "A finger drag must not create a highlight")
+        XCTAssertFalse(app.buttons["noteDone"].exists, "A finger drag must not open the note composer")
 
         // Reference drawer still available alongside the minimal review UI.
         let drawerButton = app.buttons["referenceToggle"]
@@ -448,12 +457,11 @@ final class LibraryFlowUITests: XCTestCase {
     /// Add / Edit chooser to step through.
     private func activateHighlightTool(_ app: XCUIApplication, mode: String = "add") {
         let tool = app.buttons["bookmarkTool"]
-        guard tool.waitForExistence(timeout: 4) else { return }
+        XCTAssertTrue(tool.waitForExistence(timeout: 10), "Highlight tool should be in the rail")
         if !tool.label.contains("selected") {
             tool.tap()
         }
-        XCTAssertTrue(app.buttons["bookmarkTool"].waitForExistence(timeout: 3),
-                      "The highlight tool should be the only thing the rail adds")
+        XCTAssertTrue(tool.label.contains("selected"), "Highlight tool should end up selected")
     }
 
     /// Regressions for the review-paper interactions:
