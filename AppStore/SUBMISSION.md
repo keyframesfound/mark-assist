@@ -27,9 +27,11 @@ own AI key, so a public listing is the correct shape for the product.
 
 ## 2. Blocking items only you can clear
 
-1. **Host the privacy policy.** App Store Connect requires a live, public URL.
-   Publish `MarkingAssistant/Resources/PrivacyPolicy.md` (GitHub Pages is
-   enough) and paste the URL into App Privacy → Privacy Policy URL.
+1. **Host the privacy policy.** App Store Connect requires a live, public URL
+   that loads without a login; the in-app copy does not satisfy that field.
+   `AppStore/privacy-policy.html` is the same text as one self-contained file —
+   upload it unchanged to GitHub Pages, Google Sites, or the school's web
+   server, then paste the URL into App Privacy → Privacy Policy URL.
 2. **Screenshots.** iPad 13-inch, 2048×2732, at least 3. iPad 11-inch is
    optional. No iPhone shots — the target family is iPad only.
 3. **Apple Developer Program agreements** must be active, and the app record
