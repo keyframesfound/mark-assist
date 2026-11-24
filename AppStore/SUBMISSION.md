@@ -3,27 +3,37 @@
 Facts here were read from the build, not from intent. Where something is a
 decision only you can make, it is marked **YOU**.
 
-## 1. Distribution — decided: public App Store
+## 1. Distribution — public listing chosen, but Internal OAuth blocks it
 
-Mark Assist is going on the public App Store. That is open to every Apple ID in
-your storefronts; there is no domain or invite gate at the store level, and the
-app is not restricted in code either — any Google account can sign in. The
-school-domain check only changes a label in Settings.
+Two facts that now conflict:
 
-Alternatives considered and rejected:
-- **Unlisted** is still reviewed. An app must be submitted to App Review before
-  an unlisted link can be requested. It buys discoverability control, not an
-  easier bar.
-- **Custom App** needs an Apple School Manager organisation, which the school
-  does not have.
+- The decision was a **public App Store listing**.
+- The Google OAuth client is **Internal**: the school's Workspace provisions the
+  accounts and Google refuses anyone outside it. Confirmed 2026-11-24.
 
-What public distribution obliges you to do: keep the app usable by any teacher
-with a Google account, keep the privacy policy publicly hosted, and answer the
-App Privacy questions. All three are in place or listed below.
+The app is therefore org-restricted by Google, not by its own code — the
+Settings domain check is only a label. A public listing would be an app nobody
+outside the school can use, which is the most likely rejection here (2.1, and
+4.2's "not useful to a general audience"), and the exact case Apple provides
+unlisted distribution for.
 
-It also removes the "single organisation" objection. This is not a school-only
-tool with a public shopfront: any teacher can connect their own Drive and their
-own AI key, so a public listing is the correct shape for the product.
+**Recommended: Unlisted**, with a normal App Review submission.
+- Apple describes unlisted as being for limited audiences, including employees
+  and specific organisations, so being single-school is the intended use rather
+  than an exception to argue for.
+- File the unlisted request (AppStore/UNLISTED-REQUEST.md) around the review
+  submission, and say so in Review Notes.
+- Custom App is not available: it needs an Apple School Manager organisation.
+
+The alternative is to change the consent screen to **External**, then complete
+Google's restricted-scope verification and annual security assessment. That
+makes the app usable by any teacher and a public listing honest — but it is
+weeks of Google process and it changes what the product is.
+
+Whichever route: the sample class is the reviewer's only way in, because a
+school Google account cannot be handed to them. Internal OAuth also means there
+is **no Google verification and no CASA assessment** to do — do not switch the
+consent screen to External by accident, because that reinstates both.
 
 ## 2. Blocking items only you can clear
 
@@ -85,9 +95,12 @@ Mark Assist account, so Sign in with Apple cannot be an equivalent option — it
 grants no Drive access. That is the argument; put it in Review Notes rather than
 assuming the reviewer applies the exemption unaided.
 
-Do not describe the app as school-restricted. It is not: any Google account
-works, and the domain check is cosmetic. A claim of restriction that the binary
-does not enforce invites exactly the questions you do not want.
+Do not claim the binary enforces the school domain. It does not — the domain
+check is a label. The restriction is real but sits in Google: the OAuth client
+is Internal, so the school's Workspace controls who can authorise it. Say that,
+because it is accurate and it is a second, independent ground for 4.8: an
+internal tool for one organisation is not the third-party-login scenario the
+guideline is aimed at.
 
 ## 9. Guideline 5.1.1(v) (account deletion)
 

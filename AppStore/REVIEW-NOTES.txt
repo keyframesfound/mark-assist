@@ -5,11 +5,13 @@ folder.
 
 HOW TO REVIEW
 
-Mark Assist works with any Google account. Sign in with Google, choose a Drive
-folder, and the app reads the PDFs in it. There is no Mark Assist account and
-nothing to register: the Google account is the Drive account.
+Mark Assist is an internal tool for a single school. Sign-in uses that school's
+Google Workspace account, and the OAuth client is restricted to internal users,
+so an account outside the organisation cannot authorise it. Google enforces
+that, not the app — there is no invitation screen to bypass, and we cannot hand
+over a school account.
 
-If you would rather not sign in to Drive, a self-contained sample is built in:
+A self-contained sample is built in so the app can be reviewed without one:
 
 1. Launch the app. The first screen is an empty library.
 2. Tap "Explore a Sample Class" (under "New Class Folder").
@@ -39,6 +41,10 @@ Drive, downloads the PDFs they select, and writes marked PDFs back into the same
 folder. The app's data lives in Drive, so the Google account is the service
 account rather than a Mark Assist account. Sign in with Apple cannot grant Drive
 access and therefore cannot be offered as an equivalent option.
+
+The app is also an internal tool for one organisation: the OAuth client is
+Internal, so only that organisation's Workspace can authorise it. A login
+service requirement aimed at consumer apps with social sign-in is not this.
 
 ACCOUNTS
 
