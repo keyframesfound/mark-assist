@@ -110,9 +110,24 @@ in Review Notes if asked.
   restrict who can use the app, that is a real code change, not a setting.
 - No automated test drives Apple Pencil input; Pencil paths are verified on
   device. This does not affect review.
-- The UI suite is written for an 11-inch simulator. On a 13-inch device class
-  both testLibraryFlow and testMarkingCanvasFlow fail: some waits are too tight
-  for a cold larger simulator, and the bookmark test drags to absolute points
-  that land off the paper. AppStore/screenshots were captured with a separate
-  harness (UITests/ScreenshotTests.swift) that taps by identifier instead.
-  Worth fixing before a second device size joins CI; it does not affect 1.0.
+- The UI suite is written for an 11-inch simulator and does not pass on a
+  13-inch one. Investigated; the evidence, so nobody repeats the detours:
+  - The shelf is present. A hierarchy dump on 13-inch shows
+    folderCard-S.4 Physics (A) at launch, and the first assertion in
+    testLibraryFlow passes with it.
+  - openClass failed because it used
+    descendants(matching: .any).matching(identifier:), which did not resolve an
+    element that app.buttons["folderCard-..."] finds fine. Switching to the
+    direct subscript is the fix; unverified because of the next point.
+  - The failure that remains happens after the Favorites -> Documents round
+    trip, so the section switch tap can be swallowed mid-transition. Retrying
+    the tap when the shelf does not return is the intended fix.
+  - testMarkingCanvasFlow's bookmark drag started in the paper header, which is
+    not drawable, so it created nothing while the assertion expected a second
+    overlay. Anchoring the drag to the seeded overlay's frame is the fix.
+  - Verification was abandoned because the freshly created 13-inch simulator
+    crashed AccessibilityControlsExtension three times and xcodebuild restarted
+    four times mid-run. Try a different device type, or erase and reboot the
+    device before trusting a red result.
+  None of this affects 1.0. AppStore/screenshots were captured with a separate
+  harness (UITests/ScreenshotTests.swift) that taps by identifier.
