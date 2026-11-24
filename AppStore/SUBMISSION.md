@@ -13,15 +13,24 @@ store level. The @ssc.edu.hk check stops people after download, not before.
 |---|---|---|---|
 | Public App Store | anyone | full review | poor fit — most downloaders cannot use it |
 | Unlisted | link holders only | still reviewed | same app record, not searchable |
-| Custom App (Apple School Manager) | assigned organisations | not reviewed by App Review | best fit for a single school |
+| Custom App (Apple School Manager) | assigned organisations | full review, private listing | best fit for a single school |
 
-**Recommended: Custom App.** It needs an Apple School Manager organisation for
-the school and custom-app distribution enabled on your developer account (a
-request in App Store Connect, not a checkbox). Confirm the current requirements
-in App Store Connect before committing — Apple changes these.
+**No route avoids App Review.** Apple states that each Custom App, and each
+update to it, goes through app review, and that an app must be submitted to App
+Review before unlisted distribution can even be requested. Enterprise (in-house)
+distribution does bypass review, but it is limited to an organisation's own
+employees and is not available for a school's teachers.
 
-**YOU:** which route. Everything below still applies to Unlisted and Public;
-Custom App skips review notes and screenshots.
+**Recommended: Custom App.** Being single-organisation is the point of the route
+rather than an exception to it, so the "not useful to the general public"
+objection does not arise. It needs an Apple School Manager organisation for the
+school and custom-app distribution enabled on your developer account. Confirm
+current requirements in App Store Connect — Apple changes these.
+
+**YOU:** which route. Everything below applies to all three: a reviewed app
+needs the privacy URL, working review access and realistic screenshots whatever
+the listing type. What Custom App removes is the public storefront, not the
+review.
 
 ## 2. Blocking items only you can clear
 
