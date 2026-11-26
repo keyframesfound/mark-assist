@@ -262,6 +262,138 @@ struct ScoreBox: Equatable {
         return boxes
     }
 
+    /// Where the teacher's own crop puts one row on this page.
+    ///
+    /// The crop view lets a teacher draw a question's area once. That
+    /// rectangle is a stronger statement of where the question is than an
+    /// anchor guessed from the end of the answer, so where one exists it
+    /// decides the box, and the whole-paper canvas agrees with the crop the
+    /// teacher drew.
+    struct CropHint: Equatable {
+        /// The crop's slice of this page, in page fractions.
+        var band: CropBand
+        /// Rows sharing a crop are placed together, stacked inside it.
+        var group: UUID
+        /// The row's position inside its crop, in the rubric's own order.
+        var rank: Int
+    }
+
+    /// Every box on one page, preferring the teacher's own crop.
+    ///
+    /// A row the crop view covers is placed beside (and inside) that crop,
+    /// stacked down its band when the crop owns several rows. Rows no crop
+    /// covers keep the automatic placement on the detected anchor. The two
+    /// runs are then nudged apart, so a crop that butts against a neighbouring
+    /// row still yields boxes that never touch.
+    static func placements(
+        for questions: [(questionRef: String, anchorY: Double)],
+        cropHints: [String: CropHint],
+        band: CropBand? = nil,
+        margin: Margin = .right,
+        size: CGSize = ScoreBox.defaultSize,
+        minimumGap: CGFloat = ScoreBox.gap,
+        bottomReserve: CGFloat = 0
+    ) -> [ScoreBox] {
+        guard !questions.isEmpty else { return [] }
+
+        // Insertion order, so the result does not depend on dictionary
+        // iteration: groups appear in the order the caller listed them.
+        var groupOrder: [UUID] = []
+        var groups: [UUID: [(questionRef: String, anchorY: Double, hint: CropHint)]] = [:]
+        var loose: [(questionRef: String, anchorY: Double)] = []
+        for question in questions {
+            guard let hint = cropHints[question.questionRef] else {
+                loose.append(question)
+                continue
+            }
+            if groups[hint.group] == nil { groupOrder.append(hint.group) }
+            groups[hint.group, default: []].append(
+                (question.questionRef, question.anchorY, hint)
+            )
+        }
+
+        var boxes: [ScoreBox] = []
+        for key in groupOrder {
+            guard let members = groups[key] else { continue }
+            // Rubric order, not the guessed anchors: the teacher drew the
+            // area, so its rows run down the page as they were given.
+            let ordered = members.sorted { $0.hint.rank < $1.hint.rank }
+            let cropBand = ordered[0].hint.band
+            let placed = ordered.enumerated().map { index, member in
+                (
+                    questionRef: member.questionRef,
+                    // Spread the rows across the crop, so `placements`
+                    // stacks them inside it rather than around one point.
+                    anchorY: cropBand.top
+                        + cropBand.height * (Double(index) + 0.5) / Double(ordered.count),
+                    band: cropBand
+                )
+            }
+            // One crop band for the whole group: its rows are clamped to it.
+            boxes += Self.placements(
+                for: placed.map { ($0.questionRef, $0.anchorY) },
+                band: cropBand,
+                margin: margin,
+                size: size,
+                minimumGap: minimumGap,
+                bottomReserve: bottomReserve
+            )
+        }
+        if !loose.isEmpty {
+            boxes += Self.placements(
+                for: loose,
+                band: band,
+                margin: margin,
+                size: size,
+                minimumGap: minimumGap,
+                bottomReserve: bottomReserve
+            )
+        }
+        let separated = separated(
+            boxes,
+            topLimit: band.map { CGFloat($0.top) + 0.004 } ?? 0.006,
+            bottomLimit: (band.map { CGFloat($0.bottom) - 0.004 } ?? 0.994) - bottomReserve,
+            gap: max(gap, minimumGap)
+        )
+        // Back to the caller's order: the separation pass sorts by position,
+        // but a page's list reads best in rubric order.
+        let byRef = Dictionary(
+            separated.map { ($0.questionRef, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return questions.compactMap { byRef[$0.questionRef] }
+    }
+
+    /// Pushes boxes from different runs apart without moving them further
+    /// than the page allows. Boxes are ordered by where they landed, then each
+    /// one is lifted to clear its neighbour. If that runs past the page, the
+    /// whole column slides up together, so every gap survives.
+    private static func separated(
+        _ boxes: [ScoreBox],
+        topLimit: CGFloat,
+        bottomLimit: CGFloat,
+        gap: CGFloat
+    ) -> [ScoreBox] {
+        guard boxes.count > 1 else { return boxes }
+        var result = boxes.sorted { $0.rect.minY < $1.rect.minY }
+        for index in 1..<result.count {
+            let floor = result[index - 1].rect.maxY + gap
+            if result[index].rect.minY < floor - 0.0001 {
+                result[index].rect.origin.y = floor
+            }
+        }
+        if let last = result.last, last.rect.maxY > bottomLimit {
+            let overflow = last.rect.maxY - bottomLimit
+            let shift = min(overflow, max(result[0].rect.minY - topLimit, 0))
+            if shift > 0 {
+                for index in result.indices {
+                    result[index].rect.origin.y -= shift
+                }
+            }
+        }
+        return result
+    }
+
     /// The box a mark whose ink is centred on `center` belongs to.
     ///
     /// Two boxes are often closer than a hurried digit is tall, so the

@@ -654,4 +654,92 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertEqual(assignment.crops.first?.segments.count, 2)
         XCTAssertEqual(assignment.crops.first?.questionRefs, ["1(b)"])
     }
+
+    // MARK: The teacher's own crop
+
+    func testARowTheTeacherFramedIsBoxedInsideThatCropNotBesideTheGuessedAnswer() {
+        // The answer's guessed end is at 0.9; the teacher's crop is at
+        // 0.2…0.5. The drawn area wins — that is the whole point of the crop
+        // view, and the whole-paper canvas has to agree with it.
+        let crop = ScoreBox.CropHint(
+            band: CropBand(top: 0.2, bottom: 0.5),
+            group: UUID(),
+            rank: 0
+        )
+        let boxes = ScoreBox.placements(
+            for: [("1(a)", 0.9)],
+            cropHints: ["1(a)": crop]
+        )
+
+        let box = try! XCTUnwrap(boxes.first)
+        XCTAssertGreaterThanOrEqual(box.rect.minY, 0.2)
+        XCTAssertLessThanOrEqual(box.rect.maxY, 0.5)
+        XCTAssertEqual(box.rect.midY, 0.35, accuracy: 0.02)
+    }
+
+    func testRowsSharingOneCropStackDownItWithoutTouching() {
+        let group = UUID()
+        let band = CropBand(top: 0.2, bottom: 0.5)
+        let hints = [
+            "1(b)(i)": ScoreBox.CropHint(band: band, group: group, rank: 0),
+            "1(b)(ii)": ScoreBox.CropHint(band: band, group: group, rank: 1),
+            "1(b)(iii)": ScoreBox.CropHint(band: band, group: group, rank: 2),
+        ]
+        // Anchors deliberately out of order: inside a crop the rubric's order
+        // decides, not whatever the recogniser guessed.
+        let boxes = ScoreBox.placements(
+            for: [("1(b)(i)", 0.48), ("1(b)(ii)", 0.21), ("1(b)(iii)", 0.30)],
+            cropHints: hints
+        )
+        XCTAssertEqual(boxes.count, 3)
+
+        let byRef = Dictionary(uniqueKeysWithValues: boxes.map { ($0.questionRef, $0) })
+        let first = try! XCTUnwrap(byRef["1(b)(i)"])
+        let second = try! XCTUnwrap(byRef["1(b)(ii)"])
+        let third = try! XCTUnwrap(byRef["1(b)(iii)"])
+
+        XCTAssertLessThan(first.rect.maxY, second.rect.minY)
+        XCTAssertLessThan(second.rect.maxY, third.rect.minY)
+        for box in boxes {
+            XCTAssertGreaterThanOrEqual(box.rect.minY, 0.2)
+            XCTAssertLessThanOrEqual(box.rect.maxY, 0.5)
+        }
+    }
+
+    func testAnUnframedRowKeepsItsOldPlacement() {
+        let band = CropBand(top: 0.2, bottom: 0.5)
+        let hints = [
+            "1(a)": ScoreBox.CropHint(band: band, group: UUID(), rank: 0)
+        ]
+        let withHint = ScoreBox.placements(
+            for: [("1(a)", 0.8), ("2(a)", 0.62)],
+            cropHints: hints
+        )
+        let legacy = ScoreBox.placements(for: [("1(a)", 0.8), ("2(a)", 0.62)])
+        let framed = try! XCTUnwrap(withHint.first { $0.questionRef == "1(a)" })
+        XCTAssertGreaterThanOrEqual(framed.rect.minY, 0.2)
+
+        // With no crop at all the placement is byte-for-byte the old one, so
+        // an assignment that never used the crop view cannot shift.
+        let none = ScoreBox.placements(for: [("1(a)", 0.8), ("2(a)", 0.62)], cropHints: [:])
+        XCTAssertEqual(none.map(\.rect), legacy.map(\.rect))
+        XCTAssertEqual(none.map(\.questionRef), legacy.map(\.questionRef))
+        XCTAssertEqual(withHint.count, 2)
+    }
+
+    func testACropButtingAgainstAFreeRowStillLeavesAGap() {
+        // A short crop ending at 0.30 and a free row guessed at 0.31: two
+        // separate runs must not produce two overlapping squares.
+        let band = CropBand(top: 0.2, bottom: 0.30)
+        let boxes = ScoreBox.placements(
+            for: [("1(a)", 0.31), ("2(a)", 0.5)],
+            cropHints: ["1(a)": ScoreBox.CropHint(band: band, group: UUID(), rank: 0)]
+        )
+        let sorted = boxes.sorted { $0.rect.minY < $1.rect.minY }
+        XCTAssertEqual(sorted.count, 2)
+        XCTAssertGreaterThanOrEqual(
+            sorted[1].rect.minY - sorted[0].rect.maxY,
+            ScoreBox.gap - 0.0001
+        )
+    }
 }
