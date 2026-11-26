@@ -65,6 +65,7 @@ struct ProfileListView: View {
         }
         .navigationTitle("Marking Profiles")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) { SidebarRevealButton() }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     createProfile()

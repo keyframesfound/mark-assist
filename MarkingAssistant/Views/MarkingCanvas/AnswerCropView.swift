@@ -16,6 +16,8 @@ struct AnswerCropView: View {
     let results: [QuestionResult]
     /// This page's OCR lines — they decide which margin is clear.
     let pageBlocks: [OCRTextBlock]
+    /// The AI's one-line note beside each score box. Display only.
+    var showsMarkLabels: Bool = true
     /// False until the section's OCR has landed. The box geometry is derived
     /// from `pageBlocks`, so a field mounted before then would move out from
     /// under the Pencil mid-stroke.
@@ -162,6 +164,24 @@ struct AnswerCropView: View {
         func box(for result: QuestionResult) -> ScoreBox? {
             scoreBoxes.first { $0.questionRef == result.questionRef }
         }
+        // The notes are fixed to the same page space as the boxes, then
+        // slid up with the band's offset below.
+        let labelTexts = Dictionary(
+            results.compactMap { result -> (String, String)? in
+                let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : (result.questionRef, text)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let labels: [String: MarkLabelLayout.Placement] = showsMarkLabels && !labelTexts.isEmpty
+            ? MarkLabelLayout.placements(
+                pageAspect: pageAspect,
+                boxes: scoreBoxes,
+                texts: labelTexts,
+                ocrBlocks: pageBlocks,
+                pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks)
+            )
+            : [:]
 
         return ZStack(alignment: .topLeading) {
             CropImageView(page: page, band: band, width: width)
@@ -242,6 +262,18 @@ struct AnswerCropView: View {
                         )
                     }
                 }
+            }
+
+            // The AI's note beside each box, above the crop and under the
+            // highlights. The band's offset puts it on the same page
+            // coordinates the score boxes use.
+            if !labels.isEmpty {
+                MarkLabelOverlay(
+                    labels: labels,
+                    pageWidth: width,
+                    pageHeight: pageHeight,
+                    pageOffsetY: -CGFloat(band.top) * pageHeight
+                )
             }
 
             // Draw the highlight before the existing ones so a drag starting

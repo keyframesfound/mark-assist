@@ -1,11 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// AI provider key, Google Drive sign-in, and local storage overview.
+/// AI provider choice, Google Drive sign-in, and local storage overview.
 ///
 /// The key is the teacher's own: nothing is baked into the app, and the sheet
 /// is reachable from here and from the root when marking is attempted without
-/// one.
+/// one. Key and consent rows always describe the provider selected above them.
 struct SettingsView: View {
     @State private var storageSize: String = "…"
     @State private var isSigningIn = false
@@ -23,6 +23,12 @@ struct SettingsView: View {
     /// One sheet for all three legal documents — a bool each would let two
     /// present at once.
     @State private var legalSheet: LegalSheet?
+
+    /// Mirrors AIProviderSettings for the same reason: it is a namespace, not
+    /// an observable object, and every row below must agree with the picker.
+    @State private var activeProvider = AIProviderSettings.activeProvider
+    @State private var modelText = AIProviderSettings.resolvedModel
+    @State private var baseURLText = AIProviderSettings.resolvedBaseURL
 
     private enum KeyTest {
         case success(String)
@@ -71,17 +77,27 @@ struct SettingsView: View {
             legalSection
         }
         .navigationTitle("Settings")
+        .toolbar {
+            // The sidebar panel carries its own collapse control, so this is
+            // the only way back once it is hidden. The helper hides itself
+            // while the sidebar is visible.
+            ToolbarItem(placement: .topBarLeading) { SidebarRevealButton() }
+        }
         .fullScreenCover(isPresented: $showScribbleSetup) {
             AppTutorialView()
         }
         .sheet(isPresented: $showKeySheet) {
-            AIKeySheet(onSaved: { maskedKey = AIKeyStore.maskedKey })
+            AIKeySheet(provider: activeProvider, onSaved: {
+                maskedKey = AIKeyStore.maskedKey(for: activeProvider)
+            })
         }
         .sheet(isPresented: $showConsentSheet) {
             AIConsentSheet()
         }
         .onChange(of: showConsentSheet) { _, presented in
-            if !presented { consentGranted = AIConsent.isGranted }
+            if !presented {
+                consentGranted = AIConsent.isGranted(for: activeProvider)
+            }
         }
         // Its own NavigationStack: Settings is hosted inside the split view's
         // detail column today, but this must not depend on that.
@@ -95,7 +111,7 @@ struct SettingsView: View {
                     }
             }
         }
-        .onAppear { maskedKey = AIKeyStore.maskedKey }
+        .onAppear { refreshProviderState() }
         .drivePrompt(
             isPresented: Binding(
                 get: { signInError != nil },
@@ -119,15 +135,74 @@ struct SettingsView: View {
 
     @ObservedObject private var auth = AuthService.shared
 
+    // MARK: AI provider
+
+    /// A key saved with a model that later left the curated list must still
+    /// be selectable, or the picker shows no selection and the teacher cannot
+    /// see — let alone change — what marking is using.
+    private var modelOptions: [String] {
+        let base = AIProviderCatalog.models(for: activeProvider)
+        let current = AIProviderSettings.model(for: activeProvider)
+        return current.isEmpty || base.contains(current) ? base : base + [current]
+    }
+
     private var aiSection: some View {
         Section {
             HStack(spacing: 12) {
                 SettingsIcon(system: "cpu", tint: MAColor.primary)
-                Text("Model")
+                Text("Provider")
                 Spacer()
-                Text(SchoolAIProvider.modelName)
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
+                Picker("Provider", selection: providerBinding) {
+                    ForEach(AIProviderID.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+
+            if activeProvider == .custom {
+                HStack(spacing: 12) {
+                    SettingsIcon(system: "character.cursor.ibeam", tint: MAColor.primary)
+                    Text("Model")
+                    Spacer()
+                    TextField("Model name", text: modelBinding)
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                }
+
+                HStack(spacing: 12) {
+                    SettingsIcon(system: "link", tint: MAColor.primary)
+                    Text("Base URL")
+                    Spacer()
+                    TextField("https://…", text: baseURLBinding)
+                        .multilineTextAlignment(.trailing)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                }
+
+                if !baseURLIsValid {
+                    Label("Enter a full https:// address.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(MAColor.error)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    SettingsIcon(system: "cpu", tint: MAColor.primary)
+                    Text("Model")
+                    Spacer()
+                    Picker("Model", selection: modelBinding) {
+                        ForEach(modelOptions, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                }
             }
 
             HStack(spacing: 12) {
@@ -139,7 +214,7 @@ struct SettingsView: View {
                     .foregroundStyle(maskedKey == nil ? MAColor.error : .secondary)
                 if maskedKey != nil {
                     Button("Remove", role: .destructive) {
-                        AIKeyStore.clear()
+                        AIKeyStore.clear(for: activeProvider)
                         maskedKey = nil
                         keyTest = nil
                     }
@@ -159,7 +234,7 @@ struct SettingsView: View {
                     tint: consentGranted ? MAColor.primary : MAColor.error
                 )
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Send papers to DeepSeek")
+                    Text("Send papers to \(activeProvider.displayName)")
                         .font(.maBodyMD)
                     Text(consentGranted ? "Agreed — marking may send pages" : "Off — nothing is sent")
                         .font(.maCaption)
@@ -168,7 +243,7 @@ struct SettingsView: View {
                 Spacer()
                 Button(consentGranted ? "Turn Off" : "Review") {
                     if consentGranted {
-                        AIConsent.revoke()
+                        AIConsent.revoke(for: activeProvider)
                         consentGranted = false
                     } else {
                         showConsentSheet = true
@@ -187,7 +262,7 @@ struct SettingsView: View {
                         if isTestingKey { ProgressView() }
                     }
                 }
-                .disabled(isTestingKey)
+                .disabled(isTestingKey || !modelIsUsable || !baseURLIsValid)
 
                 switch keyTest {
                 case .success(let message):
@@ -205,23 +280,85 @@ struct SettingsView: View {
         } header: {
             Text("AI Provider")
         } footer: {
-            Text("Marking runs on DeepSeek using your own API key. The key is stored in this iPad's Keychain and sent only to api.deepseek.com.")
+            Text("Marking runs on \(activeProvider.displayName) using your own API key. The key is stored in this iPad's Keychain and sent only to \(providerHost).")
         }
+    }
+
+    private var providerHost: String {
+        AIProviderCatalog.apiHost(for: activeProvider)
+    }
+
+    private var modelIsUsable: Bool {
+        !modelText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var baseURLIsValid: Bool {
+        activeProvider != .custom || AIProviderSettings.isAcceptableBaseURL(baseURLText)
+    }
+
+    private var providerBinding: Binding<AIProviderID> {
+        Binding(
+            get: { activeProvider },
+            set: { selectProvider($0) }
+        )
+    }
+
+    private var modelBinding: Binding<String> {
+        Binding(
+            get: { modelText },
+            set: { value in
+                modelText = value
+                AIProviderSettings.setModel(value, for: activeProvider)
+            }
+        )
+    }
+
+    private var baseURLBinding: Binding<String> {
+        Binding(
+            get: { baseURLText },
+            set: { value in
+                baseURLText = value
+                AIProviderSettings.setBaseURL(value, for: activeProvider)
+            }
+        )
+    }
+
+    private func selectProvider(_ provider: AIProviderID) {
+        guard provider != activeProvider else { return }
+        AIProviderSettings.activeProvider = provider
+        // The old provider's key and consent stay exactly where they are; the
+        // rows simply stop showing them.
+        keyTest = nil
+        refreshProviderState()
+    }
+
+    private func refreshProviderState() {
+        activeProvider = AIProviderSettings.activeProvider
+        modelText = AIProviderSettings.model(for: activeProvider)
+        baseURLText = AIProviderSettings.baseURL(for: activeProvider)
+        maskedKey = AIKeyStore.maskedKey(for: activeProvider)
+        consentGranted = AIConsent.isGranted(for: activeProvider)
     }
 
     /// GET /models costs no tokens and answers the only question that matters:
     /// is this key accepted?
     private func testKey() {
-        guard let key = AIKeyStore.key, !isTestingKey else { return }
+        guard let key = AIKeyStore.key(for: activeProvider), !isTestingKey else { return }
+        let provider = activeProvider
         isTestingKey = true
         keyTest = nil
         Task {
             defer { isTestingKey = false }
             do {
-                try await AIKeyValidator.verify(key)
-                keyTest = .success("Connected — DeepSeek accepted this key.")
+                let message = try await AIKeyValidator.verify(
+                    key: key,
+                    for: provider,
+                    baseURL: AIProviderSettings.baseURL(for: provider),
+                    model: AIProviderSettings.model(for: provider)
+                )
+                keyTest = .success(message)
             } catch {
-                keyTest = .failure(error.localizedDescription)
+                keyTest = .failure("\(provider.displayName): \(error.localizedDescription)")
             }
         }
     }
@@ -388,11 +525,14 @@ private struct SettingsIcon: View {
     }
 }
 
-/// Adds or replaces the teacher's DeepSeek credential.
+/// Adds or replaces the selected provider's credential.
 ///
 /// Presented from Settings, and from the root when a marking run is attempted
-/// with none — so the fix is one tap from wherever the run was started.
+/// with none — so the fix is one tap from wherever the run was started. The
+/// provider is captured when the sheet opens; saving never touches another
+/// provider's Keychain item.
 struct AIKeySheet: View {
+    var provider: AIProviderID = AIProviderSettings.activeProvider
     var onSaved: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -400,19 +540,23 @@ struct AIKeySheet: View {
     @State private var errorMessage: String?
     @State private var isSaving = false
 
+    private var descriptor: AIProviderDescriptor {
+        AIProviderCatalog.descriptor(for: provider)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField("sk-…", text: $key)
+                    SecureField(descriptor.keyPlaceholder, text: $key)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.password)
                         .font(.body.monospaced())
                 } header: {
-                    Text("DeepSeek API Key")
+                    Text("\(provider.displayName) API Key")
                 } footer: {
-                    Text("Create a key in the DeepSeek platform, then paste it here. It is saved in this iPad's Keychain and used only for marking requests.")
+                    Text("Paste the key for \(provider.displayName). It is saved in this iPad's Keychain and used only for marking requests.")
                 }
 
                 if let errorMessage {
@@ -435,8 +579,13 @@ struct AIKeySheet: View {
                     }
                     .disabled(isSaving || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Link(destination: SchoolAIProvider.keySignupURL) {
-                        Label("Get a key at platform.deepseek.com", systemImage: "arrow.up.right.square")
+                    if let signupURL = descriptor.signupURL {
+                        Link(destination: signupURL) {
+                            Label(
+                                "Get a key at \(descriptor.signupLabel ?? provider.displayName)",
+                                systemImage: "arrow.up.right.square"
+                            )
+                        }
                     }
                 }
             }
@@ -457,7 +606,7 @@ struct AIKeySheet: View {
         let candidate = key.trimmingCharacters(in: .whitespacesAndNewlines)
 
         do {
-            try AIKeyStore.save(candidate)
+            try AIKeyStore.save(candidate, for: provider)
         } catch {
             isSaving = false
             errorMessage = error.localizedDescription
@@ -468,16 +617,21 @@ struct AIKeySheet: View {
         Task {
             defer { isSaving = false }
             do {
-                try await AIKeyValidator.verify(candidate)
+                try await AIKeyValidator.verify(
+                    key: candidate,
+                    for: provider,
+                    baseURL: AIProviderSettings.baseURL(for: provider),
+                    model: AIProviderSettings.model(for: provider)
+                )
             } catch let error as URLError {
                 // Saved, but unverified. Keep the sheet up so the message can
                 // be read; the next marking run will surface a bad key as a
                 // plain 401 instead of a silent failure.
-                errorMessage = "Saved. DeepSeek could not be reached to confirm it (\(error.localizedDescription))."
+                errorMessage = "Saved. \(provider.displayName) could not be reached to confirm it (\(error.localizedDescription))."
                 onSaved?()
                 return
             } catch {
-                errorMessage = "Saved, but DeepSeek rejected it: \(error.localizedDescription)"
+                errorMessage = "Saved, but \(provider.displayName) rejected it: \(error.localizedDescription)"
                 onSaved?()
                 return
             }

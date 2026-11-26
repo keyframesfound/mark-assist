@@ -6,6 +6,24 @@ import SwiftUI
 struct AIConsentSheet: View {
     @Environment(\.dismiss) private var dismiss
 
+    /// Captured at init so the copy and the grant describe the same provider
+    /// even if Settings changes behind the sheet. A computed property would
+    /// re-read the active provider on every body pass.
+    private let provider: AIProviderID
+
+    init() {
+        provider = AIProviderSettings.activeProvider
+    }
+
+    private var destination: String {
+        let host = AIProviderCatalog.apiHost(for: provider)
+        switch provider {
+        case .deepseek: return "DeepSeek's API at \(host)."
+        case .gemini: return "Google Gemini's API at \(host)."
+        case .custom: return "The endpoint you configured at \(host)."
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -27,7 +45,7 @@ struct AIConsentSheet: View {
                         disclosure(
                             "Where it goes",
                             [
-                                "DeepSeek's API at api.deepseek.com.",
+                                destination,
                                 "The request is authorised by the API key you entered in Settings.",
                             ]
                         )
@@ -59,7 +77,7 @@ struct AIConsentSheet: View {
 
                 VStack(spacing: 10) {
                     Button {
-                        AIConsent.grant()
+                        AIConsent.grant(for: provider)
                         MarkingQueueMonitor.shared.clearPrompt()
                         dismiss()
                     } label: {

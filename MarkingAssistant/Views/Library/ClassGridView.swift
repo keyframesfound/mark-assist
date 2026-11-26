@@ -49,6 +49,7 @@ struct ClassGridView: View {
         }
         .navigationTitle(folder.name)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) { SidebarRevealButton() }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     newAssignmentPresented = true

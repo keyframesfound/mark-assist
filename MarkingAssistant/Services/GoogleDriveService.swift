@@ -580,6 +580,15 @@ final class GoogleDriveService {
         )
     }
 
+    /// Removes a named file from a folder when the thing it represents stops
+    /// existing — the last bookmark of an assignment, for example. A file that
+    /// is already gone is success, so the caller can be idempotent.
+    @MainActor
+    func trashFile(named name: String, in folderID: String) async throws {
+        guard let id = try await fileID(named: name, in: folderID) else { return }
+        try await trash(fileID: id)
+    }
+
     /// The `Marked/` folder inside the work folder, made once and then reused.
     ///
     /// Resolving by listing matters: the created id was never persisted

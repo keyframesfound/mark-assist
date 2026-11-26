@@ -69,6 +69,32 @@ final class LibraryShellModel: ObservableObject {
     }
 }
 
+/// The way back to the menu once it has been collapsed.
+///
+/// The panel carries its own collapse control, so that control leaves with
+/// the panel. Every destination that can be on screen while the panel is
+/// hidden needs a leading toolbar item of its own — Settings included, or the
+/// teacher is stranded with no navigation at all. Screens add one line:
+///
+///     ToolbarItem(placement: .topBarLeading) { SidebarRevealButton() }
+struct SidebarRevealButton: View {
+    @EnvironmentObject private var shell: LibraryShellModel
+
+    var body: some View {
+        if !shell.sidebarVisible {
+            Button {
+                withAnimation(MASpring.resolved(.default, reduceMotion: false)) {
+                    shell.sidebarVisible = true
+                }
+            } label: {
+                Image(systemName: "sidebar.left")
+            }
+            .accessibilityLabel("Show Sidebar")
+            .accessibilityIdentifier("showSidebar")
+        }
+    }
+}
+
 /// The library shell, Goodnotes-style: the menu is a **floating rounded
 /// panel** set into page gutters — not a flush edge strip. Navigation rows
 /// carry a full-width neutral selected pill (the icon keeps the color), the

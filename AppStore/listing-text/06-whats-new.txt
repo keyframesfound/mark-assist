@@ -1,1 +1,7 @@
-First release.
+Choose your AI provider. Settings now offers DeepSeek, Google Gemini, or a custom OpenAI-compatible endpoint, with a model picker and a separate API key for each.
+
+Bookmarks get their own screen. Every flagged area appears as a crop, grouped by student; tap one to open that page. All of an assignment's bookmarks are also exported as one PDF into the Marked folder in Drive.
+
+Short AI notes on the paper. A few words beside each score box explain the proposed mark, faint enough to read through. Show or hide them from the toolbar.
+
+The sidebar can now be reopened from Settings, an assignment, a class, and Marking Profiles.

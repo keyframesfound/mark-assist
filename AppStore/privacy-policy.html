@@ -41,12 +41,12 @@
 </ul>
 <h2>Where that data goes</h2>
 <ul>
-<li>Student papers, the page images rendered from them, the text recognised on those pages, the student name, and the marking criteria and profile notes needed to apply your scheme are sent to DeepSeek&#x27;s API at api.deepseek.com when you start a marking run. That request is authorised by an API key you supply and which is stored in this iPad&#x27;s Keychain. DeepSeek processes the request and returns proposed marks and feedback.</li>
+<li>Student papers, the page images rendered from them, the text recognised on those pages, the student name, and the marking criteria and profile notes needed to apply your scheme are sent to the AI provider you choose in Settings when you start a marking run. That is one of: DeepSeek (api.deepseek.com), Google Gemini (generativelanguage.googleapis.com), or a custom OpenAI-compatible endpoint you enter yourself. The request is authorised by an API key you supply and which is stored in this iPad&#x27;s Keychain. The provider processes the request and returns proposed marks and feedback. If you configure a custom endpoint, that service is operated by whoever you point the app at — usually you or your school — and its handling of the data is governed by them, not by the publisher of this app.</li>
 <li>Your papers and the marked PDFs the app produces are read from and written to your own Google Drive, in the folder you connect and in a Marked folder inside it.</li>
 <li>Nothing is sent to the publisher of this app. There is no analytics service, no advertising network, no crash-reporting service and no tracking of any kind in the app.</li>
 </ul>
 <h2>Why the app processes it</h2>
-<p>The app processes this data to do the job you asked for: read a paper, propose marks against your marking scheme, and write the marked paper back to your Drive. Sending pages to the AI service happens only after you agree to it in the app, and only while a marking run is active. You can withdraw that agreement at any time by removing your API key in Settings, which stops all AI requests.</p>
+<p>The app processes this data to do the job you asked for: read a paper, propose marks against your marking scheme, and write the marked paper back to your Drive. Sending pages to the AI service happens only after you agree to it in the app for that provider, and only while a marking run is active. You can withdraw that agreement at any time by removing the API key for that provider in Settings or by choosing a different provider, which stops requests to the first one.</p>
 <h2>What the app does not collect</h2>
 <ul>
 <li>It does not collect your location.</li>
@@ -59,11 +59,11 @@
 <h2>Student data and schools</h2>
 <p>Mark Assist is a tool for teachers, not for students. Student work is added by the teacher, and the teacher and their school remain responsible for having the right to process it and for complying with their own jurisdiction&#x27;s rules on student and personal data. The app does not create student accounts and does not let students sign in.</p>
 <h2>Security</h2>
-<p>Your Google sign-in is held in the iOS Keychain. Your DeepSeek API key is stored in the iOS Keychain with an accessibility class that keeps it on this device and out of backups. Network requests use HTTPS. The app does not implement its own encryption and relies on the operating system&#x27;s protections.</p>
+<p>Your Google sign-in is held in the iOS Keychain. Each AI provider&#x27;s API key is stored in the iOS Keychain with an accessibility class that keeps it on this device and out of backups. Network requests use HTTPS. The app does not implement its own encryption and relies on the operating system&#x27;s protections.</p>
 <h2>Your choices</h2>
 <ul>
 <li>You can sign out of Google at any time in Settings, which removes the stored sign-in from this iPad.</li>
-<li>You can remove your DeepSeek API key in Settings, which stops all AI marking requests.</li>
+<li>You can remove an AI provider&#x27;s API key in Settings, which stops marking requests to that provider, and you can switch providers at any time.</li>
 <li>You can revoke the app&#x27;s access to your Google account at myaccount.google.com.</li>
 <li>You can delete classes and assignments in the app, which removes their local files.</li>
 </ul>

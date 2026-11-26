@@ -1,6 +1,6 @@
 import Foundation
 
-/// DeepSeek-backed question-area detection, cached per page.
+/// Vision-backed question-area detection, cached per page.
 ///
 /// The on-device OCR could only infer a crop from the printed question number.
 /// A vision pass sees the actual layout — where the question ends and where
@@ -18,7 +18,8 @@ actor PageRegionStore {
         dictionary(from: cache[pageID], refs: refs)
     }
 
-    /// Regions for a page, loading from disk or asking DeepSeek when needed.
+    /// Regions for a page, loading from disk or asking the active provider
+    /// when needed.
     /// Never throws: a failed detection simply leaves the caller on the OCR
     /// fallback.
     func regions(
@@ -69,7 +70,9 @@ actor PageRegionStore {
         )
 
         let task = Task<QuestionRegionSet?, Never> {
-            let provider = OpenAICompatibleProvider(config: .current())
+            // The factory is the single switch for provider choice; this
+            // path must not construct one adapter directly.
+            let provider = MarkingProviderFactory.make()
             return try? await provider.detectQuestionRegions(
                 page: payload,
                 pageIndex: pageIndex,

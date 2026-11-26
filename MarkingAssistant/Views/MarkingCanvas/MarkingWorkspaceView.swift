@@ -261,6 +261,7 @@ struct MarkingWorkspaceView: View {
                 // the detail screen's bookmark rows see it.
                 try? modelContext.save()
                 NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
+                BookmarkPDFSyncService.shared.schedule(for: assignment)
             }
         ) { bookmark in
             BookmarkNoteSheet(bookmark: bookmark)
@@ -291,6 +292,7 @@ struct MarkingWorkspaceView: View {
             // Anything still coalesced must land before the paper closes.
             flushPendingRefreshes()
             MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
+            BookmarkPDFSyncService.shared.flush(for: assignment)
         }
     }
 
@@ -689,6 +691,8 @@ struct MarkingWorkspaceView: View {
                 pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
                 feedIndex: feedIndex,
                 feedZoom: $feedZoom,
+                showsMarkLabels: assignment.showsMarkLabels,
+                onToggleMarkLabels: toggleMarkLabels,
                 availableWidth: available,
                 onGotoPage: { index in
                     if feedsQuestions {
@@ -701,6 +705,14 @@ struct MarkingWorkspaceView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 6)
+    }
+
+    /// The paper-level display switch. Persisted immediately so it belongs to
+    /// this assignment rather than this session — a teacher who marks without
+    /// the AI's notes does not want them back on the next paper.
+    private func toggleMarkLabels() {
+        assignment.showsMarkLabels.toggle()
+        try? modelContext.save()
     }
 
     // MARK: Bookmarks
@@ -724,6 +736,7 @@ struct MarkingWorkspaceView: View {
         // runloop idles — persist now.
         try? modelContext.save()
         NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
+        BookmarkPDFSyncService.shared.schedule(for: assignment)
         MAHaptic.fire(.light)
         // The highlight is down — ask for its note immediately.
         noteBookmark = bookmark
@@ -734,6 +747,7 @@ struct MarkingWorkspaceView: View {
         bookmarkEpoch += 1
         try? modelContext.save()
         NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
+        BookmarkPDFSyncService.shared.schedule(for: assignment)
     }
 
     /// Moving a highlight binds straight into the model while the finger is
@@ -742,6 +756,7 @@ struct MarkingWorkspaceView: View {
         _ = bookmark
         try? modelContext.save()
         NotificationCenter.default.post(name: .bookmarkStoreChanged, object: nil)
+        BookmarkPDFSyncService.shared.schedule(for: assignment)
     }
 
     private func jumpToFeedIndex(_ index: Int) {
@@ -1011,6 +1026,8 @@ private struct WorkspaceRail: View {
     /// pager while the question feed is on screen.
     let feedIndex: Int
     @Binding var feedZoom: CGFloat
+    let showsMarkLabels: Bool
+    let onToggleMarkLabels: () -> Void
     let availableWidth: CGFloat
     let onGotoPage: (Int) -> Void
 
@@ -1026,6 +1043,8 @@ private struct WorkspaceRail: View {
             // Highlights work in both modes now: in the feed, a highlight is
             // drawn on the student's page under the crop it was drawn in.
             bookmarksEnabled: true,
+            showsMarkLabels: showsMarkLabels,
+            onToggleMarkLabels: onToggleMarkLabels,
             showsNavigation: true,
             // The rail may only use the width the drawer leaves it.
             availableWidth: availableWidth

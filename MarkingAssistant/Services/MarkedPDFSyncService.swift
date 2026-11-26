@@ -134,7 +134,8 @@ final class MarkedPDFSyncService {
         pendingCSV[assignment.id] = nil
     }
 
-    /// Re-uploads every marked paper and the scores CSV into `Marked/`,
+    /// Re-uploads every marked paper, the scores CSV, and the bookmarks PDF
+    /// (when the assignment has bookmarks) into `Marked/`,
     /// whether or not Drive still has them, so a folder emptied — or deleted
     /// outright — in Drive fills back up on the next refresh tap.
     ///
@@ -161,7 +162,10 @@ final class MarkedPDFSyncService {
         let folderID = try await GoogleDriveService.shared.markedFolder(for: assignment)
 
         let papers = assignment.submissions.filter { isSyncable($0, assignment) }
-        let total = papers.count + 1 // the scores CSV counts as one step
+        // The bookmarks PDF is a sibling of the scores CSV: one file for the
+        // whole assignment, uploaded only when there is something in it.
+        let hasBookmarks = assignment.submissions.contains { !$0.bookmarks.isEmpty }
+        let total = papers.count + 1 + (hasBookmarks ? 1 : 0) // CSV + optional bookmarks PDF
         var done = 0
         var uploaded = 0
         var failed = 0
@@ -181,6 +185,31 @@ final class MarkedPDFSyncService {
         }
         done += 1
         progress?(done, total)
+
+        // After the CSV, so the restore's file order still puts the scores
+        // table first. A bookmark PDF is never counted as an uploaded paper —
+        // it is not one — but a failure is real and counts as failed.
+        if hasBookmarks {
+            if let data = await BookmarkPDFExporter.export(for: assignment) {
+                do {
+                    try await GoogleDriveService.shared.uploadReplacing(
+                        named: BookmarkPDFExporter.fileName(for: assignment),
+                        data: data,
+                        mimeType: "application/pdf",
+                        in: folderID
+                    )
+                    NSLog("DRIVE-SYNC restored bookmarks PDF")
+                } catch {
+                    NSLog("DRIVE-SYNC restore bookmarks PDF failed: %@", String(describing: error))
+                    failed += 1
+                }
+            } else {
+                NSLog("DRIVE-SYNC restore bookmarks PDF produced no data")
+                failed += 1
+            }
+            done += 1
+            progress?(done, total)
+        }
 
         for submission in papers {
             // A debounce that survived the cancel, or a paper the teacher just

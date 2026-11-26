@@ -185,17 +185,20 @@ final class MarkingProviderPolicyTests: XCTestCase {
     /// The credential has to survive a relaunch and never be readable back as
     /// plain text in the UI.
     func testAPIKeyRoundTripsThroughTheKeychain() throws {
-        let original = AIKeyStore.key
+        let originalProvider = AIProviderSettings.activeProvider
+        let original = AIKeyStore.key(for: .deepseek)
         defer {
-            if let original { try? AIKeyStore.save(original) } else { AIKeyStore.clear() }
+            AIProviderSettings.activeProvider = originalProvider
+            if let original { try? AIKeyStore.save(original, for: .deepseek) } else { AIKeyStore.clear(for: .deepseek) }
         }
+        AIProviderSettings.activeProvider = .deepseek
 
-        AIKeyStore.clear()
+        AIKeyStore.clear(for: .deepseek)
         XCTAssertNil(AIKeyStore.key)
         XCTAssertFalse(AIKeyStore.hasKey)
         XCTAssertFalse(AIProviderConfig.current().isConfigured)
 
-        try AIKeyStore.save("  sk-test-0123456789abcdef  ")
+        try AIKeyStore.save("  sk-test-0123456789abcdef  ", for: .deepseek)
 
         XCTAssertEqual(AIKeyStore.key, "sk-test-0123456789abcdef", "Pasted whitespace is not part of the key")
         XCTAssertTrue(AIKeyStore.hasKey)
@@ -203,13 +206,17 @@ final class MarkingProviderPolicyTests: XCTestCase {
         XCTAssertEqual(AIKeyStore.maskedKey, "sk-…cdef")
         XCTAssertFalse(AIKeyStore.maskedKey?.contains("0123456789ab") == true, "Only the last four characters are shown")
 
-        AIKeyStore.clear()
+        AIKeyStore.clear(for: .deepseek)
         XCTAssertNil(AIKeyStore.key)
     }
 
     /// A paste with the wrong shape is rejected at the point of entry instead
     /// of becoming a 401 in the middle of marking a class.
     func testAPIKeyRejectsValuesThatAreNotDeepSeekKeys() {
+        let originalProvider = AIProviderSettings.activeProvider
+        defer { AIProviderSettings.activeProvider = originalProvider }
+        AIProviderSettings.activeProvider = .deepseek
+
         XCTAssertThrowsError(try AIKeyStore.save(""))
         XCTAssertThrowsError(try AIKeyStore.save("   "))
         XCTAssertThrowsError(try AIKeyStore.save("sk-short"))

@@ -66,6 +66,7 @@ struct PageCompositeView: View {
             // scans of `pageResults`. Same boxes, same first-match semantics.
             let boxes = scoreBoxes()
             let marginForPage = margin
+            let labels = markLabels(boxes: boxes)
             let resultsByRef = Dictionary(
                 pageResults.map { ($0.questionRef, $0) },
                 uniquingKeysWith: { first, _ in first }
@@ -231,6 +232,17 @@ struct PageCompositeView: View {
                     .allowsHitTesting(false)
                 }
 
+                // The AI's note beside each box, above the paper and under the
+                // highlights. Dropped rather than allowed to overlap print,
+                // ink-guides or the page edge.
+                if !labels.isEmpty {
+                    MarkLabelOverlay(
+                        labels: labels,
+                        pageWidth: width,
+                        pageHeight: height
+                    )
+                }
+
                 // Capture sits UNDER the existing highlights: a Pencil drag
                 // that starts on one moves it, and a drag on empty paper draws
                 // a new one. Only the Pencil is eligible, so fingers still pan.
@@ -285,6 +297,12 @@ struct PageCompositeView: View {
                     relativePath: page.imageRelativePath,
                     maxPixelSize: PDFProcessingService.storedLongEdge
                 )
+            }
+            // The score-box margin and the note placement both read the
+            // page's printed lines. Keyed on the page so a recycled view
+            // cannot carry one page's OCR onto another.
+            .task(id: page.id) {
+                pageBlocks = await PageOCRStore.shared.blocks(for: page)
             }
         }
         .aspectRatio(page.width / max(page.height, 1), contentMode: .fit)
@@ -364,6 +382,40 @@ struct PageCompositeView: View {
 
     private func maxMark(for questionRef: String, in results: [String: QuestionResult]) -> Double {
         results[questionRef]?.maxMark ?? 0
+    }
+
+    /// Whether the AI's note is drawn beside this page's score boxes.
+    ///
+    /// Read from the paper's own assignment rather than passed in: this view
+    /// is hosted by a UIHostingController whose root is only swapped when the
+    /// page structure changes, and a toggle must not rebuild (and re-fit) the
+    /// page stack. The assignment is a shared model object, so updating it
+    /// reaches this view through Observation — the same flag the toolbar
+    /// writes.
+    private var showsMarkLabels: Bool {
+        page.submission?.assignment?.showsMarkLabels ?? true
+    }
+
+    /// The notes for this page. Both a decided mark and a still-undecided one
+    /// carry the AI's reasoning; the label does not change with the verdict,
+    /// only the score box's colour does.
+    private func markLabels(boxes: [ScoreBox]) -> [String: MarkLabelLayout.Placement] {
+        guard showsMarkLabels, !pageResults.isEmpty else { return [:] }
+        let texts = Dictionary(
+            pageResults.compactMap { result -> (String, String)? in
+                let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : (result.questionRef, text)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !texts.isEmpty else { return [:] }
+        return MarkLabelLayout.placements(
+            pageAspect: page.height / max(page.width, 1),
+            boxes: boxes,
+            texts: texts,
+            ocrBlocks: pageBlocks,
+            pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks)
+        )
     }
 
     // MARK: Bookmarks

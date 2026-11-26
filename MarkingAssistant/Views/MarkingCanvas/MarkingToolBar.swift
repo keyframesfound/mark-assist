@@ -26,6 +26,11 @@ struct MarkingToolBar: View {
     /// Highlights are drawn on a student's page, so the tool works in both
     /// marking modes — in the feed, the crop names the page.
     var bookmarksEnabled: Bool = true
+    /// Whether the AI's note is drawn beside each score box.
+    var showsMarkLabels: Bool = true
+    /// Persisted per assignment by the workspace — the rail only reports the
+    /// tap, exactly like the highlight tool.
+    var onToggleMarkLabels: () -> Void = {}
     /// Legacy switch for a strip without navigation. Both marking surfaces
     /// now share the full rail (pager, zoom, ink tools).
     var showsNavigation: Bool = true
@@ -126,6 +131,10 @@ struct MarkingToolBar: View {
                 }
             }
 
+            panel {
+                notesCell
+            }
+
             if showsNavigation {
                 if pageCount > 1 {
                     panel { pager }
@@ -161,6 +170,10 @@ struct MarkingToolBar: View {
                     panel {
                         bookmarkCell
                     }
+                }
+
+                panel {
+                    notesCell
                 }
             }
 
@@ -434,6 +447,24 @@ struct MarkingToolBar: View {
         }
         .accessibilityLabel(selected ? "Bookmark tool, selected" : "Bookmark tool")
         .accessibilityIdentifier("bookmarkTool")
+    }
+
+    /// Show/hide the AI's note beside each box. A display switch, so it stays
+    /// out of the ink tools and never touches how a mark is settled.
+    private var notesCell: some View {
+        let selected = showsMarkLabels
+        return cell(
+            title: "Notes",
+            selected: selected,
+            tint: MAColor.primary,
+            action: onToggleMarkLabels
+        ) {
+            Image(systemName: selected ? "text.bubble.fill" : "text.bubble")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(selected ? selectionForeground(MAColor.primary) : MAColor.onSurfaceVariant)
+        }
+        .accessibilityLabel(selected ? "AI notes, shown" : "AI notes, hidden")
+        .accessibilityIdentifier("markLabelsToggle")
     }
 
     // MARK: Pager + zoom

@@ -13,7 +13,7 @@ Nothing else is sent. Your students' marks and your confirmation of them stay on
 
 ## Where it goes
 
-Those pages and text are sent to DeepSeek's API at api.deepseek.com, using your own API key. DeepSeek returns proposed marks and one-sentence feedback for each question. The app then draws those suggestions next to the questions; a mark is only settled when you confirm it in the score box.
+Those pages and text are sent to the AI provider selected in Settings, using your own API key. The app supports DeepSeek (api.deepseek.com), Google Gemini (generativelanguage.googleapis.com), and a custom OpenAI-compatible endpoint. The provider returns proposed marks and short feedback for each question. The app then draws those suggestions next to the questions; a mark is only settled when you confirm it in the score box.
 
 ## When it happens
 
@@ -21,7 +21,7 @@ Only when you start a marking run, and only after you have agreed to this in the
 
 ## Turning it off
 
-Open Settings, find AI Provider, and tap Remove next to your key. Marking that needs the AI service will stop; work already marked stays as it is. You can add a key again later.
+Open Settings, find AI Provider, and either switch to another provider or tap Remove next to the active provider's key. Marking that needs the AI service will stop; work already marked stays as it is. You can add a key again later.
 
 ## What the app does not do
 

@@ -33,6 +33,9 @@ struct StudentAnswerCard: View {
     /// The marks those rows add up to.
     let totalMax: Double
     let slices: [AnswerSlice]
+    /// The AI's one-line note beside each score box, as the assignment's
+    /// toolbar toggle set it.
+    var showsMarkLabels: Bool = true
     /// False until the section's OCR has landed — see `AnswerSlice`.
     var isGeometrySettled: Bool = true
     let flashToken: Int
@@ -70,6 +73,7 @@ struct StudentAnswerCard: View {
                         band: slice.band,
                         results: slice.results,
                         pageBlocks: slice.pageBlocks,
+                        showsMarkLabels: showsMarkLabels,
                         isGeometrySettled: slice.isGeometrySettled,
                         bookmarks: slice.bookmarks,
                         flashMarkID: flashedMarkID,

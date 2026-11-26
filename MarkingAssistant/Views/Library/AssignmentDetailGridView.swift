@@ -68,6 +68,12 @@ struct AssignmentDetailGridView: View {
     /// the workspace don't invalidate this view's Observation, so the Review
     /// Bookmarks list (and card count capsules) would otherwise go stale.
     @State private var bookmarkRevision = 0
+    /// Every bookmark as a crop of its page, presented over the class page.
+    @State private var showingBookmarkCrops = false
+    /// A crop tapped on that screen. The workspace is opened from the cover's
+    /// onDismiss, not while the cover is still going away: presenting a second
+    /// full-screen cover in the same transition is silently swallowed.
+    @State private var pendingBookmarkOpen: (submission: Submission, pageIndex: Int)?
 
     private var submissions: [Submission] {
         assignment.submissions.sorted { $0.studentName.compare($1.studentName, options: .caseInsensitive, locale: nil) == .orderedAscending }
@@ -217,12 +223,34 @@ struct AssignmentDetailGridView: View {
         .navigationTitle(assignment.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                SidebarRevealButton()
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 actionCluster
             }
         }
         .fullScreenCover(isPresented: $showingCropSetup) {
             CropSetupView(assignment: assignment)
+        }
+        .fullScreenCover(
+            isPresented: $showingBookmarkCrops,
+            onDismiss: {
+                guard let pending = pendingBookmarkOpen else { return }
+                pendingBookmarkOpen = nil
+                openWorkspace(
+                    pending.submission,
+                    entry: .wholePaper,
+                    focusPage: pending.pageIndex
+                )
+            }
+        ) {
+            BookmarkCropsView(assignment: assignment) { submission, bookmark in
+                // The cover must finish dismissing before another cover can
+                // rise; hand the target to onDismiss.
+                pendingBookmarkOpen = (submission, bookmark.pageIndex)
+                showingBookmarkCrops = false
+            }
         }
         .sheet(isPresented: $showingDrivePicker) {
             DriveFolderPickerSheet { folderID, folderName in
@@ -673,6 +701,15 @@ struct AssignmentDetailGridView: View {
             } label: {
                 Label("Question Crops", systemImage: "crop")
             }
+            // Reachable even when the class has no bookmarks yet, so the
+            // screen (and its empty-state hint) can be found before the first
+            // one is made.
+            Button {
+                showingBookmarkCrops = true
+            } label: {
+                Label("Bookmarks", systemImage: "bookmark")
+            }
+            .accessibilityIdentifier("viewBookmarks")
             Divider()
             Button(role: .destructive) {
                 shell.requestDelete(.assignment(assignment))
@@ -1010,6 +1047,20 @@ struct AssignmentDetailGridView: View {
                 Text("· areas to revisit")
                     .font(.maBodySM)
                     .foregroundStyle(MAColor.onSurfaceVariant)
+                Spacer(minLength: 8)
+                Button {
+                    showingBookmarkCrops = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("View all")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .font(.maLabelMD)
+                    .foregroundStyle(MAColor.primary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("viewAllBookmarkCrops")
             }
             VStack(spacing: 0) {
                 ForEach(Array(bookmarkRows.enumerated()), id: \.element.1.id) { index, row in

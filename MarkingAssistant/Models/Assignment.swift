@@ -152,6 +152,12 @@ final class Assignment {
     /// Starred in the library (Goodnotes favourites).
     var isFavorite: Bool = false
 
+    /// The AI's one-line feedback shown beside each score box on the paper.
+    /// Defaults on: the note is a hint the teacher can turn off, not a mode
+    /// they have to remember to turn on. Persisted per assignment so a
+    /// teacher who marks without it does not have it come back next paper.
+    var showsMarkLabels: Bool = true
+
     /// Last failure of the auto import/rubric pipeline, surfaced on the
     /// assignment screen until the next successful run clears it.
     var lastPipelineError: String?

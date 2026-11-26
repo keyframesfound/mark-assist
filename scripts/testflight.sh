@@ -29,6 +29,9 @@ KEY_DIR="$HOME/.appstoreconnect/private_keys"
 
 UPLOAD=0
 BUILD_NUMBER=""
+# One place to bump for a release. TestFlight only needs the build number to
+# rise; the marketing version is what the App Store shows.
+APP_VERSION="1.1"
 
 usage() {
   cat <<'EOF'
@@ -76,7 +79,7 @@ fi
 echo "==> Regenerating project from project.yml"
 xcodegen generate >/dev/null
 
-echo "==> Archiving 1.0 ($BUILD_NUMBER) for generic/platform=iOS"
+echo "==> Archiving $APP_VERSION ($BUILD_NUMBER) for generic/platform=iOS"
 rm -rf "$ARCHIVE" "$EXPORT_DIR"
 xcodebuild \
   -project "$PROJECT" \
@@ -86,7 +89,7 @@ xcodebuild \
   -archivePath "$ARCHIVE" \
   -allowProvisioningUpdates \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-  MARKETING_VERSION="1.0" \
+  MARKETING_VERSION="$APP_VERSION" \
   archive | tail -5
 
 echo "==> Exporting App Store .ipa"
@@ -118,5 +121,5 @@ xcrun altool --upload-app -f "$IPA" --type ios \
   --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
 
 echo
-echo "Uploaded 1.0 ($BUILD_NUMBER). Processing usually takes 5-30 min."
+echo "Uploaded $APP_VERSION ($BUILD_NUMBER). Processing usually takes 5-30 min."
 echo "Then: App Store Connect > TestFlight > (app) > Internal Testing > add build to a group."

@@ -692,6 +692,7 @@ extension Assignment {
 /// Resolves the first-page image for cards: blank paper first, then any
 /// student page. Synchronous — `PDFProcessingService` caches page images.
 enum AssignmentThumbnails {
+    @MainActor
     static func firstPage(for assignment: Assignment) -> UIImage? {
         for relative in firstPageCandidates(for: assignment) {
             if let image = PDFProcessingService.shared.loadPageImage(relativePath: relative) {
@@ -701,17 +702,22 @@ enum AssignmentThumbnails {
         return nil
     }
 
-    /// The card image at display size, decoded off the main thread. A cache hit
-    /// returns immediately; a miss costs one small ImageIO decode instead of a
-    /// full 1600 px page.
-    /// Changes when the assignment's first renderable page changes — the key a
-    /// card's load task should depend on. Cheap: no IO, no decode.
-    static func firstPageKey(for assignment: Assignment) -> String {
-        let pages = assignment.submissions.reduce(0) { $0 + $1.pages.count }
-        return "\(assignment.id.uuidString)-\(pages)-\(assignment.blankPaperRelativePath ?? "")"
+    /// The paths a card should try, snapshotted on the main actor.
+    ///
+    /// The decode task must not capture `Assignment`: a SwiftData model whose
+    /// context has gone (test-host teardown, a store reset, a sheet's own
+    /// container) traps inside SwiftData when a relationship is read. Handing
+    /// the task plain strings removes that whole failure mode. The array is
+    /// also the task's id: it changes when the paper gains its first page.
+    @MainActor
+    static func firstPagePaths(for assignment: Assignment) -> [String] {
+        firstPageCandidates(for: assignment)
     }
 
-    static func firstPage(for assignment: Assignment, maxPixelSize: CGFloat) async -> UIImage? {        for relative in firstPageCandidates(for: assignment) {
+    /// Decoded off the main thread. A cache hit returns immediately; a miss
+    /// costs one small ImageIO decode instead of a full 1600 px page.
+    static func firstPage(paths: [String], maxPixelSize: CGFloat) async -> UIImage? {
+        for relative in paths {
             if let image = await PDFProcessingService.shared.thumbnail(
                 relativePath: relative,
                 maxPixelSize: maxPixelSize
@@ -724,6 +730,7 @@ enum AssignmentThumbnails {
 
     /// Blank paper first, then each student's first page in name order — the
     /// order the card has always picked from.
+    @MainActor
     private static func firstPageCandidates(for assignment: Assignment) -> [String] {
         var paths: [String] = []
         if let blankRelative = assignment.blankPaperRelativePath {
@@ -751,14 +758,16 @@ private struct AssignmentPageGlyph: View {
     @State private var image: UIImage?
 
     var body: some View {
+        // Read the model here, on the main actor, and hand the task only the
+        // resulting paths. Keyed on the page set, not just the assignment: a
+        // paper being imported gains its first page after this view exists,
+        // and an id that never changes would leave the card showing its
+        // placeholder until relaunch.
+        let paths = AssignmentThumbnails.firstPagePaths(for: assignment)
         PaperGlyphView(image: image, width: width)
-            // Keyed on the page set, not just the assignment: a paper being
-            // imported gains its first page after this view exists, and an id
-            // that never changes would leave the card showing its placeholder
-            // until relaunch.
-            .task(id: AssignmentThumbnails.firstPageKey(for: assignment)) {
+            .task(id: paths) {
                 image = await AssignmentThumbnails.firstPage(
-                    for: assignment,
+                    paths: paths,
                     // The sheet is 3:4, so its long edge is the height.
                     maxPixelSize: width * 4 / 3 * UIScreen.main.scale
                 )

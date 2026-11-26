@@ -68,7 +68,7 @@ actor MarkingQueueActor {
         // 401, turning a missing setting into a class full of failures. Stop
         // before dispatch: the rows stay queued and the root view asks for a
         // key.
-        guard MarkingProviderFactory.usesMockProvider || AIKeyStore.hasKey else {
+        guard MarkingProviderFactory.usesMockProvider || AIProviderSettings.isReadyForMarking else {
             await MainActor.run {
                 MarkingQueueMonitor.shared.setPhase(.idle, for: assignment.id)
                 MarkingQueueMonitor.shared.requireAPIKey()
@@ -80,7 +80,9 @@ actor MarkingQueueActor {
         // teacher has to agree before it happens — not after. Same shape as the
         // key guard above: nothing is dispatched, nothing is failed, the rows
         // stay queued and the root view asks.
-        guard MarkingProviderFactory.usesMockProvider || AIConsent.isGranted else {
+        // Consent belongs to the provider that will receive the pages, not
+        // to the app as a whole.
+        guard MarkingProviderFactory.usesMockProvider || AIConsent.isGranted(for: AIProviderSettings.activeProvider) else {
             await MainActor.run { MarkingQueueMonitor.shared.requireAIConsent() }
             return
         }

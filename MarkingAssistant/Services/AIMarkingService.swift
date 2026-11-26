@@ -62,67 +62,72 @@ struct MarkingOutput: Codable {
     }
 }
 
-/// The AI service the app marks with.
-///
-/// No credential ships in the binary. Each teacher connects their own key and
-/// it lives in the iPad's Keychain — a bearer token that can spend money does
-/// not belong in source, in a plist, or in a build artifact.
-enum SchoolAIProvider {
-    static let baseURL = "https://api.deepseek.com"
-    static let modelName = "deepseek-flash"
-    /// Where a teacher creates a key.
-    static let keySignupURL = URL(string: "https://platform.deepseek.com/api_keys")!
-}
-
+/// What one request needs, resolved from the teacher's provider choice.
 struct AIProviderConfig {
+    var provider: AIProviderID
     var baseURL: String
     var modelName: String
     var apiKey: String
 
     static func current() -> AIProviderConfig {
-        AIProviderConfig(
-            baseURL: SchoolAIProvider.baseURL,
-            modelName: SchoolAIProvider.modelName,
-            apiKey: AIKeyStore.key ?? ""
+        let provider = AIProviderSettings.activeProvider
+        return AIProviderConfig(
+            provider: provider,
+            baseURL: AIProviderSettings.baseURL(for: provider),
+            modelName: AIProviderSettings.model(for: provider),
+            apiKey: AIKeyStore.key(for: provider) ?? ""
         )
     }
 
     var isConfigured: Bool { !apiKey.isEmpty }
 }
 
-/// The teacher's own DeepSeek credential.
+/// The teacher's own credentials, one Keychain item per provider.
 ///
-/// Keychain, not UserDefaults: this token can spend the account holder's
-/// credit, and the app container is readable from a device backup.
-/// ThisDeviceOnly keeps it out of iCloud Keychain as well.
+/// Keychain, not UserDefaults: a token can spend the account holder's credit,
+/// and the app container is readable from a device backup. ThisDeviceOnly
+/// keeps it out of iCloud Keychain as well. The account name is
+/// "<provider>.apiKey", so the existing `deepseek.apiKey` item keeps working
+/// without a migration and switching providers never overwrites another
+/// provider's key.
 enum AIKeyStore {
-    private static let service = "hk.edu.ssc.markassist.ai"
-    private static let account = "deepseek.apiKey"
+    static let service = "hk.edu.ssc.markassist.ai"
 
     enum StoreError: LocalizedError {
-        case empty
-        case malformed
+        case empty(AIProviderID)
+        case malformed(AIProviderID)
         case keychain(OSStatus)
 
         var errorDescription: String? {
             switch self {
-            case .empty:
-                "Paste your DeepSeek API key first."
-            case .malformed:
-                "That does not look like a DeepSeek key — they start with “sk-”."
+            case .empty(let provider):
+                "Paste your \(provider.displayName) API key first."
+            case .malformed(let provider):
+                switch provider {
+                case .deepseek:
+                    "That does not look like a DeepSeek key — they start with “sk-” and are at least 20 characters."
+                case .gemini:
+                    "That does not look like a Gemini key — they are at least 30 characters."
+                case .custom:
+                    "That key is too short for this endpoint."
+                }
             case .keychain(let status):
                 "The key could not be saved (Keychain error \(status))."
             }
         }
     }
 
-    /// nil when no key has been added. Read on every request, so replacing or
-    /// removing a key takes effect on the next paper, not the next launch.
-    static var key: String? {
+    static func account(for provider: AIProviderID) -> String {
+        "\(provider.rawValue).apiKey"
+    }
+
+    /// nil when the provider has no key. Read on every request, so replacing
+    /// or removing a key takes effect on the next paper, not the next launch.
+    static func key(for provider: AIProviderID) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account(for: provider),
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -136,24 +141,30 @@ enum AIKeyStore {
         return value
     }
 
+    /// The active provider's key — the single surface the marking path and
+    /// Settings use when no provider is named.
+    static var key: String? { key(for: AIProviderSettings.activeProvider) }
+
     static var hasKey: Bool { key != nil }
 
     /// "sk-…9f2a" — enough to recognise which key is installed, not enough to
     /// use it. The sheet never reads the full value back.
-    static var maskedKey: String? {
-        guard let key else { return nil }
-        return "sk-…" + key.suffix(4)
+    static func maskedKey(for provider: AIProviderID) -> String? {
+        guard let key = key(for: provider) else { return nil }
+        let prefix = AIProviderCatalog.descriptor(for: provider).keyPrefix
+        return prefix + "…" + key.suffix(4)
     }
 
-    static func save(_ raw: String) throws {
+    static var maskedKey: String? { maskedKey(for: AIProviderSettings.activeProvider) }
+
+    static func save(_ raw: String, for provider: AIProviderID) throws {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw StoreError.empty }
-        guard trimmed.hasPrefix("sk-"), trimmed.count >= 20 else { throw StoreError.malformed }
+        try AIProviderCatalog.validateKey(trimmed, for: provider)
 
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account(for: provider),
         ]
         SecItemDelete(base as CFDictionary)
 
@@ -164,35 +175,72 @@ enum AIKeyStore {
         guard status == errSecSuccess else { throw StoreError.keychain(status) }
     }
 
-    static func clear() {
+    static func save(_ raw: String) throws {
+        try save(raw, for: AIProviderSettings.activeProvider)
+    }
+
+    static func clear(for provider: AIProviderID) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account(for: provider),
         ]
         SecItemDelete(query as CFDictionary)
+        // Removing the credential is how the teacher withdraws permission to
+        // send papers. Leaving the consent grant behind would let a later key
+        // start transmitting again without asking.
+        AIConsent.revoke(for: provider)
     }
+
+    static func clear() { clear(for: AIProviderSettings.activeProvider) }
 }
 
-/// Confirms a key with the cheapest request the provider offers: GET /models
-/// lists models and costs no tokens.
+/// Confirms a key with the cheapest request each provider offers.
+///
+/// DeepSeek and custom endpoints list models with GET /models; Gemini's list
+/// is public, so the key travels as a query parameter and a 200 proves it is
+/// accepted. Neither call spends tokens.
 enum AIKeyValidator {
-    static func verify(_ key: String) async throws {
-        guard let url = URL(string: SchoolAIProvider.baseURL + "/models") else {
-            throw OpenAICompatibleProvider.ProviderError.badURL
+    /// Returns the provider-specific success line shown under the row.
+    @discardableResult
+    static func verify(
+        key: String,
+        for provider: AIProviderID,
+        baseURL: String,
+        model: String
+    ) async throws -> String {
+        var request: URLRequest
+        switch provider {
+        case .gemini:
+            var components = URLComponents(
+                string: "https://generativelanguage.googleapis.com/v1beta/models"
+            )
+            components?.queryItems = [URLQueryItem(name: "key", value: key)]
+            guard let url = components?.url else { throw ProviderError.badURL }
+            request = URLRequest(url: url)
+        case .deepseek, .custom:
+            guard let url = OpenAICompatibleProvider.endpointURL(base: baseURL, endpoint: "/models") else {
+                throw ProviderError.badURL
+            }
+            request = URLRequest(url: url)
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
-        var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw OpenAICompatibleProvider.ProviderError.badResponse
+            throw ProviderError.badResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw OpenAICompatibleProvider.ProviderError.http(
+            throw ProviderError.http(
                 status: http.statusCode,
                 detail: String(data: data.prefix(200), encoding: .utf8) ?? ""
             )
+        }
+        switch provider {
+        case .deepseek: return "Connected — DeepSeek accepted this key."
+        case .gemini: return "Connected — Google Gemini accepted this key."
+        case .custom: return "Connected — the endpoint accepted this key."
         }
     }
 }
@@ -215,6 +263,17 @@ protocol AIMarkingProvider {
         feedbackLanguage: String,
         studentName: String
     ) async throws -> MarkingOutput
+
+    /// Job 3: where each question and its answer space sit on one page.
+    /// Vision sees the layout; on-device OCR remains the fallback.
+    func detectQuestionRegions(
+        page: PagePayload,
+        pageIndex: Int,
+        questionRefs: [String]
+    ) async throws -> QuestionRegionSet
+
+    /// Job 4: distil uploaded past schemes into a reusable Markdown brief.
+    func guidanceFromReferences(text: String, images: [PagePayload]) async throws -> String
 }
 
 /// A rasterised page plus its OCR text map, ready for the prompt.
@@ -261,13 +320,77 @@ enum MarkingPayload {
     }
 }
 
+// MARK: - Errors
+
+/// One error type for every transport adapter, so the marking queue can
+/// classify a failure without knowing which provider produced it.
+enum AIProviderError: LocalizedError {
+    case badURL
+    case badResponse
+    case imageRejected
+    case http(status: Int, detail: String)
+    case emptyResponse
+    case badJSON(underlying: String)
+    case missingAPIKey
+
+    var errorDescription: String? {
+        switch self {
+        case .badURL: "The AI provider URL is invalid."
+        case .badResponse: "The AI provider returned an invalid response."
+        case .imageRejected: "The model rejected image input."
+        case .http(let status, let detail):
+            switch status {
+            case 401, 403:
+                "The AI provider rejected the API key (\(status)). Check it in Settings → AI Provider."
+            case 402:
+                "The provider account has no credit left."
+            default:
+                "AI provider error \(status): \(detail)"
+            }
+        case .emptyResponse: "The AI provider returned no content."
+        case .badJSON(let underlying): "The AI response was not valid JSON: \(underlying)"
+        case .missingAPIKey:
+            "No API key is set for the selected AI provider. Add yours in Settings → AI Provider, then start marking again."
+        }
+    }
+}
+
+/// Historical name kept as a typealias so existing call sites can spell the
+/// error `ProviderError` without caring which adapter threw it.
+typealias ProviderError = AIProviderError
+
 // MARK: - OpenAI-compatible provider
 
 /// Direct URLSession client for any OpenAI-compatible chat endpoint
-/// (DeepSeek, OpenRouter, …). Sends page images plus the Apple Vision OCR map;
-/// retries text-only if the model rejects image blocks.
+/// (DeepSeek, OpenRouter, a self-hosted gateway). Sends page images plus the
+/// Apple Vision OCR map; retries text-only if the model rejects image blocks.
 struct OpenAICompatibleProvider: AIMarkingProvider {
+    /// Kept as a member so call sites and tests can keep writing
+    /// `OpenAICompatibleProvider.ProviderError` for the shared error type.
+    typealias ProviderError = AIProviderError
+
     let config: AIProviderConfig
+    let session: URLSession
+
+    init(config: AIProviderConfig, session: URLSession = .shared) {
+        self.config = config
+        self.session = session
+    }
+
+    /// Joins a base URL with an API path. A base that already names the
+    /// endpoint is used as-is; a trailing slash never doubles. A base ending
+    /// in /v1 (the common OpenAI-compatible shape) simply gains the path
+    /// after it, so "…/v1" and "…/v1/" both reach "…/v1/chat/completions".
+    static func endpointURL(base: String, endpoint: String) -> URL? {
+        var trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        guard !trimmed.isEmpty else { return nil }
+        let path = endpoint.hasPrefix("/") ? endpoint : "/" + endpoint
+        if trimmed.hasSuffix(path) {
+            return URL(string: trimmed)
+        }
+        return URL(string: trimmed + path)
+    }
 
     private struct Message: Codable {
         let role: String
@@ -291,31 +414,16 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
     }
 
     func normaliseScheme(blankPages: [PagePayload], schemePages: [PagePayload]) async throws -> SchemeExtraction {
-        let system = """
-        You align a question paper with its marking scheme. Return STRICT JSON only, no prose, \
-        matching this schema: {"questions":[{"question_ref":"1(a)","blank_page_index":0,\
-        "anchor_x":0.78,"anchor_y":0.32,"question_text":"…","marking_criteria":"1M for …, 1A for …",\
-        "model_answer":"…","max_mark":2.0}]}. anchor_x/anchor_y are normalized 0–1 coordinates \
-        (top-left origin) of the question's answer area on the blank paper. Extract EVERY question. \
-        Split total marks per question from "(N marks)" text or the scheme.
-        """
-        let user = """
-        BLANK QUESTION PAPER (images + OCR coordinate map):
-        \(MarkingPayload.ocrMap(for: blankPages))
-
-        MARKING SCHEME (images + OCR coordinate map):
-        \(MarkingPayload.ocrMap(for: schemePages))
-
-        Extract all questions with their criteria, model answers, marks, and anchors.
-        """
+        let prompt = AIMarkingPrompts.scheme(blankPages: blankPages, schemePages: schemePages)
+        let images = blankPages + schemePages
 
         // Thinking models occasionally exceed the token budget and truncate
         // the JSON; a fresh request reasons differently, so retry once.
         do {
             let content = try await chat(
-                system: system,
-                user: user,
-                images: blankPages + schemePages,
+                system: prompt.system,
+                user: prompt.user,
+                images: images,
                 maxTokens: 32768,
                 // The rubric read is the import's gate. Retrying a dead or
                 // slow provider four times made it look stuck for ten
@@ -323,16 +431,16 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 // pipeline's own deadline still protects the screen.
                 attempts: 1
             )
-            return try decode(SchemeExtraction.self, from: content)
+            return try AIMarkingJSON.decode(SchemeExtraction.self, from: content)
         } catch ProviderError.badJSON {
             let content = try await chat(
-                system: system,
-                user: user,
-                images: blankPages + schemePages,
+                system: prompt.system,
+                user: prompt.user,
+                images: images,
                 maxTokens: 32768,
                 attempts: 1
             )
-            return try decode(SchemeExtraction.self, from: content)
+            return try AIMarkingJSON.decode(SchemeExtraction.self, from: content)
         }
     }
 
@@ -344,60 +452,34 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         feedbackLanguage: String,
         studentName: String
     ) async throws -> MarkingOutput {
-        let system = """
-        You are a fair examiner's assistant marking handwritten student work. Mark ONLY against the \
-        given rubric. Award method marks for correct approaches and answer marks for correct values \
-        with units. Never exceed max_mark. Return STRICT JSON only matching: \
-        {"questions":[{"question_ref":"1(a)","page_index":0,"anchor_x":0.78,"anchor_y":0.32,\
-        "awarded_mark":1.0,"max_mark":2.0,"feedback":"…","confidence":"high|medium|low"}],\
-        "overall_comment":"…"}. page_index: the 0-based index of the attached student page image \
-        where the student's answer for that question appears. anchor_x/anchor_y: normalized \
-        top-left-origin coordinates pointing at the student's handwritten answer for that \
-        question — never on the printed question text; if the student wrote nothing, anchor \
-        just below the question's answer space. "feedback": the reasons the mark was \
-        awarded or lost, written as briefly as the point allows — usually one sentence, \
-        never a paragraph, never a restatement of the question, no markdown, no line \
-        breaks, no lists. The teacher reads it in a narrow panel while marking, so short \
-        is kind. Feedback language: \(feedbackLanguage).
-        """
-
-        let rubricJSON = (try? JSONEncoder().encode(rubric)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let cachedPrefix = """
-        MARKING PROFILE (teacher instructions):
-        \(profileMarkdown.isEmpty ? "(none provided — mark strictly by the rubric)" : profileMarkdown)
-
-        CONFIRMED RUBRIC:
-        \(rubricJSON)
-        """
-
-        let studentPayload = """
-        STUDENT: \(studentName)
-        LAYOUT MODE: \(layoutMode) — \(layoutMode == "on_worksheet" ? "students wrote answers on the worksheet itself" : "students used separate answer sheets").
-        STUDENT PAGE OCR COORDINATE MAP:
-        \(MarkingPayload.ocrMap(for: studentPages))
-
-        Mark every rubric question against the student's work.
-        """
+        let prompt = AIMarkingPrompts.marking(
+            studentPages: studentPages,
+            layoutMode: layoutMode,
+            rubric: rubric,
+            profileMarkdown: profileMarkdown,
+            feedbackLanguage: feedbackLanguage,
+            studentName: studentName
+        )
 
         let content: String
         do {
             content = try await chat(
-                system: system,
-                cachedPrefix: cachedPrefix,
-                user: studentPayload,
+                system: prompt.system,
+                cachedPrefix: prompt.cachedPrefix,
+                user: prompt.user,
                 images: studentPages,
                 maxTokens: 32768
             )
-            return try decode(MarkingOutput.self, from: content)
+            return try AIMarkingJSON.decode(MarkingOutput.self, from: content)
         } catch ProviderError.badJSON {
             let retry = try await chat(
-                system: system,
-                cachedPrefix: cachedPrefix,
-                user: studentPayload,
+                system: prompt.system,
+                cachedPrefix: prompt.cachedPrefix,
+                user: prompt.user,
                 images: studentPages,
                 maxTokens: 32768
             )
-            return try decode(MarkingOutput.self, from: retry)
+            return try AIMarkingJSON.decode(MarkingOutput.self, from: retry)
         }
     }
 
@@ -424,7 +506,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         let regions: [Item]
     }
 
-    /// Job 4: where each question and its answer space sit on one page.
+    /// Job 3: where each question and its answer space sit on one page.
     ///
     /// The on-device OCR geometry could only guess the answer area from the
     /// printed question number. A vision model sees the actual layout, so both
@@ -435,47 +517,41 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         pageIndex: Int,
         questionRefs: [String]
     ) async throws -> QuestionRegionSet {
-        let system = """
-        You locate questions and answer spaces on one scanned worksheet page. You are precise \
-        about page geometry. Return STRICT JSON only, with no prose.
-        """
-        let user = """
-        PAGE INDEX: \(pageIndex)
-        QUESTION REFERENCES ON THIS PAGE: \(questionRefs.joined(separator: ", "))
-
-        For every reference that is actually printed on this page, return:
-        - question_box: the printed question number and its text, tightly bounded.
-        - answer_box: the area where the student's handwritten answer for that question is, \
-        or where it would be if blank. Include the working and the final answer, but never the \
-        printed question text or a neighbouring question's answer.
-
-        Boxes are normalized 0–1 with a top-left origin: \
-        {"x":0.08,"y":0.12,"w":0.84,"h":0.05}. Coordinates must describe this page image \
-        exactly. Omit references that are not on this page, and never invent a box for a \
-        question you cannot see.
-
-        Return exactly:
-        {"regions":[{"question_ref":"1(a)","question_box":{"x":0.08,"y":0.12,"w":0.84,"h":0.05},\
-        "answer_box":{"x":0.10,"y":0.18,"w":0.60,"h":0.06}}]}
-
-        OCR COORDINATE MAP (may be incomplete):
-        \(MarkingPayload.ocrMap(for: [page]))
-        """
+        let prompt = AIMarkingPrompts.regions(
+            page: page,
+            pageIndex: pageIndex,
+            questionRefs: questionRefs
+        )
 
         let content: String
         do {
-            content = try await chat(system: system, user: user, images: [page], maxTokens: 8192)
+            content = try await chat(
+                system: prompt.system,
+                user: prompt.user,
+                images: [page],
+                maxTokens: 8192
+            )
         } catch ProviderError.badJSON {
-            content = try await chat(system: system, user: user, images: [page], maxTokens: 8192)
+            content = try await chat(
+                system: prompt.system,
+                user: prompt.user,
+                images: [page],
+                maxTokens: 8192
+            )
         }
 
         let decoded: RegionResponse
         do {
-            decoded = try decode(RegionResponse.self, from: content)
+            decoded = try AIMarkingJSON.decode(RegionResponse.self, from: content)
         } catch ProviderError.badJSON {
             // One clean retry: truncation is usually a sampling accident.
-            let retry = try await chat(system: system, user: user, images: [page], maxTokens: 8192)
-            decoded = try decode(RegionResponse.self, from: retry)
+            let retry = try await chat(
+                system: prompt.system,
+                user: prompt.user,
+                images: [page],
+                maxTokens: 8192
+            )
+            decoded = try AIMarkingJSON.decode(RegionResponse.self, from: retry)
         }
 
         let wanted = Set(questionRefs)
@@ -508,29 +584,16 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         )
     }
 
-    /// Job 3: distil uploaded past marking schemes into a reusable Markdown
+    /// Job 4: distil uploaded past marking schemes into a reusable Markdown
     /// brief the marker follows alongside the teacher's instructions.
     func guidanceFromReferences(text: String, images: [PagePayload]) async throws -> String {
-        let system = """
-        You are an experienced examiner writing a private marking brief for another examiner. \
-        Read the past marking schemes and produce a compact, reusable guide the marker must \
-        follow: how method and answer marks are allocated, acceptable alternative answers, \
-        ECF/penalty conventions, what earns partial credit, common wrong answers and how they \
-        score, and the annotation style used. Be concrete and rule-based, not generic advice. \
-        Return Markdown only — short headings and bullets, no preamble, no closing remarks.
-        """
+        let prompt = AIMarkingPrompts.guidance(text: text)
         let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let user = """
-        PAST MARKING SCHEMES / EXAMINER MATERIAL:
-        \(source.isEmpty ? "(no text layer — read the attached page images)" : source)
-
-        Write the marking brief now.
-        """
         do {
             return try await perform(
-                system: system,
+                system: prompt.system,
                 cachedPrefix: "",
-                user: user,
+                user: prompt.user,
                 images: images,
                 maxTokens: 4096,
                 jsonMode: false
@@ -540,9 +603,9 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             // the failure instead of writing a generic guide.
             guard !source.isEmpty else { throw ProviderError.imageRejected }
             return try await perform(
-                system: system,
+                system: prompt.system,
                 cachedPrefix: "",
-                user: user,
+                user: prompt.user,
                 images: [],
                 maxTokens: 4096,
                 jsonMode: false
@@ -623,7 +686,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             body["response_format"] = ["type": "json_object"]
         }
 
-        guard let url = URL(string: config.baseURL + "/chat/completions") else {
+        guard let url = Self.endpointURL(base: config.baseURL, endpoint: "/chat/completions") else {
             throw ProviderError.badURL
         }
         var request = URLRequest(url: url)
@@ -641,7 +704,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let started = Date()
-        ImportLog.write("AI request: \(config.modelName), \(images.count) image(s), maxTokens \(maxTokens)")
+        ImportLog.write("AI request: provider \(config.provider.rawValue), model \(config.modelName), \(images.count) image(s), maxTokens \(maxTokens)")
         let data: Data
         do {
             data = try await send(request, attempts: attempts)
@@ -674,7 +737,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         var attempt = 1
         while true {
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { throw ProviderError.badResponse }
                 if (200..<300).contains(http.statusCode) { return data }
                 if http.statusCode == 400 { throw ProviderError.imageRejected }
@@ -701,53 +764,6 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             return ProviderRetryPolicy.isRetryable(status: status)
         }
         return false
-    }
-
-    private func decode<T: Decodable>(_ type: T.Type, from content: String) throws -> T {
-        var cleaned = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("```") {
-            cleaned = cleaned
-                .replacingOccurrences(of: "```json", with: "")
-                .replacingOccurrences(of: "```", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard let data = cleaned.data(using: .utf8) else { throw ProviderError.emptyResponse }
-        do {
-            return try JSONDecoder().decode(T.self, from: data)
-        } catch {
-            throw ProviderError.badJSON(underlying: error.localizedDescription)
-        }
-    }
-
-    enum ProviderError: LocalizedError {
-        case badURL
-        case badResponse
-        case imageRejected
-        case http(status: Int, detail: String)
-        case emptyResponse
-        case badJSON(underlying: String)
-        case missingAPIKey
-
-        var errorDescription: String? {
-            switch self {
-            case .badURL: "The AI provider URL is invalid."
-            case .badResponse: "The AI provider returned an invalid response."
-            case .imageRejected: "The model rejected image input."
-            case .http(let status, let detail):
-                switch status {
-                case 401, 403:
-                    "DeepSeek rejected the API key (\(status)). Check it in Settings → AI Provider."
-                case 402:
-                    "The DeepSeek account has no credit left (\(status))."
-                default:
-                    "AI provider error \(status): \(detail)"
-                }
-            case .emptyResponse: "The AI provider returned no content."
-            case .badJSON(let underlying): "The AI response was not valid JSON: \(underlying)"
-            case .missingAPIKey:
-                "No DeepSeek API key is set. Add yours in Settings → AI Provider, then start marking again."
-            }
-        }
     }
 }
 
@@ -838,6 +854,40 @@ struct MockMarkingProvider: AIMarkingProvider {
             overallComment: "Solid overall; check the arithmetic in multi-step calculations."
         )
     }
+
+    /// Deterministic stand-in for the vision pass: evenly spaced boxes so the
+    /// region plumbing (cropping, anchoring, caching) runs offline too.
+    func detectQuestionRegions(
+        page: PagePayload,
+        pageIndex: Int,
+        questionRefs: [String]
+    ) async throws -> QuestionRegionSet {
+        let regions = questionRefs.enumerated().map { index, ref in
+            let y = 0.08 + Double(index % 6) * 0.14
+            return QuestionRegion(
+                questionRef: ref,
+                questionBox: NormalizedBox(x: 0.06, y: y, w: 0.88, h: 0.05),
+                answerBox: NormalizedBox(x: 0.10, y: y + 0.06, w: 0.60, h: 0.07)
+            )
+        }
+        return QuestionRegionSet(
+            version: QuestionRegionSet.currentVersion,
+            pageIndex: pageIndex,
+            refsSignature: QuestionRegionSet.signature(for: questionRefs),
+            regions: regions
+        )
+    }
+
+    func guidanceFromReferences(text: String, images: [PagePayload]) async throws -> String {
+        """
+        # Marking conventions (offline sample)
+
+        - Award the method mark for a correct approach even when the final value is wrong.
+        - Award the answer mark only for the correct value with its unit.
+        - Accept equivalent wording and alternative correct methods.
+        - Deduct once for a premature rounding error carried through a question.
+        """
+    }
 }
 
 extension Double {
@@ -858,7 +908,13 @@ enum MarkingProviderFactory {
         if usesMockProvider {
             return MockMarkingProvider()
         }
-        return OpenAICompatibleProvider(config: .current())
+        let config = AIProviderConfig.current()
+        switch config.provider {
+        case .gemini:
+            return GeminiMarkingProvider(config: config)
+        case .deepseek, .custom:
+            return OpenAICompatibleProvider(config: config)
+        }
     }
 }
 

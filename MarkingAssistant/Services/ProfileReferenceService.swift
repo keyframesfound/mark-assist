@@ -115,7 +115,7 @@ enum ProfileReferenceService {
             throw AnalysisError.noContent
         }
 
-        let provider = OpenAICompatibleProvider(config: .current())
+        let provider = MarkingProviderFactory.make()
         let guidance = try await provider.guidanceFromReferences(text: text, images: images)
         let trimmed = guidance.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw AnalysisError.emptyResult }
