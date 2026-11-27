@@ -31,7 +31,7 @@ UPLOAD=0
 BUILD_NUMBER=""
 # One place to bump for a release. TestFlight only needs the build number to
 # rise; the marketing version is what the App Store shows.
-APP_VERSION="1.1"
+APP_VERSION="1.2"
 
 usage() {
   cat <<'EOF'
