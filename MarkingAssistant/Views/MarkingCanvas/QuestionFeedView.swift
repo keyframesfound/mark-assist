@@ -741,7 +741,7 @@ struct QuestionFeedView: View {
         onlyCached: Bool
     ) async -> [String: [String: QuestionRegion]] {
         var result: [String: [String: QuestionRegion]] = [:]
-        var pending: [(key: String, pageID: UUID, pageIndex: Int, image: String)] = []
+        var pending: [(key: String, pageID: UUID, pageIndex: Int, image: String, refs: [String])] = []
 
         // One page per ref, not every page of every paper: the section on
         // screen needs the pages its questions are printed on and nothing else.
@@ -753,13 +753,19 @@ struct QuestionFeedView: View {
                 else { continue }
                 let key = pageKey(student, page.pageIndex)
                 guard seen.insert(key).inserted else { continue }
+                // Only the refs the blank paper prints on this page. Asking
+                // about the others invites a hallucinated box.
+                let pageRefs = specs
+                    .filter { $0.blankPageIndex == page.pageIndex && refs.contains($0.questionRef) }
+                    .map(\.questionRef)
+                let targetRefs = pageRefs.isEmpty ? [ref] : pageRefs
                 if let regions = await PageRegionStore.shared.cachedRegions(
                     pageID: page.id,
-                    refs: refs
+                    refs: targetRefs
                 ) {
                     result[key] = regions
                 } else if !onlyCached {
-                    pending.append((key, page.id, page.pageIndex, page.imageRelativePath))
+                    pending.append((key, page.id, page.pageIndex, page.imageRelativePath, targetRefs))
                 }
             }
         }
@@ -779,7 +785,7 @@ struct QuestionFeedView: View {
                             pageID: item.pageID,
                             pageIndex: item.pageIndex,
                             imageRelativePath: item.image,
-                            refs: refs
+                            refs: item.refs
                         )
                         return (item.key, regions)
                     }

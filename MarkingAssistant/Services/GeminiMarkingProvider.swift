@@ -109,27 +109,27 @@ struct GeminiMarkingProvider: AIMarkingProvider {
         }
 
         let wanted = Set(questionRefs)
-        let regions = decoded.regions.compactMap { item -> QuestionRegion? in
+        let candidates = decoded.regions.compactMap { item -> QuestionRegion? in
             guard wanted.contains(item.questionRef) else { return nil }
-            let questionBox = NormalizedBox(
-                x: item.questionBox.x,
-                y: item.questionBox.y,
-                w: item.questionBox.w,
-                h: item.questionBox.h
-            )
-            let answerBox = NormalizedBox(
-                x: item.answerBox.x,
-                y: item.answerBox.y,
-                w: item.answerBox.w,
-                h: item.answerBox.h
-            )
-            guard questionBox.isPlausible, answerBox.isPlausible else { return nil }
-            return QuestionRegion(
+            let region = QuestionRegion(
                 questionRef: item.questionRef,
-                questionBox: questionBox.clamped(),
-                answerBox: answerBox.clamped()
+                questionBox: NormalizedBox(
+                    x: item.questionBox.x,
+                    y: item.questionBox.y,
+                    w: item.questionBox.w,
+                    h: item.questionBox.h
+                ).clamped(),
+                answerBox: NormalizedBox(
+                    x: item.answerBox.x,
+                    y: item.answerBox.y,
+                    w: item.answerBox.w,
+                    h: item.answerBox.h
+                ).clamped()
             )
+            guard region.isPlausible else { return nil }
+            return region
         }
+        let regions = QuestionRegion.filterGrounded(candidates, ocrBlocks: page.ocrBlocks)
         return QuestionRegionSet(
             version: QuestionRegionSet.currentVersion,
             pageIndex: pageIndex,

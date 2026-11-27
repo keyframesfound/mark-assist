@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 
 /// A rectangle in page-normalized coordinates (0…1, top-left origin).
@@ -43,7 +44,40 @@ struct QuestionRegion: Codable, Equatable, Identifiable {
     var id: String { questionRef }
 
     var isPlausible: Bool {
-        questionBox.isPlausible && answerBox.isPlausible
+        questionBox.isPlausible
+            && answerBox.isPlausible
+            && answerBox.maxY > questionBox.minY - 0.02
+    }
+
+    /// Drops regions whose ref does not begin an OCR line on this page, and
+    /// whose answer sits in a different column from its question. Without
+    /// this, a hallucinated box for an off-page ref survives and later moves
+    /// a mark into it. When OCR is empty (no text layer), everything passes.
+    static func filterGrounded(
+        _ regions: [QuestionRegion],
+        ocrBlocks: [OCRTextBlock]
+    ) -> [QuestionRegion] {
+        guard !ocrBlocks.isEmpty else { return regions }
+        let columns = PageColumns(ocrBlocks: ocrBlocks)
+        let groundedRefs = Set(regions.filter { region in
+            let variants = CropBandCalculator.refVariants(for: region.questionRef)
+            return ocrBlocks.contains(where: {
+                CropBandCalculator.matches($0.text, variants: variants)
+            })
+        }.map(\.questionRef))
+        return regions.filter { region in
+            // The column rule always holds: an answer in the other column is
+            // the wrong question whatever the labels look like.
+            if columns.gutter != nil,
+               !columns.sharesColumn(region.questionBox, region.answerBox) {
+                return false
+            }
+            // When none of the requested refs is printed the way the rubric
+            // writes them ("a)" on the page vs "1(a)" in the scheme), the
+            // grounding test cannot judge; keep the boxes rather than throw
+            // away every row on the paper.
+            return groundedRefs.isEmpty || groundedRefs.contains(region.questionRef)
+        }
     }
 }
 
@@ -53,12 +87,19 @@ struct QuestionRegionSet: Codable, Equatable {
     var version: Int
     var pageIndex: Int
     var refsSignature: String
+    /// SHA-256 of the page JPEG the boxes were detected on. Nil in caches
+    /// written before this field existed; those miss and are recomputed.
+    var imageFingerprint: String? = nil
     var regions: [QuestionRegion]
 
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     static func signature(for refs: [String]) -> String {
         refs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "|")
+    }
+
+    static func fingerprint(for imageData: Data) -> String {
+        SHA256.hash(data: imageData).map { String(format: "%02x", $0) }.joined()
     }
 
     func region(for ref: String) -> QuestionRegion? {

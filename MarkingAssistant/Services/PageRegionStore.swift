@@ -14,8 +14,16 @@ actor PageRegionStore {
 
     /// Cached regions for a page, or nil when this page has not been detected
     /// yet (an empty dictionary means "detected, no questions on this page").
-    func cachedRegions(pageID: UUID, refs: [String]) -> [String: QuestionRegion]? {
-        dictionary(from: cache[pageID], refs: refs)
+    func cachedRegions(
+        pageID: UUID,
+        refs: [String],
+        imageFingerprint: String? = nil
+    ) -> [String: QuestionRegion]? {
+        dictionary(
+            from: cache[pageID],
+            refs: refs,
+            imageFingerprint: imageFingerprint
+        )
     }
 
     /// Regions for a page, loading from disk or asking the active provider
@@ -28,33 +36,45 @@ actor PageRegionStore {
         imageRelativePath: String,
         refs: [String]
     ) async -> [String: QuestionRegion]? {
-        if let existing = dictionary(from: cache[pageID], refs: refs) {
+        let imageURL = FileStorageManager.shared.resolve(imageRelativePath)
+        let imageData = try? Data(contentsOf: imageURL)
+        let fingerprint = imageData.map(QuestionRegionSet.fingerprint(for:))
+
+        if let existing = dictionary(
+            from: cache[pageID],
+            refs: refs,
+            imageFingerprint: fingerprint
+        ) {
             return existing
         }
 
         let signature = QuestionRegionSet.signature(for: refs)
-        let imageURL = FileStorageManager.shared.resolve(imageRelativePath)
         let directory = imageURL.deletingLastPathComponent()
         let fileURL = directory.appendingPathComponent("regions_page_\(pageIndex).json")
 
         if let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode(QuestionRegionSet.self, from: data),
            stored.version == QuestionRegionSet.currentVersion,
-           stored.refsSignature == signature {
+           stored.refsSignature == signature,
+           stored.imageFingerprint == fingerprint {
             cache[pageID] = stored
-            return dictionary(from: stored, refs: refs)
+            return dictionary(
+                from: stored,
+                refs: refs,
+                imageFingerprint: fingerprint
+            )
         }
 
         // UI tests and mock runs must never spend tokens or wait on a network.
         let arguments = ProcessInfo.processInfo.arguments
         guard !arguments.contains("-mockMarking"),
               !arguments.contains("-uiTesting"),
-              let data = try? Data(contentsOf: imageURL)
+              let data = imageData
         else { return nil }
 
         if let existing = inFlight[pageID] {
             let set = await existing.value
-            return dictionary(from: set, refs: refs)
+            return dictionary(from: set, refs: refs, imageFingerprint: fingerprint)
         }
 
         let ocrURL = directory.appendingPathComponent("ocr_page_\(pageIndex).json")
@@ -83,22 +103,31 @@ actor PageRegionStore {
         let detected = await task.value
         inFlight[pageID] = nil
 
-        guard let detected else { return nil }
+        guard var detected else { return nil }
+        detected.imageFingerprint = fingerprint
+        detected.regions = QuestionRegion.filterGrounded(
+            detected.regions.filter(\.isPlausible),
+            ocrBlocks: payload.ocrBlocks
+        )
         cache[pageID] = detected
         if let encoded = try? JSONEncoder().encode(detected) {
             try? encoded.write(to: fileURL, options: .atomic)
         }
-        return dictionary(from: detected, refs: refs)
+        return dictionary(from: detected, refs: refs, imageFingerprint: fingerprint)
     }
 
     private func dictionary(
         from set: QuestionRegionSet?,
-        refs: [String]
+        refs: [String],
+        imageFingerprint: String? = nil
     ) -> [String: QuestionRegion]? {
         guard let set,
               set.version == QuestionRegionSet.currentVersion,
               set.refsSignature == QuestionRegionSet.signature(for: refs)
         else { return nil }
+        if let imageFingerprint, set.imageFingerprint != imageFingerprint {
+            return nil
+        }
         return Dictionary(uniqueKeysWithValues: set.regions.map { ($0.questionRef, $0) })
     }
 }

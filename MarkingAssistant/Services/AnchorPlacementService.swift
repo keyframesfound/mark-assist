@@ -54,38 +54,104 @@ enum AnchorPlacementService {
             // Page: on the worksheet the answer's page IS the blank paper's
             // page — never trust the model's page guess there. On separate
             // sheets the model's page stands if it is at least in range.
-            let page: Int
+            let preferredPage: Int
             switch layoutMode {
             case .onWorksheet:
-                page = clampPage(spec?.blankPageIndex ?? marked.pageIndex, pageCount)
+                preferredPage = clampPage(spec?.blankPageIndex ?? marked.pageIndex, pageCount)
             case .separateSheets:
                 if marked.pageIndex >= 0, marked.pageIndex < max(pageCount, 1) {
-                    page = marked.pageIndex
+                    preferredPage = marked.pageIndex
                 } else {
-                    page = clampPage(spec?.blankPageIndex ?? marked.pageIndex, pageCount)
+                    preferredPage = clampPage(spec?.blankPageIndex ?? marked.pageIndex, pageCount)
                 }
             }
 
-            let blocks = blocksByPage[page] ?? []
-            let fallback = Placement(
-                pageIndex: page,
-                anchorX: marked.anchorX,
-                anchorY: marked.anchorY
-            )
+            // OCR is the ground truth for where the question is printed. The
+            // scheme's blank_page_index and the model's page_index are both
+            // guesses; if the ref is not on the preferred page but is printed
+            // on one other page, that page wins. Without this, a question
+            // whose page guess is wrong puts marks in the previous page's
+            // margin.
+            var page = preferredPage
+            var blocks = blocksByPage[page] ?? []
+            var refIndex = firstUnclaimedRefLine(in: blocks, page: page, ref: ref, claimed: claimed)
+            if refIndex == nil, pageCount > 1 {
+                // Only move when the ref is printed on exactly one other page.
+                // A bare "1" can appear on several; guessing another page is
+                // worse than the model anchor plus the same-column snap.
+                var alternatives: [(page: Int, blocks: [OCRTextBlock], index: Int)] = []
+                for candidate in 0..<pageCount where candidate != page {
+                    let candidateBlocks = blocksByPage[candidate] ?? []
+                    if let found = firstUnclaimedRefLine(
+                        in: candidateBlocks,
+                        page: candidate,
+                        ref: ref,
+                        claimed: claimed
+                    ) {
+                        alternatives.append((candidate, candidateBlocks, found))
+                    }
+                }
+                if alternatives.count == 1 {
+                    page = alternatives[0].page
+                    blocks = alternatives[0].blocks
+                    refIndex = alternatives[0].index
+                }
+            }
 
             // The printed question line this mark belongs to.
-            guard let refIndex = firstUnclaimedRefLine(in: blocks, page: page, ref: ref, claimed: claimed) else {
-                placements[index] = clamped(fallback)
+            guard let refIndex else {
+                // No ref line: the model's point is a guess. Put the mark
+                // beside the nearest real line of text in the same column
+                // instead of in blank space or on the other column's work.
+                let columns = PageColumns(ocrBlocks: blocks)
+                let leftSide = blocks.contains { $0.x + $0.width / 2 < 0.5 }
+                let rightSide = blocks.contains { $0.x + $0.width / 2 >= 0.5 }
+                let probe = OCRTextBlock(
+                    text: "",
+                    x: marked.anchorX,
+                    y: marked.anchorY,
+                    width: 0.001,
+                    height: 0.001
+                )
+                let sameColumn = blocks.filter { block in
+                    if columns.gutter != nil {
+                        return columns.isSameColumn(block, probe)
+                    }
+                    guard leftSide && rightSide else { return true }
+                    return (block.x + block.width / 2 < 0.5)
+                        == (marked.anchorX < 0.5)
+                }
+                if let nearest = sameColumn.min(by: {
+                    abs($0.midY - marked.anchorY) < abs($1.midY - marked.anchorY)
+                }) {
+                    placements[index] = clamped(Placement(
+                        pageIndex: page,
+                        anchorX: min(nearest.x + nearest.width + 0.022, 0.93),
+                        anchorY: nearest.midY
+                    ))
+                } else {
+                    placements[index] = clamped(Placement(
+                        pageIndex: page,
+                        anchorX: marked.anchorX,
+                        anchorY: marked.anchorY
+                    ))
+                }
                 continue
             }
             claimed.insert("\(page):\(refIndex)")
             let refBlock = blocks[refIndex]
+            let columns = PageColumns(ocrBlocks: blocks)
 
             // Answer zone: from this question's line down to the next
             // question's ref line (any rubric ref, or a printed ref the
             // rubric missed), else the page foot.
             let zoneTop = refBlock.y + refBlock.height
             let zoneBottom = blocks.dropFirst(refIndex + 1).first(where: { block in
+                // A zone never crosses into the neighbouring column: on a
+                // two-column worksheet the next ref below is often the other
+                // column's question, which would cut the zone to nothing or
+                // hand this mark the other column's answer.
+                guard columns.isSameColumn(block, refBlock) else { return false }
                 let text = normalized(block.text)
                 return allRefVariants.contains { matchesRef(text, ref: $0) }
                     || looksLikePrintedRef(block.text)
@@ -96,6 +162,7 @@ enum AnchorPlacementService {
             let inZone = blocks.enumerated().filter { blockIndex, block in
                 blockIndex != refIndex
                     && !claimed.contains("\(page):\(blockIndex)")
+                    && columns.isSameColumn(block, refBlock)
                     && block.midY > zoneTop && block.midY < zoneBottom
             }
             let lowest = inZone.max { lhs, rhs in lhs.element.midY < rhs.element.midY }
@@ -232,12 +299,16 @@ enum AnchorPlacementService {
     /// standalone "4" — still bound an answer zone, so a mark can never bleed
     /// into the next question when the extraction came back incomplete.
     private static let genericRefPattern = try? NSRegularExpression(
-        pattern: "^(\\d{1,2}\\([a-z]{1,2}\\)|\\d{1,2}[.:](?!\\d)|\\d{1,2}$)"
+        pattern: "^(\\d{1,2}(\\([a-z]{1,2}\\))+|\\d{1,2}[a-z]?[.:]?)$"
     )
 
-    private static func looksLikePrintedRef(_ blockText: String) -> Bool {
+    /// A printed question label the rubric never extracted: "3(b)", "4.",
+    /// "4a" or a bare "5" on its own line. A numbered line of working like
+    /// "1. RAM is volatile" must not match, or it collapses the answer zone.
+    static func looksLikePrintedRef(_ blockText: String) -> Bool {
         guard let genericRefPattern else { return false }
         let text = normalized(blockText)
+        guard text.count <= 10 else { return false }
         let range = NSRange(text.startIndex..., in: text)
         return genericRefPattern.firstMatch(in: text, range: range) != nil
     }

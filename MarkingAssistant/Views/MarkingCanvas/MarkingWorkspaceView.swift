@@ -908,24 +908,30 @@ struct MarkingWorkspaceView: View {
     private func reanchorCurrent() {
         guard reanchoredSubmissions.insert(current.id).inserted else { return }
         let submission = current
-        let refs = sortedSpecs.map(\.questionRef)
+        let specs = sortedSpecs
         Task {
             AnchorPlacementService.repairAnchors(for: submission)
-            await refineAnchorsWithRegions(for: submission, refs: refs)
+            await refineAnchorsWithRegions(for: submission, specs: specs)
         }
     }
 
     /// Asks the region store for this paper's boxes (cached or fresh) and
     /// moves any mark that the model's answer box says is in the wrong place.
-    private func refineAnchorsWithRegions(for submission: Submission, refs: [String]) async {
-        guard !refs.isEmpty, !submission.results.isEmpty else { return }
+    private func refineAnchorsWithRegions(for submission: Submission, specs: [QuestionSpec]) async {
+        guard !specs.isEmpty, !submission.results.isEmpty else { return }
         var byPage: [Int: [String: QuestionRegion]] = [:]
         for page in submission.pages {
+            // Only ask about questions the blank paper puts on this page. The
+            // model will happily invent a box for a ref it cannot see.
+            let pageRefs = specs
+                .filter { $0.blankPageIndex == page.pageIndex }
+                .map(\.questionRef)
+            guard !pageRefs.isEmpty else { continue }
             if let regions = await PageRegionStore.shared.regions(
                 pageID: page.id,
                 pageIndex: page.pageIndex,
                 imageRelativePath: page.imageRelativePath,
-                refs: refs
+                refs: pageRefs
             ) {
                 byPage[page.pageIndex] = regions
             }

@@ -89,8 +89,13 @@ enum CropBandCalculator {
         in regions: [QuestionRegion]
     ) -> Double? {
         guard let own = regions.first(where: { $0.questionRef == ref }) else { return nil }
+        let columns = PageColumns(boxes: regions.map(\.questionBox))
         return regions
-            .filter { $0.questionRef != ref && $0.questionBox.minY > own.questionBox.minY + 0.001 }
+            .filter {
+                $0.questionRef != ref
+                    && columns.sharesColumn($0.questionBox, own.questionBox)
+                    && $0.questionBox.minY > own.questionBox.minY + 0.001
+            }
             .map(\.questionBox.minY)
             .min()
     }
@@ -198,12 +203,13 @@ enum CropBandCalculator {
     /// `"3(b)"`, `"4."`, `"2:"`, or a bare `"5"` on its own line. Mirrors
     /// `AnchorPlacementService`, so both agree on where a question begins.
     private static let genericRefPattern = try? NSRegularExpression(
-        pattern: "^(\\d{1,2}\\([a-z]{1,2}\\)|\\d{1,2}[.:](?!\\d)|\\d{1,2}$)"
+        pattern: "^(\\d{1,2}(\\([a-z]{1,2}\\))+|\\d{1,2}[a-z]?[.:]?)$"
     )
 
     static func looksLikePrintedRef(_ text: String) -> Bool {
         guard let genericRefPattern else { return false }
         let normalized = normalized(text)
+        guard normalized.count <= 10 else { return false }
         let range = NSRange(normalized.startIndex..., in: normalized)
         return genericRefPattern.firstMatch(in: normalized, range: range) != nil
     }
