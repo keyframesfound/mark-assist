@@ -38,9 +38,24 @@ actor PageRegionStore {
         let fileURL = directory.appendingPathComponent("regions_page_\(pageIndex).json")
 
         if let data = try? Data(contentsOf: fileURL),
-           let stored = try? JSONDecoder().decode(QuestionRegionSet.self, from: data),
+           var stored = try? JSONDecoder().decode(QuestionRegionSet.self, from: data),
            stored.version == QuestionRegionSet.currentVersion,
            stored.refsSignature == signature {
+            // Boxes written before the refiner existed end where the model
+            // guessed. Re-fit them on read, from the page's own OCR lines, so
+            // a cache hit gets the same geometry a fresh detection would.
+            let ocrURL = directory.appendingPathComponent("ocr_page_\(pageIndex).json")
+            let blocks = (try? JSONDecoder().decode(
+                OCRPageResult.self,
+                from: (try? Data(contentsOf: ocrURL)) ?? Data()
+            ))?.blocks ?? []
+            let refined = AnswerRegionRefiner.refine(stored.regions, ocrBlocks: blocks)
+            if refined != stored.regions {
+                stored.regions = refined
+                if let encoded = try? JSONEncoder().encode(stored) {
+                    try? encoded.write(to: fileURL, options: .atomic)
+                }
+            }
             cache[pageID] = stored
             return dictionary(from: stored, refs: refs)
         }
@@ -90,6 +105,7 @@ actor PageRegionStore {
         // would then crash every later open of this page.
         var seen = Set<String>()
         detected.regions = detected.regions.filter { seen.insert($0.questionRef).inserted }
+        detected.regions = AnswerRegionRefiner.refine(detected.regions, ocrBlocks: ocr?.blocks ?? [])
         cache[pageID] = detected
         if let encoded = try? JSONEncoder().encode(detected) {
             try? encoded.write(to: fileURL, options: .atomic)

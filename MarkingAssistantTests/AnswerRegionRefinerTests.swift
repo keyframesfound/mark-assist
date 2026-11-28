@@ -1,0 +1,141 @@
+import XCTest
+@testable import MarkingAssistant
+
+/// The vision pass finds where an answer starts and guesses where it stops.
+/// These pin the page's own rules for the end of the box, so a long answer is
+/// never left half-highlighted and a short one never swallows the next
+/// question.
+final class AnswerRegionRefinerTests: XCTestCase {
+    private func region(
+        _ ref: String = "16(a)",
+        questionY: Double = 0.30,
+        answerY: Double = 0.36,
+        answerH: Double = 0.10
+    ) -> QuestionRegion {
+        QuestionRegion(
+            questionRef: ref,
+            questionBox: NormalizedBox(x: 0.08, y: questionY, w: 0.84, h: 0.03),
+            answerBox: NormalizedBox(x: 0.08, y: answerY, w: 0.83, h: answerH)
+        )
+    }
+
+    private func line(_ y: Double, height: Double = 0.02) -> OCRTextBlock {
+        OCRTextBlock(text: "line", x: 0.08, y: y, width: 0.8, height: height)
+    }
+
+    func testAnswerGrowsToTheLastRecognisedLine() {
+        // Detection stopped a line early at 0.435; the writing runs to 0.484.
+        let refined = AnswerRegionRefiner.refine(
+            [region(answerY: 0.36, answerH: 0.075)],
+            ocrBlocks: [line(0.365), line(0.39), line(0.415), line(0.44), line(0.464)]
+        )
+
+        XCTAssertEqual(refined[0].answerBox.maxY, 0.488, accuracy: 0.0001,
+                       "The last handwriting line must be inside the box")
+        XCTAssertEqual(refined[0].answerBox.minY, 0.36, accuracy: 0.0001,
+                       "Growing must not move the answer's start")
+    }
+
+    func testAnswerStopsBeforeTheNextQuestion() {
+        // 17(d) on the Unit E paper: the box ran into 17(e)'s printed line.
+        let regions = [
+            region("17(d)", questionY: 0.516, answerY: 0.553, answerH: 0.100),
+            region("17(e)", questionY: 0.647, answerY: 0.688, answerH: 0.06),
+        ]
+        let refined = AnswerRegionRefiner.refine(regions)
+        let answer = refined.first { $0.questionRef == "17(d)" }!.answerBox
+
+        XCTAssertEqual(answer.maxY, 0.641, accuracy: 0.0001,
+                       "A box must stop clear of the next printed question")
+    }
+
+    func testATrimKeepsAtLeastOneLine() {
+        let regions = [
+            region("1", questionY: 0.10, answerY: 0.128, answerH: 0.004),
+            region("2", questionY: 0.135, answerY: 0.16, answerH: 0.02),
+        ]
+        let refined = AnswerRegionRefiner.refine(regions)
+        let answer = refined.first { $0.questionRef == "1" }!.answerBox
+
+        XCTAssertGreaterThanOrEqual(answer.h, 0.012, "A trim must leave a readable box")
+    }
+
+    func testMultipleChoiceRowMatesAreLeftAlone() {
+        let regions = [
+            QuestionRegion(
+                questionRef: "1",
+                questionBox: NormalizedBox(x: 0.089, y: 0.106, w: 0.02, h: 0.021),
+                answerBox: NormalizedBox(x: 0.109, y: 0.106, w: 0.045, h: 0.028)
+            ),
+            QuestionRegion(
+                questionRef: "2",
+                questionBox: NormalizedBox(x: 0.172, y: 0.106, w: 0.02, h: 0.021),
+                answerBox: NormalizedBox(x: 0.192, y: 0.106, w: 0.045, h: 0.028)
+            ),
+        ]
+        let refined = AnswerRegionRefiner.refine(regions)
+
+        for original in regions {
+            let answer = refined.first { $0.questionRef == original.questionRef }!.answerBox
+            XCTAssertEqual(answer, original.answerBox,
+                           "A tick box that already matches the grid is not resized")
+        }
+    }
+
+    func testPrintedQuestionTextAboveTheAnswerIsIgnored() {
+        let refined = AnswerRegionRefiner.refine(
+            [region(answerY: 0.36, answerH: 0.05)],
+            ocrBlocks: [line(0.30), line(0.34)]
+        )
+        XCTAssertEqual(refined[0].answerBox.maxY, 0.41, accuracy: 0.0001,
+                       "Only lines inside the answer's band can move its end")
+    }
+
+    func testAPrintedHeadingBelowATickDoesNotExtendTheBox() {
+        // 15 on the Unit E paper: a multiple-choice tick, then the Section B
+        // heading and question 16. The tick must not grow over the heading.
+        let regions = [
+            region("15", questionY: 0.139, answerY: 0.139, answerH: 0.028),
+            region("16(a)", questionY: 0.353, answerY: 0.353, answerH: 0.134),
+        ]
+        let refined = AnswerRegionRefiner.refine(
+            regions,
+            ocrBlocks: [line(0.196, height: 0.012), line(0.213, height: 0.012), line(0.231, height: 0.012)]
+        )
+        let answer = refined.first { $0.questionRef == "15" }!.answerBox
+
+        XCTAssertEqual(answer.maxY, 0.167, accuracy: 0.0001,
+                       "Printed text below a tick is not the student's answer")
+    }
+
+    func testTheLastAnswerStopsAtItsOwnLastLineNotTheFooter() {
+        // 17(e): the box ends at 0.749; the page footer is far below.
+        let refined = AnswerRegionRefiner.refine(
+            [region("17(e)", questionY: 0.647, answerY: 0.688, answerH: 0.061)],
+            ocrBlocks: [line(0.70), line(0.73), line(0.946, height: 0.02)]
+        )
+        let answer = refined[0].answerBox
+
+        XCTAssertEqual(answer.maxY, 0.754, accuracy: 0.0001,
+                       "The footer must not stretch the answer box")
+    }
+
+    func testABoxThatSwallowedTheSectionBelowIsTrimmedBack() {
+        // A stored box from the first refiner build ran from 16(a) to the page
+        // footer. The recognised writing ends at 0.836.
+        let refined = AnswerRegionRefiner.refine(
+            [region("16(a)", questionY: 0.30, answerY: 0.353, answerH: 0.617)],
+            ocrBlocks: [line(0.365), line(0.39), line(0.414), line(0.433), line(0.454), line(0.481), line(0.816)]
+        )
+        XCTAssertEqual(refined[0].answerBox.maxY, 0.505, accuracy: 0.0001,
+                       "The box must end with the writing, not the footer")
+    }
+
+    func testEveryRegionSurvivesTheRefinement() {
+        let regions = (0..<5).map { index in
+            region("\(index)", questionY: 0.1 * Double(index), answerY: 0.1 * Double(index) + 0.04)
+        }
+        let refined = AnswerRegionRefiner.refine(regions)
+        XCTAssertEqual(Set(refined.map(\.questionRef)), Set(regions.map(\.questionRef)))
+    }
+}
