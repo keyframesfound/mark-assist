@@ -256,11 +256,11 @@ enum MarkLabelLayout {
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            // The note is one row, always, and short on purpose: twelve words
-            // is the headline of the sentence, not its argument. A longer note
-            // made the type shrink to fit the row, and a note nobody can read
-            // is worse than no note at all.
-            let text = shortened(raw, maxWords: 7, maxCharacters: 46)
+            // The note is one row and the whole first sentence: a comment
+            // that stops at "eye strain with…" is a comment the teacher has to
+            // go to the sidebar to finish. The row takes the page's width and
+            // the type gives way first, down to a floor that is still legible.
+            let text = shortened(raw).trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -363,7 +363,7 @@ enum MarkLabelLayout {
     /// How wide a note may be. Not the answer's column — the printed page is
     /// fair game for a note, and one row needs every point of it.
     private static func widestNoteWidth(content: (left: CGFloat, right: CGFloat)) -> CGFloat {
-        min(max(content.right - content.left, 0.12), 0.70)
+        min(max(content.right - content.left, 0.12), 0.92)
     }
 
     /// A note's page-normalized box, sized the way it is drawn: one row of

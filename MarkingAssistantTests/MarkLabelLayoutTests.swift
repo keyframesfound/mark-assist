@@ -388,7 +388,7 @@ final class MarkLabelLayoutTests: XCTestCase {
             "A long note must not grow taller — it runs wider instead"
         )
         XCTAssertGreaterThan(longNote.frame.width, shortNote.frame.width)
-        XCTAssertLessThanOrEqual(longNote.frame.width, 0.80 + 0.0001, "…but no wider than the note's column")
+        XCTAssertLessThanOrEqual(longNote.frame.width, 0.92 + 0.0001, "…but no wider than the note's column")
     }
 
     /// The mark's own box sits in the margin beside the answer. A note placed
