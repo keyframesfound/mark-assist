@@ -105,4 +105,18 @@ final class AnswerRegionVerdictTests: XCTestCase {
             "An undecided region always shows — its suggested mark still needs a decision"
         )
     }
+
+    // MARK: Region tint
+
+    /// The paper's colour answers "did this get the mark?", not "has the
+    /// teacher settled it?" — a suggestion the AI scored 2/3 must read red.
+    func testTheRegionTintFollowsTheMarkNotTheDecision() {
+        XCTAssertEqual(AnswerRegionOverlay.tint(value: 3, maxValue: 3), MAInk.full)
+        XCTAssertEqual(AnswerRegionOverlay.tint(value: 2, maxValue: 3), MAInk.pen)
+        XCTAssertEqual(AnswerRegionOverlay.tint(value: 0, maxValue: 1), MAInk.pen)
+    }
+
+    func testAZeroMarkIsLostNotUndecided() {
+        XCTAssertEqual(AnswerRegionOverlay.tint(value: 0, maxValue: 1), MAInk.pen)
+    }
 }

@@ -296,6 +296,53 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertTrue(labels.isEmpty)
     }
 
+    /// Handwriting OCR cannot tell from print on its own: a line the caller
+    /// says is the student's pen may never be covered, even though OCR read
+    /// it as text.
+    ///
+    /// Ink over the whole page makes the outcome independent of the mask's
+    /// row order: every slot has ink, so only the printed allowance can free
+    /// one.
+    func testANoteNeverCoversHandwritingTheCallerFlagged() throws {
+        let map = try inkMap(blocks: [CGRect(x: 0, y: 0, width: 1, height: 1)])
+        let box = ScoreBox(questionRef: "16(a)", rect: CGRect(x: 0.6, y: 0.44, width: 0.3, height: 0.04))
+        let handwriting = OCRTextBlock(text: "I.CVS the learner may suffer", x: 0, y: 0, width: 1, height: 1)
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["16(a)": "Two complete matched sets"],
+            ocrBlocks: [handwriting],
+            printedBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["16(a)": CGPoint(x: 0.9, y: 0.46)]
+        )
+
+        XCTAssertTrue(labels.isEmpty, "Every slot sits on the writing, so the note is dropped")
+    }
+
+    /// The same ink, declared as print, is allowed: the paper lets a note sit
+    /// on its own question text.
+    func testANoteMayCoverALineTheCallerCallsPrinted() throws {
+        let map = try inkMap(blocks: [CGRect(x: 0, y: 0, width: 1, height: 1)])
+        let box = ScoreBox(questionRef: "16(a)", rect: CGRect(x: 0.6, y: 0.44, width: 0.3, height: 0.04))
+        let printed = OCRTextBlock(text: "improvement and explain how", x: 0, y: 0, width: 1, height: 1)
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["16(a)": "Two complete matched sets"],
+            ocrBlocks: [printed],
+            printedBlocks: [printed],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["16(a)": CGPoint(x: 0.9, y: 0.46)]
+        )
+
+        XCTAssertNotNil(labels["16(a)"])
+    }
+
     /// Fifteen "C correctly given." notes would bury a multiple-choice grid
     /// without telling the teacher anything the score box does not.
     func testAVerdictOnlyNoteIsDropped() {

@@ -37,13 +37,14 @@ struct AnswerRegionOverlay: View {
     /// that does not start at the sheet's top.
     var pageOffsetY: CGFloat = 0
 
-    /// The tint that says at a glance how the question went.
-    static func tint(for verdict: AnswerRegionVerdict) -> Color {
-        switch verdict {
-        case .fullMarks: MAInk.full
-        case .lostMarks: MAInk.pen
-        case .undecided: MAInk.ai
-        }
+    /// The tint that says at a glance how the question went: green when the
+    /// mark showing is the full mark, red when it is not.
+    ///
+    /// The verdict alone is not enough — an AI suggestion is still
+    /// "undecided", yet the teacher needs to see which answers it thinks lost
+    /// marks. So the colour follows the number on the paper, whoever set it.
+    static func tint(value: Double, maxValue: Double) -> Color {
+        maxValue > 0 && value >= maxValue - 0.001 ? MAInk.full : MAInk.pen
     }
 
     var body: some View {
@@ -62,7 +63,7 @@ struct AnswerRegionOverlay: View {
     }
 
     private func markView(_ mark: Mark) -> some View {
-        let tint = Self.tint(for: mark.verdict)
+        let tint = Self.tint(value: mark.value, maxValue: mark.maxValue)
         let region = CGRect(
             x: mark.box.x * pageWidth,
             y: mark.box.y * pageHeight + pageOffsetY,

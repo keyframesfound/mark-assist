@@ -581,12 +581,11 @@ struct PageCompositeView: View {
         Dictionary(
             visibleResults.map { result in
                 let verdict = AnswerRegionVerdict.of(result)
-                let tint: Color = switch verdict {
-                case .fullMarks: MAInk.full
-                case .lostMarks: MAInk.pen
-                case .undecided: MAColor.onSurfaceVariant
-                }
-                return (result.questionRef, tint)
+                let value = verdict == .undecided ? result.aiMark : result.finalMark
+                return (
+                    result.questionRef,
+                    AnswerRegionOverlay.tint(value: value, maxValue: result.maxMark)
+                )
             },
             uniquingKeysWith: { first, _ in first }
         )
@@ -655,10 +654,30 @@ struct PageCompositeView: View {
             boxes: noteBoxes,
             texts: texts,
             ocrBlocks: pageBlocks,
+            printedBlocks: printedBlocks(pageBlocks),
             pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
             ink: inkMap,
             answerAnchors: anchors
         )
+    }
+
+    /// The OCR lines that are the paper's print, not the student's pen.
+    ///
+    /// OCR reads handwriting as text, so a note placed by the ink search would
+    /// otherwise treat the student's own answer as printable space and land on
+    /// top of it. A line that falls inside an answer region is writing; every
+    /// other line is the sheet.
+    private func printedBlocks(_ blocks: [OCRTextBlock]) -> [OCRTextBlock] {
+        let answers = pageRegions.values.map { $0.answerBox.cgRect }
+        return blocks.filter { block in
+            let rect = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
+            let area = max(rect.width * rect.height, 0.0001)
+            return !answers.contains { answer in
+                let overlap = rect.intersection(answer)
+                guard !overlap.isNull, !overlap.isEmpty else { return false }
+                return (overlap.width * overlap.height) / area > 0.2
+            }
+        }
     }
 
     // MARK: Bookmarks

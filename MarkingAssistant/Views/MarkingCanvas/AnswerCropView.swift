@@ -168,12 +168,12 @@ struct AnswerCropView: View {
     private var noteTints: [String: Color] {
         Dictionary(
             visibleResults.map { result in
-                let tint: Color = switch AnswerRegionVerdict.of(result) {
-                case .fullMarks: MAInk.full
-                case .lostMarks: MAInk.pen
-                case .undecided: MAColor.onSurfaceVariant
-                }
-                return (result.questionRef, tint)
+                let verdict = AnswerRegionVerdict.of(result)
+                let value = verdict == .undecided ? result.aiMark : result.finalMark
+                return (
+                    result.questionRef,
+                    AnswerRegionOverlay.tint(value: value, maxValue: result.maxMark)
+                )
             },
             uniquingKeysWith: { first, _ in first }
         )
@@ -448,6 +448,21 @@ struct AnswerCropView: View {
     /// margin, while a note beside the writing reads as a comment on it. A
     /// question with no region keeps its box and its mark anchor, so the rule
     /// degrades to exactly the old one.
+    /// The OCR lines that are the paper's print rather than the student's pen.
+    /// A line inside an answer region is writing; a note may never cover it.
+    private var printedBlocks: [OCRTextBlock] {
+        let answers = regions.values.map { $0.answerBox.cgRect }
+        return pageBlocks.filter { block in
+            let rect = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
+            let area = max(rect.width * rect.height, 0.0001)
+            return !answers.contains { answer in
+                let overlap = rect.intersection(answer)
+                guard !overlap.isNull, !overlap.isEmpty else { return false }
+                return (overlap.width * overlap.height) / area > 0.2
+            }
+        }
+    }
+
     private func markLabels(
         boxes: [ScoreBox],
         results: [QuestionResult],
@@ -490,6 +505,7 @@ struct AnswerCropView: View {
             boxes: noteBoxes,
             texts: texts,
             ocrBlocks: pageBlocks,
+            printedBlocks: printedBlocks,
             pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
             ink: inkMap,
             answerAnchors: anchors,

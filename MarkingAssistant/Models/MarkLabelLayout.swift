@@ -93,6 +93,7 @@ enum MarkLabelLayout {
         boxes: [ScoreBox],
         texts: [String: String],
         ocrBlocks: [OCRTextBlock],
+        printedBlocks: [OCRTextBlock]? = nil,
         pageMargins: (left: CGFloat, right: CGFloat),
         ink: PageInkMap? = nil,
         answerAnchors: [String: CGPoint] = [:],
@@ -134,6 +135,14 @@ enum MarkLabelLayout {
         // for white space near the answer and only settles on printed text
         // when the section has none. Without one (tests, exports that have no
         // bitmap) the rectangle rules below still hold.
+        // Only the printed page may be covered by a note. An OCR line that
+        // sits inside an answer region is the student's handwriting, and the
+        // caller says so by leaving it out of this list.
+        let printedRects = (printedBlocks ?? ocrBlocks).map {
+            CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+                .insetBy(dx: -0.003, dy: -0.003)
+        }
+
         if let ink {
             return inkPlacements(
                 ink: ink,
@@ -144,7 +153,7 @@ enum MarkLabelLayout {
                 pageBounds: pageBounds,
                 anchors: answerAnchors,
                 band: band,
-                printed: ocrObstacles
+                printed: printedRects
             )
         }
 
@@ -223,62 +232,101 @@ enum MarkLabelLayout {
 
         for box in ordered {
             guard let raw = texts[box.questionRef] else { continue }
-            let text = shortened(raw, maxWords: 18, maxCharacters: characterCap)
-            guard !text.isEmpty, !isRedundant(text) else { continue }
-
-            let size = noteSize(text: text, aspect: aspect, content: content)
             // The AI's anchor is the student's answer itself; a mark with no
             // anchor falls back to the box's outer edge, which is where the
             // answer ended as far as the boxes know.
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            var best: (frame: CGRect, score: CGFloat)?
-            for candidate in candidates(
-                box: box.rect,
-                anchor: anchor,
-                size: size,
-                content: content,
-                pageBounds: pageBounds,
-                ink: ink
-            ).compactMap({ candidate in
-                // The question feed shows a band of the page and clips the
-                // rest, so a note must fit inside the band or it is invisible.
-                guard let band else { return candidate }
-                guard band.upperBound - band.lowerBound >= candidate.height else { return nil }
-                let y = min(max(candidate.minY, band.lowerBound), band.upperBound - candidate.height)
-                return CGRect(x: candidate.minX, y: y, width: candidate.width, height: candidate.height)
-            }) {
-                // Notes never stack on each other, however blank the spot.
-                guard !accepted.contains(where: { $0.intersects(candidate) }) else { continue }
+            // A dense page has no room for the whole sentence beside the
+            // writing. The note is a reminder, not the reasoning, so a shorter
+            // version gets the same paper before the note is dropped — never
+            // the student's ink.
+            let attempts = [
+                shortened(raw, maxWords: 18, maxCharacters: characterCap),
+                shortened(raw, maxWords: 5, maxCharacters: 34),
+            ].filter { !$0.isEmpty && !isRedundant($0) }
+            guard !attempts.isEmpty else { continue }
 
-                // Ink that is not the printed question is the student's work
-                // or a mark already on the page: never cover that. The printed
-                // text is fair game, which is the one thing the paper allows.
-                let inked = ink.ink(in: candidate)
-                let onPrinted = printed.reduce(0) { total, rect in
-                    let overlap = candidate.intersection(rect)
-                    guard !overlap.isNull, !overlap.isEmpty else { return total }
-                    return total + ink.ink(in: overlap)
-                }
-                let freeInk = inked - min(onPrinted, inked)
-                guard freeInk <= Self.freeInkTolerance else { continue }
-
-                // Blank beats printed, and only then does distance decide.
-                let tier: CGFloat = inked == 0 ? 0 : 1
-                let centre = CGPoint(x: candidate.midX, y: candidate.midY)
-                let distance = hypot(centre.x - anchor.x, centre.y - anchor.y)
-                let score = tier * 10 + distance
-                if best == nil || score < best!.score {
-                    best = (candidate, score)
-                }
+            var placed: (frame: CGRect, text: String)?
+            for text in attempts {
+                let size = noteSize(text: text, aspect: aspect, content: content)
+                guard let frame = bestFrame(
+                    box: box.rect,
+                    anchor: anchor,
+                    size: size,
+                    content: content,
+                    pageBounds: pageBounds,
+                    ink: ink,
+                    printed: printed,
+                    band: band,
+                    accepted: accepted
+                ) else { continue }
+                placed = (frame, text)
+                break
             }
 
-            guard let chosen = best?.frame else { continue }
-            accepted.append(chosen.insetBy(dx: -0.003, dy: -0.003))
-            result[box.questionRef] = Placement(frame: chosen, text: text)
+            guard let placed else { continue }
+            accepted.append(placed.frame.insetBy(dx: -0.003, dy: -0.003))
+            result[box.questionRef] = Placement(frame: placed.frame, text: placed.text)
         }
         return result
+    }
+
+    /// The best slot for one note, or nil when every candidate would cover
+    /// the student's writing.
+    private static func bestFrame(
+        box: CGRect,
+        anchor: CGPoint,
+        size: CGSize,
+        content: (left: CGFloat, right: CGFloat),
+        pageBounds: CGRect,
+        ink: PageInkMap,
+        printed: [CGRect],
+        band: ClosedRange<CGFloat>?,
+        accepted: [CGRect]
+    ) -> CGRect? {
+        var best: (frame: CGRect, score: CGFloat)?
+        for candidate in candidates(
+            box: box,
+            anchor: anchor,
+            size: size,
+            content: content,
+            pageBounds: pageBounds,
+            ink: ink
+        ).compactMap({ candidate in
+            // The question feed shows a band of the page and clips the rest,
+            // so a note must fit inside the band or it is invisible.
+            guard let band else { return candidate }
+            guard band.upperBound - band.lowerBound >= candidate.height else { return nil }
+            let y = min(max(candidate.minY, band.lowerBound), band.upperBound - candidate.height)
+            return CGRect(x: candidate.minX, y: y, width: candidate.width, height: candidate.height)
+        }) {
+            // Notes never stack on each other, however blank the spot.
+            guard !accepted.contains(where: { $0.intersects(candidate) }) else { continue }
+
+            // Ink that is not the printed question is the student's work or a
+            // mark already on the page: never cover that. The printed text is
+            // fair game, which is the one thing the paper allows.
+            let inked = ink.ink(in: candidate)
+            let onPrinted = printed.reduce(0) { total, rect in
+                let overlap = candidate.intersection(rect)
+                guard !overlap.isNull, !overlap.isEmpty else { return total }
+                return total + ink.ink(in: overlap)
+            }
+            let freeInk = inked - min(onPrinted, inked)
+            guard freeInk <= Self.freeInkTolerance else { continue }
+
+            // Blank beats printed, and only then does distance decide.
+            let tier: CGFloat = inked == 0 ? 0 : 1
+            let centre = CGPoint(x: candidate.midX, y: candidate.midY)
+            let distance = hypot(centre.x - anchor.x, centre.y - anchor.y)
+            let score = tier * 10 + distance
+            if best == nil || score < best!.score {
+                best = (candidate, score)
+            }
+        }
+        return best?.frame
     }
 
     /// A note's page-normalized box, sized the way it is drawn: one line of
