@@ -343,6 +343,43 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertNotNil(labels["16(a)"])
     }
 
+    /// A note is one row. A long sentence is kept and the row runs wider —
+    /// what the teacher must never get is a paragraph sitting on the paper.
+    func testALongNoteIsOneRowWideRatherThanTall() throws {
+        let map = try inkMap(blocks: [])
+        let box = ScoreBox(questionRef: "16(a)", rect: CGRect(x: 0.1, y: 0.40, width: 0.55, height: 0.06))
+        let short = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["16(a)": "Two complete matched sets."],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["16(a)": CGPoint(x: 0.7, y: 0.43)]
+        )["16(a)"]
+        let long = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["16(a)": String(
+                repeating: "eye strain with anti-glare and wrist pain with an ergonomic keyboard, ",
+                count: 4
+            )],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["16(a)": CGPoint(x: 0.7, y: 0.43)]
+        )["16(a)"]
+
+        let shortNote = try XCTUnwrap(short)
+        let longNote = try XCTUnwrap(long)
+        XCTAssertEqual(
+            longNote.frame.height, shortNote.frame.height, accuracy: 0.0001,
+            "A long note must not grow taller — it runs wider instead"
+        )
+        XCTAssertGreaterThan(longNote.frame.width, shortNote.frame.width)
+        XCTAssertLessThanOrEqual(longNote.frame.width, 0.62 + 0.0001, "…but no wider than the note's column")
+    }
+
     /// The mark's own box sits in the margin beside the answer. A note placed
     /// near the answer's end must go round it, never through it.
     func testANoteNeverCrossesAScoreBox() throws {

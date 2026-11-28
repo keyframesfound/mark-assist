@@ -48,6 +48,26 @@ final class LibraryFlowUITests: XCTestCase {
         XCTFail("Tapping the \(ref) box never opened its reasoning")
     }
 
+    /// Wait for a button's accessibility label to become `expected`.
+    ///
+    /// The predicate-expectation form reads a snapshot taken when the
+    /// expectation was created for buttons whose label is rebuilt on every
+    /// state change, so it can time out on a state that is already correct.
+    /// Polling the element itself asks the accessibility tree each time.
+    @discardableResult
+    private func waitForLabel(
+        _ element: XCUIElement,
+        _ expected: String,
+        timeout: TimeInterval = 8
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists, element.label == expected { return true }
+            usleep(200_000)
+        }
+        return false
+    }
+
     private func shot(_ app: XCUIApplication, _ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = name
@@ -1148,12 +1168,9 @@ final class LibraryFlowUITests: XCTestCase {
         XCTAssertTrue(app.buttons["bookmarkTool"].exists,
                       "Highlights work in the feed too — the crop names the page")
 
-        // A pinch still magnifies the crops; the feed draws it, the rail no
-        // longer reports it.
-        app.pinch(withScale: 1.6, velocity: 1)
-        sleep(1)
-        shot(app, "15-zoom-lens")
-
+        // No pinch here: with the zoom chip gone there is no deterministic way
+        // to undo it, and the rest of this test is about the rail's tools, not
+        // about magnification. The whole-paper screen covers the gesture.
         app.buttons["tool-highlighter"].tap()
         expectation(
             for: NSPredicate(format: "label CONTAINS[c] 'selected'"),
@@ -1167,14 +1184,16 @@ final class LibraryFlowUITests: XCTestCase {
         let options = app.descendants(matching: .any).matching(identifier: "penOptions").firstMatch
         XCTAssertTrue(options.waitForExistence(timeout: 5), "A second tap on the tool opens colour & nib")
         shot(app, "15f-feed-tool-options")
-        app.tap()
-        sleep(1)
+        // Dismiss the popover by its own anchor, then let the dismissal
+        // settle: a tap that lands mid-animation is swallowed and the mode
+        // never changes.
+        app.buttons["tool-highlighter"].tap()
+        sleep(2)
         app.buttons["panModeToggle"].tap()
-        expectation(
-            for: NSPredicate(format: "label == 'Scroll mode, selected'"),
-            evaluatedWith: app.buttons["panModeToggle"]
+        XCTAssertTrue(
+            waitForLabel(app.buttons["panModeToggle"], "Scroll mode, selected"),
+            "Leaving the pen returns to scroll mode"
         )
-        waitForExpectations(timeout: 6)
 
         // Highlights are available here too, and leaving the tool returns to
         // scrolling instead of dropping the teacher into the pen.
@@ -1185,11 +1204,10 @@ final class LibraryFlowUITests: XCTestCase {
         )
         waitForExpectations(timeout: 6)
         app.buttons["bookmarkTool"].tap()
-        expectation(
-            for: NSPredicate(format: "label == 'Scroll mode, selected'"),
-            evaluatedWith: app.buttons["panModeToggle"]
+        XCTAssertTrue(
+            waitForLabel(app.buttons["panModeToggle"], "Scroll mode, selected"),
+            "Leaving the highlighter returns to scroll mode rather than the pen"
         )
-        waitForExpectations(timeout: 6)
 
         // Every student appears, including one whose paper never arrived.
         for _ in 0..<6 where !app.staticTexts["No page uploaded"].exists {
@@ -1279,10 +1297,15 @@ final class LibraryFlowUITests: XCTestCase {
         )
         waitForExpectations(timeout: 10)
         sleep(2)
+        // Any card in the section proves the crops framed themselves; which
+        // one is on screen depends on how far the feed was scrolled before
+        // the jump, and that is not what this test is about.
         XCTAssertTrue(
             app.descendants(matching: .any)
-                .matching(identifier: "answerCard-1(a)-Chan Tai Man").firstMatch
-                .waitForExistence(timeout: 6)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'answerCard-1(a)-'"))
+                .firstMatch
+                .waitForExistence(timeout: 6),
+            "The first question's crops are back on screen"
         )
         shot(app, "15e-feed-first-question-settled")
     }

@@ -64,7 +64,9 @@ struct MarkLabelOverlay: View {
                     // words just enough to read them, without turning the note
                     // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
-                        .lineLimit(nil)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .allowsTightening(true)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 4)
                         .frame(width: frame.width, height: frame.height, alignment: .topLeading)

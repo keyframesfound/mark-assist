@@ -147,6 +147,11 @@ final class CanvasToolController: ObservableObject {
     /// The ink tool that was in hand before the eraser, so the Pencil's
     /// double-tap can give it back. Updated by every non-eraser `apply`.
     private var lastInkTool: MarkingTool = .redPen
+    /// Whether the paper was in scroll mode when the highlighter took the
+    /// touches. Leaving the highlighter puts that mode back: a teacher who was
+    /// scrolling a paper before highlighting a line is still scrolling after,
+    /// not suddenly holding a pen.
+    private var wasPanModeBeforeBookmark = true
     /// The canvas undo/redo targets (most recently updated page).
     weak var canvas: PKCanvasView? {
         didSet {
@@ -253,10 +258,20 @@ final class CanvasToolController: ObservableObject {
 
     /// The highlight tool takes the page's touches so its overlays can be drawn
     /// and rearranged; the Pencil does both, so there is no mode to pick first.
+    ///
+    /// Putting the highlighter down restores the mode it interrupted. Leaving
+    /// both flags false — the old behaviour — meant the Pencil drew instead of
+    /// scrolling, so a teacher who tapped "highlight" and changed their mind
+    /// found themselves inking the paper.
     func setBookmarkMode(_ enabled: Bool) {
+        if enabled {
+            wasPanModeBeforeBookmark = isPanMode
+        }
         isBookmarkToolActive = enabled
         if enabled {
             isPanMode = false
+        } else {
+            isPanMode = wasPanModeBeforeBookmark
         }
         for case let canvas as PKCanvasView in canvases.allObjects {
             canvas.isUserInteractionEnabled = inkInteractionEnabled

@@ -237,10 +237,16 @@ enum MarkLabelLayout {
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            // The note carries its whole sentence, wrapped inside its panel.
-            // Cutting it to a few words saved space but cost the reason the
-            // mark was given, which is the only thing the note is for.
-            let text = shortened(raw)
+            // The note is one row, always: a teacher reads a comment on the
+            // paper the way they read a caption, and a wrapped block turns
+            // into a paragraph sitting on the page. So the row is allowed to
+            // run wide — up to nearly the printed column — and the sentence
+            // is trimmed to what one row of that width can hold.
+            let text = shortened(
+                raw,
+                maxWords: 40,
+                maxCharacters: singleLineCapacity(aspect: aspect, content: content)
+            )
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -322,10 +328,25 @@ enum MarkLabelLayout {
         return best?.frame
     }
 
-    /// A note's page-normalized box, sized the way it is drawn: one line of
-    /// about 1.7% of the page width, as wide as its characters need. The
-    /// caller keeps the text on a single line, so the width is the only thing
-    /// that has to be right.
+    /// One row's worth of characters at the widest a note may run. The row is
+    /// the unit of a note: long text is kept, tall text is not.
+    private static func singleLineCapacity(
+        aspect: CGFloat,
+        content: (left: CGFloat, right: CGFloat)
+    ) -> Int {
+        let width = widestNoteWidth(content: content) - 0.008
+        return max(Int((width / (0.017 * 0.52)).rounded(.down)), 16)
+    }
+
+    /// How wide a note may be. Not the answer's column — the printed page is
+    /// fair game for a note, and a single row needs the room.
+    private static func widestNoteWidth(content: (left: CGFloat, right: CGFloat)) -> CGFloat {
+        min(max(content.right - content.left, 0.12), 0.62)
+    }
+
+    /// A note's page-normalized box, sized the way it is drawn: one row of
+    /// about 1.7% of the page, as wide as its characters need. The caller
+    /// keeps the text on one line, so the width is the only thing to size.
     private static func noteSize(
         text: String,
         aspect: CGFloat,
@@ -335,14 +356,9 @@ enum MarkLabelLayout {
         let padding: CGFloat = 0.008
         let perCharacter = font * 0.52
         let lineHeight = font * 1.35 / max(aspect, 0.2)
-        // The note shows its sentence in full. Wide enough to read, narrow
-        // enough to sit beside an answer: past this width it wraps.
-        let widest = min(max(content.right - content.left, 0.12), 0.32)
         let estimated = CGFloat(text.count) * perCharacter + padding
-        let width = min(max(estimated, 0.10), widest)
-        let perLine = max(Int(((width - padding) / perCharacter).rounded(.down)), 8)
-        let lines = max(Int((Double(text.count) / Double(perLine)).rounded(.up)), 1)
-        return CGSize(width: width, height: lineHeight * CGFloat(lines) + 0.002)
+        let width = min(max(estimated, 0.10), widestNoteWidth(content: content))
+        return CGSize(width: width, height: lineHeight + 0.004)
     }
 
     /// The slots a note may try, in the order the prototype found them useful:
