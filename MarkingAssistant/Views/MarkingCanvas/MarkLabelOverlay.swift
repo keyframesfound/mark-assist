@@ -24,7 +24,7 @@ struct MarkLabelOverlay: View {
     /// the full paper and in a zoomed card. 1.7% of the sheet is the 12 px the
     /// prototype settled on at 1149 px wide.
     private var fontSize: CGFloat {
-        min(max(pageWidth * 0.017, 10), 16)
+        min(max(pageWidth * 0.021, 12), 21)
     }
 
     /// The note's text, with the question's ref in front when the caller
@@ -35,13 +35,17 @@ struct MarkLabelOverlay: View {
         // carries the colour so a glance down the page finds the marks that
         // lost something, while the sentence itself stays plain enough to read
         // over ruling.
+        // The whole note takes the mark's colour — green when the question
+        // earned its marks, red when it did not — and sits in bold, so the
+        // verdict is what the eye catches first on a busy sheet.
+        let tint = tints[ref] ?? Color(red: 0.18, green: 0.18, blue: 0.16)
         let body = Text(text)
-            .font(.system(size: fontSize, weight: .medium))
-            .foregroundColor(Color(red: 0.18, green: 0.18, blue: 0.16))
+            .font(.system(size: fontSize, weight: .bold))
+            .foregroundColor(tint)
         if let title = titles[ref] {
             return Text(title)
-                .font(.system(size: fontSize, weight: .bold))
-                .foregroundColor(tints[ref] ?? Color(red: 0.18, green: 0.18, blue: 0.16))
+                .font(.system(size: fontSize, weight: .heavy))
+                .foregroundColor(tint)
                 + Text(" ")
                 + body
         }
@@ -66,16 +70,19 @@ struct MarkLabelOverlay: View {
                     // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.55)
+                        .minimumScaleFactor(0.42)
                         .allowsTightening(true)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 4)
                         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color.white.opacity(0.90))
+                                .fill(.ultraThinMaterial)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(Color.white.opacity(0.40))
+                                )
                         )
-                        .shadow(color: Color.white.opacity(0.85), radius: 1.5, x: 0, y: 0)
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(

@@ -337,7 +337,7 @@ enum MarkLabelLayout {
         aspect: CGFloat,
         content: (left: CGFloat, right: CGFloat)
     ) -> CGSize {
-        let font: CGFloat = 0.017
+        let font: CGFloat = 0.021
         let padding: CGFloat = 0.008
         let perCharacter = font * 0.52
         let lineHeight = font * 1.35 / max(aspect, 0.2)
