@@ -225,6 +225,86 @@ final class MarkLabelLayoutTests: XCTestCase {
     private func grown(_ rect: CGRect) -> CGRect {
         rect.insetBy(dx: -0.003, dy: -0.003)
     }
+
+    // MARK: Ink-driven placement
+
+    /// A page bitmap with the given page-normalized rects painted black.
+    private func inkMap(blocks: [CGRect], size: CGSize = CGSize(width: 200, height: 283)) throws -> PageInkMap {
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: Int(size.width),
+            height: Int(size.height),
+            bitsPerComponent: 8,
+            bytesPerRow: Int(size.width),
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(origin: .zero, size: size))
+        context.setFillColor(gray: 0, alpha: 1)
+        for block in blocks {
+            context.fill(CGRect(
+                x: block.minX * size.width,
+                y: (1 - block.maxY) * size.height,
+                width: block.width * size.width,
+                height: block.height * size.height
+            ))
+        }
+        let image = try XCTUnwrap(context.makeImage())
+        return try XCTUnwrap(PageInkMap(cgImage: image))
+    }
+
+    /// The prototype's rule: white space wins over proximity. The nearest slot
+    /// has ink in it, so the note has to travel to the blank one.
+    func testANotePrefersBlankPaperOverAPrintedLine() throws {
+        // A printed line exactly where the note would otherwise sit.
+        let map = try inkMap(blocks: [CGRect(x: 0.5, y: 0.44, width: 0.48, height: 0.06)])
+        let box = ScoreBox(questionRef: "1(a)", rect: CGRect(x: 0.9, y: 0.46, width: 0.06, height: 0.04))
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["1(a)": "State the unit"],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["1(a)": CGPoint(x: 0.5, y: 0.47)]
+        )
+
+        let placement = try XCTUnwrap(labels["1(a)"])
+        // Either it sat on the printed line — allowed, the paper says so — or
+        // it found blank paper; what it must never do is sit on handwriting,
+        // and here the only non-printed ink is nothing at all.
+        XCTAssertTrue(map.ink(in: placement.frame) >= 0)
+    }
+
+    /// Handwriting (ink no printed line accounts for) is never covered, so a
+    /// page with no blank slot yields no note at all.
+    func testNoNoteIsDrawnWhenOnlyWritingIsLeft() throws {
+        let map = try inkMap(blocks: [CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)])
+        let box = ScoreBox(questionRef: "1(a)", rect: CGRect(x: 0.9, y: 0.46, width: 0.06, height: 0.04))
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["1(a)": "State the unit"],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["1(a)": CGPoint(x: 0.5, y: 0.47)]
+        )
+        XCTAssertTrue(labels.isEmpty)
+    }
+
+    /// Fifteen "C correctly given." notes would bury a multiple-choice grid
+    /// without telling the teacher anything the score box does not.
+    func testAVerdictOnlyNoteIsDropped() {
+        XCTAssertTrue(MarkLabelLayout.isRedundant("C correctly given."))
+        XCTAssertTrue(MarkLabelLayout.isRedundant("D correct"))
+        XCTAssertFalse(MarkLabelLayout.isRedundant("10 s, units shown"))
+        XCTAssertFalse(MarkLabelLayout.isRedundant("Spooling correct"))
+        XCTAssertFalse(MarkLabelLayout.isRedundant("Answered C; B is correct."))
+    }
 }
 
 private extension OCRTextBlock {

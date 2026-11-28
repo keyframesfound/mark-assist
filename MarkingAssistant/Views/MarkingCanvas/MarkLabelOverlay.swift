@@ -14,6 +14,13 @@ struct MarkLabelOverlay: View {
     /// the feed's cards start at the band's top, not the page's.
     var pageOffsetY: CGFloat = 0
 
+    /// The note's type size, tied to the page width so it reads the same on
+    /// the full paper and in a zoomed card. 1.7% of the sheet is the 12 px the
+    /// prototype settled on at 1149 px wide.
+    private var fontSize: CGFloat {
+        min(max(pageWidth * 0.017, 10), 16)
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(labels.keys.sorted(), id: \.self) { ref in
@@ -24,18 +31,22 @@ struct MarkLabelOverlay: View {
                         width: placement.frame.width * pageWidth,
                         height: placement.frame.height * pageHeight
                     )
+                    // One line, sized to the page rather than to a card: the
+                    // placement already measured this exact width, so the
+                    // note must not wrap or shrink inside it. The wash is a
+                    // hint of paper white, not a panel — the note has to stay
+                    // legible over handwriting without hiding it.
                     Text(placement.text)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.72))
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                        .padding(3)
-                        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+                        .font(.system(size: fontSize, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.80))
+                        .lineLimit(1)
+                        .padding(.horizontal, 4)
+                        .frame(width: frame.width, height: frame.height, alignment: .leading)
                         .background(
-                            MAColor.surface.opacity(0.55),
+                            Color.white.opacity(0.10),
                             in: RoundedRectangle(cornerRadius: 3, style: .continuous)
                         )
+                        .shadow(color: Color.white.opacity(0.85), radius: 1.2, x: 0, y: 0)
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("AI note for \(ref): \(placement.text)")

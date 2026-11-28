@@ -39,6 +39,10 @@ struct PageCompositeView: View {
     @State private var scribbleSession = ScribbleSession()
     /// The page bitmap, decoded off the main thread and swapped in when ready.
     @State private var pageImage: UIImage?
+    /// Downsampled ink map of the same bitmap. The note placement reads it to
+    /// tell white space from handwriting; nil until the page decodes, which
+    /// only means the first layout uses the rectangle fallback.
+    @State private var inkMap: PageInkMap?
     /// A mark to flash after a sidebar jump.
     var flashMarkID: UUID?
     var flashToken: Int = 0
@@ -293,10 +297,20 @@ struct PageCompositeView: View {
             .frame(width: width, height: height)
             .clipped()
             .task(id: page.imageRelativePath) {
-                pageImage = await PDFProcessingService.shared.pageImage(
+                let image = await PDFProcessingService.shared.pageImage(
                     relativePath: page.imageRelativePath,
                     maxPixelSize: PDFProcessingService.storedLongEdge
                 )
+                pageImage = image
+                inkMap = nil
+                if let image {
+                    // Shrinking and thresholding a full page is real work;
+                    // it stays off the main actor so opening a paper does not
+                    // hitch while the first boxes draw.
+                    inkMap = await Task.detached(priority: .utility) {
+                        PageInkMap(image: image)
+                    }.value
+                }
             }
             // The score-box margin and the note placement both read the
             // page's printed lines. Keyed on the page so a recycled view
@@ -409,12 +423,21 @@ struct PageCompositeView: View {
             uniquingKeysWith: { first, _ in first }
         )
         guard !texts.isEmpty else { return [:] }
+        // Where the AI said the student's answer is: the ink search measures
+        // every candidate against this point, so a note lands near the
+        // writing rather than near the box.
+        let anchors = Dictionary(
+            pageResults.map { ($0.questionRef, CGPoint(x: $0.anchorX, y: $0.anchorY)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         return MarkLabelLayout.placements(
             pageAspect: page.height / max(page.width, 1),
             boxes: boxes,
             texts: texts,
             ocrBlocks: pageBlocks,
-            pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks)
+            pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
+            ink: inkMap,
+            answerAnchors: anchors
         )
     }
 

@@ -93,7 +93,10 @@ enum MarkLabelLayout {
         boxes: [ScoreBox],
         texts: [String: String],
         ocrBlocks: [OCRTextBlock],
-        pageMargins: (left: CGFloat, right: CGFloat)
+        pageMargins: (left: CGFloat, right: CGFloat),
+        ink: PageInkMap? = nil,
+        answerAnchors: [String: CGPoint] = [:],
+        band: ClosedRange<CGFloat>? = nil
     ) -> [String: Placement] {
         guard !boxes.isEmpty, !texts.isEmpty else { return [:] }
         let aspect = max(pageAspect, 0.2)
@@ -120,14 +123,33 @@ enum MarkLabelLayout {
                 .insetBy(dx: -0.003, dy: -0.003)
         }
 
-        var accepted: [CGRect] = []
-        var result: [String: Placement] = [:]
-
         let ordered = boxes.sorted {
             $0.questionRef == $1.questionRef
                 ? $0.rect.minY < $1.rect.minY
                 : $0.questionRef < $1.questionRef
         }
+
+        // With a real ink map the note is placed by what is actually on the
+        // page, not by a rectangle around the printed lines: the note hunts
+        // for white space near the answer and only settles on printed text
+        // when the section has none. Without one (tests, exports that have no
+        // bitmap) the rectangle rules below still hold.
+        if let ink {
+            return inkPlacements(
+                ink: ink,
+                ordered: ordered,
+                texts: texts,
+                aspect: aspect,
+                content: (contentLeft, contentRight),
+                pageBounds: pageBounds,
+                anchors: answerAnchors,
+                band: band,
+                printed: ocrObstacles
+            )
+        }
+
+        var accepted: [CGRect] = []
+        var result: [String: Placement] = [:]
 
         for box in ordered {
             guard let raw = texts[box.questionRef] else { continue }
@@ -147,6 +169,216 @@ enum MarkLabelLayout {
             }
         }
         return result
+    }
+
+
+    /// A note that only restates the verdict — "C correctly given." — says
+    /// nothing the score box has not already said. On a multiple-choice grid
+    /// that is fifteen notes over the paper for one mark lost, so those are
+    /// dropped; a note earns its place only by carrying a reason.
+    static func isRedundant(_ text: String) -> Bool {
+        let filler: Set<String> = [
+            "a", "b", "c", "d", "e", "correct", "correctly", "given",
+            "right", "yes", "true", "ok", "okay",
+        ]
+        let words = text.lowercased()
+            .split(whereSeparator: { !$0.isLetter })
+            .map(String.init)
+        guard !words.isEmpty else { return true }
+        return words.allSatisfy { filler.contains($0) }
+    }
+
+    /// Ink pixels a slot may hold that no OCR line accounts for — JPEG noise
+    /// and the soft edge of a printed glyph, not a stroke of handwriting.
+    private static let freeInkTolerance = 3
+
+    // MARK: Ink-driven placement
+
+    /// The prototype's rule, ported: every candidate slot is scored by
+    /// `ink under it × 1000 + distance to the student's answer`, and the
+    /// lowest wins. The multiplier is what makes white space a hard
+    /// preference — one inked pixel costs more than any distance on the page —
+    /// while still letting a note land on printed text when a section has no
+    /// blank spot at all, which the paper allows and the teacher asked for.
+    private static func inkPlacements(
+        ink: PageInkMap,
+        ordered: [ScoreBox],
+        texts: [String: String],
+        aspect: CGFloat,
+        content: (left: CGFloat, right: CGFloat),
+        pageBounds: CGRect,
+        anchors: [String: CGPoint],
+        band: ClosedRange<CGFloat>?,
+        printed: [CGRect]
+    ) -> [String: Placement] {
+        var accepted: [CGRect] = []
+        var result: [String: Placement] = [:]
+
+        // How many characters a note can hold on one line at the printed
+        // column's width. Trimming to this, rather than to a fixed 64, is what
+        // keeps the ellipsis honest: the text ends where the note ends.
+        let columnWidth = max(content.right - content.left - 0.008, 0.09)
+        let capacity = Int((columnWidth / (0.017 * 0.52)).rounded(.down))
+        let characterCap = min(max(capacity, 24), 96)
+
+        for box in ordered {
+            guard let raw = texts[box.questionRef] else { continue }
+            let text = shortened(raw, maxWords: 18, maxCharacters: characterCap)
+            guard !text.isEmpty, !isRedundant(text) else { continue }
+
+            let size = noteSize(text: text, aspect: aspect, content: content)
+            // The AI's anchor is the student's answer itself; a mark with no
+            // anchor falls back to the box's outer edge, which is where the
+            // answer ended as far as the boxes know.
+            let anchor = anchors[box.questionRef]
+                ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
+
+            var best: (frame: CGRect, score: CGFloat)?
+            for candidate in candidates(
+                box: box.rect,
+                anchor: anchor,
+                size: size,
+                content: content,
+                pageBounds: pageBounds,
+                ink: ink
+            ).compactMap({ candidate in
+                // The question feed shows a band of the page and clips the
+                // rest, so a note must fit inside the band or it is invisible.
+                guard let band else { return candidate }
+                guard band.upperBound - band.lowerBound >= candidate.height else { return nil }
+                let y = min(max(candidate.minY, band.lowerBound), band.upperBound - candidate.height)
+                return CGRect(x: candidate.minX, y: y, width: candidate.width, height: candidate.height)
+            }) {
+                // Notes never stack on each other, however blank the spot.
+                guard !accepted.contains(where: { $0.intersects(candidate) }) else { continue }
+
+                // Ink that is not the printed question is the student's work
+                // or a mark already on the page: never cover that. The printed
+                // text is fair game, which is the one thing the paper allows.
+                let inked = ink.ink(in: candidate)
+                let onPrinted = printed.reduce(0) { total, rect in
+                    let overlap = candidate.intersection(rect)
+                    guard !overlap.isNull, !overlap.isEmpty else { return total }
+                    return total + ink.ink(in: overlap)
+                }
+                let freeInk = inked - min(onPrinted, inked)
+                guard freeInk <= Self.freeInkTolerance else { continue }
+
+                // Blank beats printed, and only then does distance decide.
+                let tier: CGFloat = inked == 0 ? 0 : 1
+                let centre = CGPoint(x: candidate.midX, y: candidate.midY)
+                let distance = hypot(centre.x - anchor.x, centre.y - anchor.y)
+                let score = tier * 10 + distance
+                if best == nil || score < best!.score {
+                    best = (candidate, score)
+                }
+            }
+
+            guard let chosen = best?.frame else { continue }
+            accepted.append(chosen.insetBy(dx: -0.003, dy: -0.003))
+            result[box.questionRef] = Placement(frame: chosen, text: text)
+        }
+        return result
+    }
+
+    /// A note's page-normalized box, sized the way it is drawn: one line of
+    /// about 1.7% of the page width, as wide as its characters need. The
+    /// caller keeps the text on a single line, so the width is the only thing
+    /// that has to be right.
+    private static func noteSize(
+        text: String,
+        aspect: CGFloat,
+        content: (left: CGFloat, right: CGFloat)
+    ) -> CGSize {
+        let font: CGFloat = 0.017
+        let padding: CGFloat = 0.008
+        let estimated = CGFloat(text.count) * font * 0.52 + padding
+        let width = min(max(estimated, 0.09), max(content.right - content.left, 0.09))
+        let height = font * 1.35 / max(aspect, 0.2)
+        return CGSize(width: width, height: height)
+    }
+
+    /// The slots a note may try, in the order the prototype found them useful:
+    /// on the answer's last line, above and below it, under the whole answer,
+    /// a blank run at either column edge, then the printed question line.
+    private static func candidates(
+        box: CGRect,
+        anchor: CGPoint,
+        size: CGSize,
+        content: (left: CGFloat, right: CGFloat),
+        pageBounds: CGRect,
+        ink: PageInkMap
+    ) -> [CGRect] {
+        let gap: CGFloat = 0.004
+        var frames: [CGRect] = []
+
+        // Beside the answer's end — first on its line, then vertically centred.
+        frames.append(CGRect(x: anchor.x + gap, y: anchor.y - size.height, width: size.width, height: size.height))
+        frames.append(CGRect(x: anchor.x + gap, y: anchor.y - size.height / 2, width: size.width, height: size.height))
+        frames.append(CGRect(x: anchor.x - gap - size.width, y: anchor.y - size.height / 2, width: size.width, height: size.height))
+        // Above and below that point.
+        frames.append(CGRect(x: anchor.x - size.width / 2, y: anchor.y - gap - size.height, width: size.width, height: size.height))
+        frames.append(CGRect(x: anchor.x - size.width / 2, y: anchor.y + gap, width: size.width, height: size.height))
+        // Under the whole answer, starting at the column's left edge.
+        let under = max(box.maxY, anchor.y) + gap
+        frames.append(CGRect(x: content.left + gap, y: under, width: size.width, height: size.height))
+        frames.append(CGRect(x: content.right - size.width - gap, y: under, width: size.width, height: size.height))
+        // The printed question line, right then left: allowed, last.
+        frames.append(CGRect(x: content.right - size.width - gap, y: box.minY - gap - size.height, width: size.width, height: size.height))
+        frames.append(CGRect(x: content.left + gap, y: box.minY - gap - size.height, width: size.width, height: size.height))
+
+        // A genuinely blank run down either column edge, nearest the answer.
+        if let run = blankRun(
+            ink: ink,
+            x0: content.right - size.width - gap,
+            x1: content.right - gap,
+            height: size.height,
+            from: anchor.y,
+            bounds: pageBounds
+        ) {
+            frames.append(CGRect(x: content.right - size.width - gap, y: run, width: size.width, height: size.height))
+        }
+        if let run = blankRun(
+            ink: ink,
+            x0: content.left + gap,
+            x1: content.left + gap + size.width,
+            height: size.height,
+            from: anchor.y,
+            bounds: pageBounds
+        ) {
+            frames.append(CGRect(x: content.left + gap, y: run, width: size.width, height: size.height))
+        }
+
+        return frames.compactMap { clamped($0, in: pageBounds) }
+    }
+
+    /// Walks a narrow column outward from the answer, half a note at a time,
+    /// and returns the first y where a whole note fits on blank paper.
+    private static func blankRun(
+        ink: PageInkMap,
+        x0: CGFloat,
+        x1: CGFloat,
+        height: CGFloat,
+        from y: CGFloat,
+        bounds: CGRect
+    ) -> CGFloat? {
+        guard x1 > x0 else { return nil }
+        let step = height / 2
+        var down = y - height / 2
+        var up = y - height / 2
+        for _ in 0..<90 {
+            if down >= bounds.minY, down + height <= bounds.maxY,
+               ink.ink(in: CGRect(x: x0, y: down, width: x1 - x0, height: height)) == 0 {
+                return down
+            }
+            if up >= bounds.minY, up + height <= bounds.maxY,
+               ink.ink(in: CGRect(x: x0, y: up, width: x1 - x0, height: height)) == 0 {
+                return up
+            }
+            down += step
+            up -= step
+        }
+        return nil
     }
 
     /// The page's printed column from its OCR lines, clamped to something

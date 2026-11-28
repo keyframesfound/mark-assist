@@ -54,6 +54,9 @@ struct AnswerCropView: View {
     /// when the drag ends: a write per sample re-ran every view observing the
     /// result — and the whole card's layout with it — at touch rate.
     @State private var draftAnchors: [UUID: CGPoint] = [:]
+    /// The page's ink map, so a note can find white space inside the band the
+    /// same way it does on the full paper. Loaded once per page.
+    @State private var inkMap: PageInkMap?
 
     private var pageAspect: CGFloat {
         page.height / max(page.width, 1)
@@ -130,6 +133,18 @@ struct AnswerCropView: View {
             .frame(width: viewportWidth, height: cropHeight)
         }
         .aspectRatio(1 / aspect, contentMode: .fit)
+        // The crop only needs enough resolution to answer "is this spot
+        // blank", so it is decoded small and thresholded off the main actor.
+        .task(id: page.id) {
+            inkMap = nil
+            guard let image = await PDFProcessingService.shared.pageImage(
+                relativePath: page.imageRelativePath,
+                maxPixelSize: 900
+            ) else { return }
+            inkMap = await Task.detached(priority: .utility) {
+                PageInkMap(image: image)
+            }.value
+        }
     }
 
     private func content(width: CGFloat, pageHeight: CGFloat, cropHeight: CGFloat) -> some View {
@@ -173,13 +188,20 @@ struct AnswerCropView: View {
             },
             uniquingKeysWith: { first, _ in first }
         )
+        let anchors = Dictionary(
+            results.map { ($0.questionRef, CGPoint(x: $0.anchorX, y: $0.anchorY)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let labels: [String: MarkLabelLayout.Placement] = showsMarkLabels && !labelTexts.isEmpty
             ? MarkLabelLayout.placements(
                 pageAspect: pageAspect,
                 boxes: scoreBoxes,
                 texts: labelTexts,
                 ocrBlocks: pageBlocks,
-                pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks)
+                pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
+                ink: inkMap,
+                answerAnchors: anchors,
+                band: CGFloat(band.top)...CGFloat(band.bottom)
             )
             : [:]
 
