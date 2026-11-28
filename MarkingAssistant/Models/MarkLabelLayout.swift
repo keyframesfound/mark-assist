@@ -25,8 +25,8 @@ enum MarkLabelLayout {
     /// the page, so it takes the first sentence and caps it hard.
     static func shortened(
         _ text: String,
-        maxWords: Int = 8,
-        maxCharacters: Int = 46
+        maxWords: Int = 40,
+        maxCharacters: Int = 220
     ) -> String {
         guard maxWords > 0, maxCharacters > 0 else { return "" }
 
@@ -97,7 +97,8 @@ enum MarkLabelLayout {
         pageMargins: (left: CGFloat, right: CGFloat),
         ink: PageInkMap? = nil,
         answerAnchors: [String: CGPoint] = [:],
-        band: ClosedRange<CGFloat>? = nil
+        band: ClosedRange<CGFloat>? = nil,
+        obstacles: [CGRect] = []
     ) -> [String: Placement] {
         guard !boxes.isEmpty, !texts.isEmpty else { return [:] }
         let aspect = max(pageAspect, 0.2)
@@ -116,9 +117,11 @@ enum MarkLabelLayout {
         let contentRight = 1 - min(max(pageMargins.right, inset), 0.5)
         let maxWidth = max(contentRight - contentLeft, 0.24)
 
+        // Score boxes and anything else the caller pins to the sheet: a note
+        // beside the answer must never run through the mark's own box.
         let boxObstacles = boxes.map {
             $0.rect.insetBy(dx: -0.004, dy: -0.004)
-        }
+        } + obstacles.map { $0.insetBy(dx: -0.004, dy: -0.004) }
         let ocrObstacles = ocrBlocks.map {
             CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
                 .insetBy(dx: -0.003, dy: -0.003)
@@ -153,7 +156,8 @@ enum MarkLabelLayout {
                 pageBounds: pageBounds,
                 anchors: answerAnchors,
                 band: band,
-                printed: printedRects
+                printed: printedRects,
+                obstacles: boxObstacles
             )
         }
 
@@ -219,17 +223,11 @@ enum MarkLabelLayout {
         pageBounds: CGRect,
         anchors: [String: CGPoint],
         band: ClosedRange<CGFloat>?,
-        printed: [CGRect]
+        printed: [CGRect],
+        obstacles: [CGRect]
     ) -> [String: Placement] {
         var accepted: [CGRect] = []
         var result: [String: Placement] = [:]
-
-        // How many characters a note can hold on one line at the printed
-        // column's width. Trimming to this, rather than to a fixed 64, is what
-        // keeps the ellipsis honest: the text ends where the note ends.
-        let columnWidth = max(content.right - content.left - 0.008, 0.09)
-        let capacity = Int((columnWidth / (0.017 * 0.52)).rounded(.down))
-        let characterCap = min(max(capacity, 24), 96)
 
         for box in ordered {
             guard let raw = texts[box.questionRef] else { continue }
@@ -239,37 +237,28 @@ enum MarkLabelLayout {
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            // A dense page has no room for the whole sentence beside the
-            // writing. The note is a reminder, not the reasoning, so a shorter
-            // version gets the same paper before the note is dropped — never
-            // the student's ink.
-            let attempts = [
-                shortened(raw, maxWords: 9, maxCharacters: min(characterCap, 52)),
-                shortened(raw, maxWords: 4, maxCharacters: 26),
-            ].filter { !$0.isEmpty && !isRedundant($0) }
-            guard !attempts.isEmpty else { continue }
+            // The note carries its whole sentence, wrapped inside its panel.
+            // Cutting it to a few words saved space but cost the reason the
+            // mark was given, which is the only thing the note is for.
+            let text = shortened(raw)
+            guard !text.isEmpty, !isRedundant(text) else { continue }
 
-            var placed: (frame: CGRect, text: String)?
-            for text in attempts {
-                let size = noteSize(text: text, aspect: aspect, content: content)
-                guard let frame = bestFrame(
-                    box: box.rect,
-                    anchor: anchor,
-                    size: size,
-                    content: content,
-                    pageBounds: pageBounds,
-                    ink: ink,
-                    printed: printed,
-                    band: band,
-                    accepted: accepted
-                ) else { continue }
-                placed = (frame, text)
-                break
-            }
+            let size = noteSize(text: text, aspect: aspect, content: content)
+            guard let frame = bestFrame(
+                box: box.rect,
+                anchor: anchor,
+                size: size,
+                content: content,
+                pageBounds: pageBounds,
+                ink: ink,
+                printed: printed,
+                band: band,
+                accepted: accepted,
+                obstacles: obstacles
+            ) else { continue }
 
-            guard let placed else { continue }
-            accepted.append(placed.frame.insetBy(dx: -0.003, dy: -0.003))
-            result[box.questionRef] = Placement(frame: placed.frame, text: placed.text)
+            accepted.append(frame.insetBy(dx: -0.003, dy: -0.003))
+            result[box.questionRef] = Placement(frame: frame, text: text)
         }
         return result
     }
@@ -285,7 +274,8 @@ enum MarkLabelLayout {
         ink: PageInkMap,
         printed: [CGRect],
         band: ClosedRange<CGFloat>?,
-        accepted: [CGRect]
+        accepted: [CGRect],
+        obstacles: [CGRect]
     ) -> CGRect? {
         var best: (frame: CGRect, score: CGFloat)?
         for candidate in candidates(
@@ -303,8 +293,10 @@ enum MarkLabelLayout {
             let y = min(max(candidate.minY, band.lowerBound), band.upperBound - candidate.height)
             return CGRect(x: candidate.minX, y: y, width: candidate.width, height: candidate.height)
         }) {
-            // Notes never stack on each other, however blank the spot.
+            // Notes never stack on each other, however blank the spot, and
+            // never cross a score box.
             guard !accepted.contains(where: { $0.intersects(candidate) }) else { continue }
+            guard !obstacles.contains(where: { $0.intersects(candidate) }) else { continue }
 
             // Ink that is not the printed question is the student's work or a
             // mark already on the page: never cover that. The printed text is
@@ -341,10 +333,16 @@ enum MarkLabelLayout {
     ) -> CGSize {
         let font: CGFloat = 0.017
         let padding: CGFloat = 0.008
-        let estimated = CGFloat(text.count) * font * 0.52 + padding
-        let width = min(max(estimated, 0.09), max(content.right - content.left, 0.09))
-        let height = font * 1.35 / max(aspect, 0.2)
-        return CGSize(width: width, height: height)
+        let perCharacter = font * 0.52
+        let lineHeight = font * 1.35 / max(aspect, 0.2)
+        // The note shows its sentence in full. Wide enough to read, narrow
+        // enough to sit beside an answer: past this width it wraps.
+        let widest = min(max(content.right - content.left, 0.12), 0.32)
+        let estimated = CGFloat(text.count) * perCharacter + padding
+        let width = min(max(estimated, 0.10), widest)
+        let perLine = max(Int(((width - padding) / perCharacter).rounded(.down)), 8)
+        let lines = max(Int((Double(text.count) / Double(perLine)).rounded(.up)), 1)
+        return CGSize(width: width, height: lineHeight * CGFloat(lines) + 0.002)
     }
 
     /// The slots a note may try, in the order the prototype found them useful:

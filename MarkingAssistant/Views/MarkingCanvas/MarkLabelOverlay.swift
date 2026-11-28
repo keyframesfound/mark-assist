@@ -31,16 +31,16 @@ struct MarkLabelOverlay: View {
     /// asked for one. Bold and tinted like the mark's own verdict, so the
     /// ribbon on the paper matches the score box beside it.
     private func labelText(ref: String, text: String) -> Text {
+        // Black, not a verdict tint: the note sits on a blurred pane over
+        // ruling and print, and the region outline already says how the
+        // question went. Legibility is the note's only job.
         let body = Text(text)
             .font(.system(size: fontSize, weight: .medium))
-            .foregroundColor(.primary.opacity(0.80))
+            .foregroundColor(.black.opacity(0.92))
         if let title = titles[ref] {
-            // Each run carries its own font and colour: an outer
-            // .foregroundStyle on the concatenated Text would override the
-            // title's verdict tint and make the whole note grey.
             return Text(title)
                 .font(.system(size: fontSize, weight: .bold))
-                .foregroundColor(tints[ref] ?? .primary)
+                .foregroundColor(.black)
                 + Text(" ")
                 + body
         }
@@ -64,16 +64,14 @@ struct MarkLabelOverlay: View {
                     // words just enough to read them, without turning the note
                     // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
-                        .lineLimit(1)
+                        .lineLimit(nil)
+                        .multilineTextAlignment(.leading)
                         .padding(.horizontal, 4)
-                        .frame(width: frame.width, height: frame.height, alignment: .leading)
+                        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                         .background(
-                            .ultraThinMaterial,
-                            in: RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        )
-                        .overlay(
                             RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .fill(Color.white.opacity(0.28))
+                                .fill(.ultraThinMaterial)
+                                .opacity(0.78)
                         )
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)

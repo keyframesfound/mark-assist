@@ -657,7 +657,8 @@ struct PageCompositeView: View {
             printedBlocks: printedBlocks(pageBlocks),
             pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
             ink: inkMap,
-            answerAnchors: anchors
+            answerAnchors: anchors,
+            obstacles: boxes.map(\.rect)
         )
     }
 

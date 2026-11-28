@@ -509,7 +509,8 @@ struct AnswerCropView: View {
             pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
             ink: inkMap,
             answerAnchors: anchors,
-            band: CGFloat(band.top)...CGFloat(band.bottom)
+            band: CGFloat(band.top)...CGFloat(band.bottom),
+            obstacles: boxes.map(\.rect)
         )
     }
 

@@ -343,6 +343,31 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertNotNil(labels["16(a)"])
     }
 
+    /// The mark's own box sits in the margin beside the answer. A note placed
+    /// near the answer's end must go round it, never through it.
+    func testANoteNeverCrossesAScoreBox() throws {
+        let map = try inkMap(blocks: [])
+        let box = ScoreBox(questionRef: "16(a)", rect: CGRect(x: 0.1, y: 0.40, width: 0.55, height: 0.06))
+        let scoreBox = CGRect(x: 0.90, y: 0.28, width: 0.08, height: 0.28)
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["16(a)": "Two complete matched sets."],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["16(a)": CGPoint(x: 0.94, y: 0.43)],
+            obstacles: [scoreBox]
+        )
+
+        let placement = try XCTUnwrap(labels["16(a)"])
+        XCTAssertFalse(
+            placement.frame.intersects(scoreBox),
+            "The note must clear the score box in the margin"
+        )
+    }
+
     /// Fifteen "C correctly given." notes would bury a multiple-choice grid
     /// without telling the teacher anything the score box does not.
     func testAVerdictOnlyNoteIsDropped() {
