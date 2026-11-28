@@ -491,10 +491,13 @@ enum AssignmentImportPipeline {
             context.delete(spec)
         }
         assignment.questionSpecs = []
+        // The model can echo a paper's "(C)" as "©", and iOS can turn a typed
+        // one into it too. Refs are identifiers, so they are stored canonical.
+        let refs = QuestionRef.uniqueRefs(for: extraction.questions.map(\.questionRef))
         for (index, question) in extraction.questions.enumerated() {
             let spec = QuestionSpec(
                 sortOrder: index,
-                questionRef: question.questionRef,
+                questionRef: refs[index],
                 blankPageIndex: question.blankPageIndex,
                 anchorX: question.anchorX,
                 anchorY: question.anchorY,

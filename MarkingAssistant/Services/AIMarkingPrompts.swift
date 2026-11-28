@@ -23,7 +23,9 @@ enum AIMarkingPrompts {
         "anchor_x":0.78,"anchor_y":0.32,"question_text":"…","marking_criteria":"1M for …, 1A for …",\
         "model_answer":"…","max_mark":2.0}]}. anchor_x/anchor_y are normalized 0–1 coordinates \
         (top-left origin) of the question's answer area on the blank paper. Extract EVERY question. \
-        Split total marks per question from "(N marks)" text or the scheme.
+        Split total marks per question from "(N marks)" text or the scheme. question_ref is the \
+        paper's own label written as plain ASCII — letters, digits and brackets only, e.g. "1(a)" \
+        or "(c)". Never substitute a symbol such as "©" for a letter.
         """
         let user = """
         BLANK QUESTION PAPER (images + OCR coordinate map):
@@ -61,7 +63,8 @@ enum AIMarkingPrompts {
         awarded or lost, written as briefly as the point allows — usually one sentence, \
         never a paragraph, never a restatement of the question, no markdown, no line \
         breaks, no lists. The teacher reads it in a narrow panel while marking, so short \
-        is kind. Feedback language: \(feedbackLanguage).
+        is kind. question_ref must be copied from the rubric exactly, as plain ASCII — never a \
+        symbol such as "©" in place of a letter. Feedback language: \(feedbackLanguage).
         """
 
         let rubricJSON = (try? JSONEncoder().encode(rubric)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"

@@ -168,7 +168,7 @@ enum CropBandCalculator {
     /// Mirrors `AnchorPlacementService`, so a label the placement logic
     /// recognises is a label the cropper recognises.
     static func normalized(_ text: String) -> String {
-        text.lowercased()
+        QuestionRef.foldForMatching(text)
             .replacingOccurrences(of: "（", with: "(")
             .replacingOccurrences(of: "）", with: ")")
             .replacingOccurrences(of: " ", with: "")

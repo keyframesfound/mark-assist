@@ -198,9 +198,10 @@ actor MarkingQueueActor {
                             layoutMode: LayoutMode(rawValue: layoutMode) ?? .onWorksheet
                         )
                         target.results = []
+                        let rubricRefs = rubric.map(\.questionRef)
                         for (marked, placement) in zip(output.questions, placements) {
                             let result = QuestionResult(
-                                questionRef: marked.questionRef,
+                                questionRef: QuestionRef.resolve(marked.questionRef, among: rubricRefs),
                                 questionSpecId: nil,
                                 pageIndex: placement.pageIndex,
                                 anchorX: placement.anchorX,

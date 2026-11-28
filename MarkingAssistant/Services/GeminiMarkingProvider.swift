@@ -108,9 +108,12 @@ struct GeminiMarkingProvider: AIMarkingProvider {
             decoded = try AIMarkingJSON.decode(RegionResponse.self, from: retry)
         }
 
-        let wanted = Set(questionRefs)
+        let wanted = Dictionary(
+            questionRefs.map { (QuestionRef.key($0), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let regions = decoded.regions.compactMap { item -> QuestionRegion? in
-            guard wanted.contains(item.questionRef) else { return nil }
+            guard let ref = wanted[QuestionRef.key(item.questionRef)] else { return nil }
             let questionBox = NormalizedBox(
                 x: item.questionBox.x,
                 y: item.questionBox.y,
@@ -125,7 +128,7 @@ struct GeminiMarkingProvider: AIMarkingProvider {
             )
             guard questionBox.isPlausible, answerBox.isPlausible else { return nil }
             return QuestionRegion(
-                questionRef: item.questionRef,
+                questionRef: ref,
                 questionBox: questionBox.clamped(),
                 answerBox: answerBox.clamped()
             )

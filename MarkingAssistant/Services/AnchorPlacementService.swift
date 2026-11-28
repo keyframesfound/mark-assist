@@ -185,9 +185,10 @@ enum AnchorPlacementService {
 
     // MARK: - Ref matching
 
-    /// "1(a)" → "1(a)": lowercased, spaces dropped, full-width parens folded.
+    /// "1(a)" → "1(a)": lowercased, spaces dropped, full-width parens and
+    /// symbol substitutions folded ("©" → "c").
     private static func normalized(_ text: String) -> String {
-        text.lowercased()
+        QuestionRef.foldForMatching(text)
             .replacingOccurrences(of: "（", with: "(")
             .replacingOccurrences(of: "）", with: ")")
             .replacingOccurrences(of: " ", with: "")

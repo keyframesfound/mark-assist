@@ -206,12 +206,16 @@ struct AssignmentDetailGridView: View {
             }
         }
         .task {
+            // A rubric extracted (or edited) before refs were canonical can
+            // carry "©" where its paper prints "(C)". Heal it before anything
+            // is looked up by ref.
+            let repaired = QuestionRefRepair.canonicalise(assignment)
             // Papers marked before completion was checked against the rubric
             // can carry the wrong status. Re-derive them whenever the class
             // page opens so the banner and filters tell the truth.
             let added = SubmissionProgress.backfillMissingResults(in: assignment)
             let changed = SubmissionProgress.reconcile(assignment)
-            if added > 0 || changed {
+            if repaired || added > 0 || changed {
                 try? modelContext.save()
             }
             await autoAdvanceIfNeeded()

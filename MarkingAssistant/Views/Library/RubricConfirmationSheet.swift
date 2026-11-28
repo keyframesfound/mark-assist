@@ -70,6 +70,7 @@ struct RubricConfirmationSheet: View {
     }
 
     private func confirm() {
+        QuestionRefRepair.canonicalise(assignment)
         assignment.schemeStatus = .ready
         MAHaptic.fire(.success)
         dismiss()
@@ -83,12 +84,24 @@ struct RubricConfirmationSheet: View {
 private struct SpecRow: View {
     @Bindable var spec: QuestionSpec
 
+    /// Corrects symbols as they are typed — iOS would otherwise write "©"
+    /// for "(c)" and the row would stop matching its paper.
+    private var refBinding: Binding<String> {
+        Binding(
+            get: { spec.questionRef },
+            set: { spec.questionRef = QuestionRef.typing($0) }
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TextField("Ref", text: $spec.questionRef)
+                TextField("Ref", text: refBinding)
                     .font(.maScore(14))
                     .frame(width: 56)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(MAColor.secondaryContainer, in: RoundedRectangle(cornerRadius: MARadius.md, style: .continuous))
