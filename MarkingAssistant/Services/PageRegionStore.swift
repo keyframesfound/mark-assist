@@ -83,7 +83,13 @@ actor PageRegionStore {
         let detected = await task.value
         inFlight[pageID] = nil
 
-        guard let detected else { return nil }
+        guard var detected else { return nil }
+        // A model can return the same ref twice under different spellings
+        // ("1(a)" / "1 a"). Keep the first box per ref before caching: the
+        // dictionary build below traps on duplicates, and a written file
+        // would then crash every later open of this page.
+        var seen = Set<String>()
+        detected.regions = detected.regions.filter { seen.insert($0.questionRef).inserted }
         cache[pageID] = detected
         if let encoded = try? JSONEncoder().encode(detected) {
             try? encoded.write(to: fileURL, options: .atomic)
@@ -99,7 +105,10 @@ actor PageRegionStore {
               set.version == QuestionRegionSet.currentVersion,
               set.refsSignature == QuestionRegionSet.signature(for: refs)
         else { return nil }
-        return Dictionary(uniqueKeysWithValues: set.regions.map { ($0.questionRef, $0) })
+        return Dictionary(
+            set.regions.map { ($0.questionRef, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 }
 

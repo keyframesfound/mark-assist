@@ -1,0 +1,90 @@
+import SwiftUI
+
+extension NormalizedBox {
+    /// The box in the page's own 0…1 space, ready for a raw frame.
+    var cgRect: CGRect {
+        CGRect(x: x, y: y, width: w, height: h)
+    }
+}
+
+/// The question's detected answer area, outlined on the paper. The score box
+/// beside it still carries the ref and the number.
+///
+/// This is the whole-paper half of the review canvas: the teacher reads the
+/// student's writing inside its own box instead of hunting a score square in
+/// the margin. Display only — the layer never takes a touch, so the Pencil
+/// keeps writing and a finger keeps paging exactly as before.
+struct AnswerRegionOverlay: View {
+    /// One drawn region: where the answer is, and what it was awarded.
+    struct Mark: Identifiable, Equatable {
+        /// The rubric ref, already in display form.
+        let ref: String
+        /// The detected answer area, page-normalized (0…1, top-left).
+        let box: NormalizedBox
+        let verdict: AnswerRegionVerdict
+        /// The mark used for the accessibility label: the teacher's number
+        /// once decided, the AI's proposal while it is not.
+        let value: Double
+        let maxValue: Double
+
+        var id: String { ref }
+    }
+
+    let marks: [Mark]
+    let pageWidth: CGFloat
+    let pageHeight: CGFloat
+    /// Points to slide everything down when the page is shown through a crop
+    /// that does not start at the sheet's top.
+    var pageOffsetY: CGFloat = 0
+
+    /// The tint that says at a glance how the question went.
+    static func tint(for verdict: AnswerRegionVerdict) -> Color {
+        switch verdict {
+        case .fullMarks: MAInk.full
+        case .lostMarks: MAInk.pen
+        case .undecided: MAInk.ai
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // Top to bottom, so overlapping regions still read in question
+            // order.
+            ForEach(marks.sorted { lhs, rhs in
+                lhs.box.y == rhs.box.y ? lhs.ref < rhs.ref : lhs.box.y < rhs.box.y
+            }) { mark in
+                markView(mark)
+            }
+        }
+        .frame(width: pageWidth, height: pageHeight, alignment: .topLeading)
+        // Same contract as the badges and the notes: a ghost, never a control.
+        .allowsHitTesting(false)
+    }
+
+    private func markView(_ mark: Mark) -> some View {
+        let tint = Self.tint(for: mark.verdict)
+        let region = CGRect(
+            x: mark.box.x * pageWidth,
+            y: mark.box.y * pageHeight + pageOffsetY,
+            width: mark.box.w * pageWidth,
+            height: mark.box.h * pageHeight
+        )
+        .insetBy(dx: -1, dy: -1)
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(tint.opacity(0.10))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(tint.opacity(0.55), lineWidth: 1.4)
+                }
+                .frame(width: region.width, height: region.height)
+                .position(x: region.midX, y: region.midY)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Answer region \(QuestionRef.display(mark.ref)), "
+                + "\(Format.mark(mark.value)) of \(Format.mark(mark.maxValue))"
+        )
+        .accessibilityIdentifier("answerRegion-\(QuestionRef.display(mark.ref))")
+    }
+}

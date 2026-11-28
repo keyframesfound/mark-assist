@@ -31,6 +31,12 @@ struct MarkingToolBar: View {
     /// Persisted per assignment by the workspace — the rail only reports the
     /// tap, exactly like the highlight tool.
     var onToggleMarkLabels: () -> Void = {}
+    /// Which decided answer regions the canvas draws. Undecided ones always
+    /// show; the filter is about reading a finished paper, not hiding work.
+    var showsLostMarkRegions: Bool = true
+    var showsFullMarkRegions: Bool = true
+    var onToggleLostMarkRegions: () -> Void = {}
+    var onToggleFullMarkRegions: () -> Void = {}
     /// Legacy switch for a strip without navigation. Both marking surfaces
     /// now share the full rail (pager, zoom, ink tools).
     var showsNavigation: Bool = true
@@ -135,6 +141,8 @@ struct MarkingToolBar: View {
                 notesCell
             }
 
+            panel { filterCell }
+
             if showsNavigation {
                 if pageCount > 1 {
                     panel { pager }
@@ -175,6 +183,8 @@ struct MarkingToolBar: View {
                 panel {
                     notesCell
                 }
+
+                panel { filterCell }
             }
 
             HStack(spacing: 8) {
@@ -465,6 +475,37 @@ struct MarkingToolBar: View {
         }
         .accessibilityLabel(selected ? "AI notes, shown" : "AI notes, hidden")
         .accessibilityIdentifier("markLabelsToggle")
+    }
+
+    /// Which decided marks the paper shows. One cell, two switches: the
+    /// teacher hides "lost" to check the work that is already right, or hides
+    /// "full" to work only the gaps. Undecided questions are never filtered —
+    /// a suggestion still waiting on the teacher has to stay reachable.
+    private var filterCell: some View {
+        Menu {
+            Toggle("Lost marks", isOn: Binding(
+                get: { showsLostMarkRegions },
+                set: { _ in onToggleLostMarkRegions() }
+            ))
+            .accessibilityIdentifier("lostMarksToggle")
+            Toggle("Full marks", isOn: Binding(
+                get: { showsFullMarkRegions },
+                set: { _ in onToggleFullMarkRegions() }
+            ))
+            .accessibilityIdentifier("fullMarksToggle")
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 18, weight: .semibold))
+                Text("Filter")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(MAColor.onSurfaceVariant)
+            .frame(width: cell + 4, height: cell)
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .accessibilityLabel("Mark filters")
+        .accessibilityIdentifier("markFilterMenu")
     }
 
     // MARK: Pager + zoom

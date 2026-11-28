@@ -280,6 +280,12 @@ struct MarkingWorkspaceView: View {
             } else {
                 feedRef = feedRef ?? sortedSpecs.first?.questionRef
             }
+            // Refs are read by the paper, the crop layout and the region
+            // cache alike; folding stray symbols once on entry keeps all
+            // three answering to the same key.
+            if QuestionRefRepair.repairSymbols(assignment) {
+                try? modelContext.save()
+            }
             if !feedsQuestions { reanchorCurrent() }
             if let focusPage {
                 // Land on the bookmarked page once the scroller has laid out.
@@ -693,6 +699,10 @@ struct MarkingWorkspaceView: View {
                 feedZoom: $feedZoom,
                 showsMarkLabels: assignment.showsMarkLabels,
                 onToggleMarkLabels: toggleMarkLabels,
+                showsLostMarkRegions: assignment.showsLostMarkRegions,
+                showsFullMarkRegions: assignment.showsFullMarkRegions,
+                onToggleLostMarkRegions: toggleLostMarkRegions,
+                onToggleFullMarkRegions: toggleFullMarkRegions,
                 availableWidth: available,
                 onGotoPage: { index in
                     if feedsQuestions {
@@ -712,6 +722,19 @@ struct MarkingWorkspaceView: View {
     /// the AI's notes does not want them back on the next paper.
     private func toggleMarkLabels() {
         assignment.showsMarkLabels.toggle()
+        try? modelContext.save()
+    }
+
+    /// Which decided regions the paper draws. Persisted for the same reason as
+    /// the notes switch: a teacher reviewing only the lost marks wants that
+    /// filter on the next paper too.
+    private func toggleLostMarkRegions() {
+        assignment.showsLostMarkRegions.toggle()
+        try? modelContext.save()
+    }
+
+    private func toggleFullMarkRegions() {
+        assignment.showsFullMarkRegions.toggle()
         try? modelContext.save()
     }
 
@@ -1028,6 +1051,10 @@ private struct WorkspaceRail: View {
     @Binding var feedZoom: CGFloat
     let showsMarkLabels: Bool
     let onToggleMarkLabels: () -> Void
+    let showsLostMarkRegions: Bool
+    let showsFullMarkRegions: Bool
+    let onToggleLostMarkRegions: () -> Void
+    let onToggleFullMarkRegions: () -> Void
     let availableWidth: CGFloat
     let onGotoPage: (Int) -> Void
 
@@ -1045,6 +1072,10 @@ private struct WorkspaceRail: View {
             bookmarksEnabled: true,
             showsMarkLabels: showsMarkLabels,
             onToggleMarkLabels: onToggleMarkLabels,
+            showsLostMarkRegions: showsLostMarkRegions,
+            showsFullMarkRegions: showsFullMarkRegions,
+            onToggleLostMarkRegions: onToggleLostMarkRegions,
+            onToggleFullMarkRegions: onToggleFullMarkRegions,
             showsNavigation: true,
             // The rail may only use the width the drawer leaves it.
             availableWidth: availableWidth

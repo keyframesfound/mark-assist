@@ -85,15 +85,16 @@ struct QuestionCrop: Codable, Hashable, Identifiable {
     var label: String {
         let refs = questionRefs.sorted()
         guard let first = refs.first else { return "Crop" }
-        guard refs.count > 1 else { return first }
+        // The rail never shows a symbol a ref may have been stored with.
+        guard refs.count > 1 else { return QuestionRef.display(first) }
         // "1(b)(i)", "1(b)(ii)" → "1(b)"
         if let open = first.lastIndex(of: "("), open != first.startIndex {
             let prefix = String(first[..<open])
             if refs.allSatisfy({ $0.hasPrefix(prefix + "(") }) {
-                return prefix
+                return QuestionRef.display(prefix)
             }
         }
-        return first
+        return QuestionRef.display(first)
     }
 
     var orderedSegments: [CropSegment] {
@@ -158,6 +159,12 @@ final class Assignment {
     /// teacher who marks without it does not have it come back next paper.
     var showsMarkLabels: Bool = true
 
+    /// Show answer regions that lost marks on the review canvas.
+    var showsLostMarkRegions: Bool = true
+
+    /// Show answer regions that earned full marks on the review canvas.
+    var showsFullMarkRegions: Bool = true
+
     /// Last failure of the auto import/rubric pipeline, surfaced on the
     /// assignment screen until the next successful run clears it.
     var lastPipelineError: String?
@@ -203,6 +210,19 @@ final class Assignment {
     var markingMode: MarkingMode {
         get { MarkingMode(rawValue: markingModeRaw) ?? .perStudent }
         set { markingModeRaw = newValue.rawValue }
+    }
+
+    /// Whether the review canvas shows an answer region with this verdict.
+    ///
+    /// The filter only hides decided verdicts. An undecided question always
+    /// shows, because a suggested mark still waits on the teacher — hiding it
+    /// would leave the decision with nowhere to happen.
+    func showsRegion(_ verdict: AnswerRegionVerdict) -> Bool {
+        switch verdict {
+        case .undecided: return true
+        case .lostMarks: return showsLostMarkRegions
+        case .fullMarks: return showsFullMarkRegions
+        }
     }
 
     // MARK: Question crops

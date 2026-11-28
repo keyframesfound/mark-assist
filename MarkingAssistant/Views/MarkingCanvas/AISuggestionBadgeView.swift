@@ -46,7 +46,7 @@ struct AISuggestionBadgeView: View {
             result: result,
             compact: compact,
             boxSize: boxFrame?.size ?? .zero,
-            identifier: "aiSuggestion-\(result.questionRef)\(identifierSuffix)"
+            identifier: "aiSuggestion-\(QuestionRef.display(result.questionRef))\(identifierSuffix)"
         )
         .fixedSize(horizontal: !compact, vertical: !compact)
         // In a crop (and on the paper) the mark *is* the score box: the score
@@ -169,12 +169,12 @@ struct MarkInkView: View {
 
     private var compactAccessibilityLabel: String {
         if isSuggested {
-            return "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
+            return "AI suggests \(QuestionRef.display(result.questionRef)), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
         }
         if result.state == .rejected && !result.markedByHand {
-            return "Awaiting your mark for \(result.questionRef)"
+            return "Awaiting your mark for \(QuestionRef.display(result.questionRef))"
         }
-        return "Confirmed \(result.questionRef), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
+        return "Confirmed \(QuestionRef.display(result.questionRef)), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
     }
 
     private var compactScoreColor: Color {
@@ -192,7 +192,7 @@ struct MarkInkView: View {
             .foregroundStyle(MAInk.score(result.aiMark, of: result.maxMark).opacity(0.72))
             .rotationEffect(.degrees(compact ? 0 : -2))
             .accessibilityLabel(
-                "AI suggests \(result.questionRef), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
+                "AI suggests \(QuestionRef.display(result.questionRef)), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
             )
             .accessibilityIdentifier(identifier)
     }
@@ -242,8 +242,8 @@ struct MarkInkView: View {
         .padding(compact ? 2 : 10)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(awaitingMark
-            ? "AI suggestion declined for \(result.questionRef); awaiting your mark"
-            : "\(confirmed ? "Confirmed" : "Rejected") \(result.questionRef), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
+            ? "AI suggestion declined for \(QuestionRef.display(result.questionRef)); awaiting your mark"
+            : "\(confirmed ? "Confirmed" : "Rejected") \(QuestionRef.display(result.questionRef)), \(Format.mark(result.finalMark)) of \(Format.mark(result.maxMark))"
                 + (conflict.map { ", overriding the earlier mark of \(Format.mark($0))" } ?? "")
         )
         .accessibilityIdentifier(identifier)

@@ -43,6 +43,14 @@ struct PageCompositeView: View {
     /// tell white space from handwriting; nil until the page decodes, which
     /// only means the first layout uses the rectangle fallback.
     @State private var inkMap: PageInkMap?
+    /// The vision pass's answer areas for this page, keyed by question ref.
+    /// Empty until detection lands — and empty for good on a paper the pass
+    /// could not read, which simply leaves the margin boxes on their own.
+    @State private var pageRegions: [String: QuestionRegion] = [:]
+    /// The page `pageRegions` belongs to. The page stack recycles its hosted
+    /// views, so a new page must drop the last one's boxes rather than draw
+    /// them over someone else's answers.
+    @State private var regionsPageID: UUID?
     /// A mark to flash after a sidebar jump.
     var flashMarkID: UUID?
     var flashToken: Int = 0
@@ -68,11 +76,26 @@ struct PageCompositeView: View {
             // re-places every box, and it used to run on each of the dozen
             // accesses below; the per-box result lookups used to be linear
             // scans of `pageResults`. Same boxes, same first-match semantics.
-            let boxes = scoreBoxes()
-            let marginForPage = margin
-            let labels = markLabels(boxes: boxes)
-            let resultsByRef = Dictionary(
-                pageResults.map { ($0.questionRef, $0) },
+            let boxes: [ScoreBox] = scoreBoxes(for: visibleResults)
+            // Settlement keeps a box for every result, including a filtered
+            // one: hiding a mark must not make ink written where its box was
+            // resolve to a neighbour and rewrite the wrong question.
+            let settlementBoxes: [ScoreBox] = scoreBoxes(for: pageResults)
+            let marginForPage: ScoreBox.Margin = margin
+            let labels: [String: MarkLabelLayout.Placement] = markLabels(
+                boxes: boxes,
+                results: visibleResults,
+                pageWidth: width
+            )
+            let resultsByRef: [String: QuestionResult] = Dictionary(
+                visibleResults.map { ($0.questionRef, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            // The badges ask for their box by ref. A dictionary beats a scan
+            // per result, and it keeps the body's type-checking under control
+            // now that four overlays read the same geometry.
+            let boxRects: [String: CGRect] = Dictionary(
+                boxes.map { ($0.questionRef, $0.rect) },
                 uniquingKeysWith: { first, _ in first }
             )
             ZStack(alignment: .topLeading) {
@@ -90,19 +113,12 @@ struct PageCompositeView: View {
                 // The score boxes sit on the paper, under the ink: they read
                 // as part of the sheet, and a score written over one is still
                 // the topmost thing on the page.
-                ForEach(boxes.indices, id: \.self) { index in
-                    let box = boxes[index]
-                    let result = resultsByRef[box.questionRef]
-                    ScoreBoxGuide(
-                        box: box,
-                        maxMark: maxMark(for: box.questionRef, in: resultsByRef),
-                        pageWidth: width,
-                        pageHeight: height,
-                        conflictMark: result?.aiMarkConflict,
-                        isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
-                        isWritten: result?.markedByNumber == true
-                    )
-                }
+                scoreGuideLayer(
+                    boxes: boxes,
+                    resultsByRef: resultsByRef,
+                    width: width,
+                    height: height
+                )
 
                 // The live canvas is always mounted, in every mode. Swapping to
                 // a rendered preview in scroll mode made the teacher's ink
@@ -124,7 +140,7 @@ struct PageCompositeView: View {
                             // The box holding the ink owns the score; only ink
                             // written away from every box falls back to the
                             // nearest row.
-                            let ref = boxes.first {
+                            let ref = settlementBoxes.first {
                                 $0.rect.contains(normalized)
                             }?.questionRef
                                 ?? MarkTargeting.target(atY: normalized.y, results: pageResults)?
@@ -135,13 +151,13 @@ struct PageCompositeView: View {
                         onTickInkChanged: { _, emptiedBoxes in
                             repairWrittenScores(emptiedBoxes: emptiedBoxes)
                         },
-                        scoreBoxes: boxes,
+                        scoreBoxes: settlementBoxes,
                         onFingerTap: { normalized in
                             // A finger on the paper: a tap in a score box asks
                             // for that question's reasoning. The canvas is the
                             // page's topmost view, so this always arrives.
                             guard !bookmarkMode,
-                                  let box = boxes.first(where: { $0.rect.contains(normalized) }),
+                                  let box = settlementBoxes.first(where: { $0.rect.contains(normalized) }),
                                   let owner = resultsByRef[box.questionRef]
                             else { return }
                             onShowReasoning(owner)
@@ -214,38 +230,19 @@ struct PageCompositeView: View {
                     }
                 }
 
-                ForEach(pageResults, id: \.id) { result in
-                    // The mark sits in the margin beside its own score box —
-                    // the same rule the feed uses. Parked at the answer's end
-                    // it landed on the last printed words and on the box.
-                    AISuggestionBadgeView(
-                        result: result,
-                        pageWidth: width,
-                        pageHeight: height,
-                        compact: true,
-                        margin: marginForPage,
-                        scoreBoxRect: boxes
-                            .first { $0.questionRef == result.questionRef }?
-                            .rect,
-                    )
-                    // Ghost ink, not a control: the badge sits exactly over
-                    // the score box, and taking hits meant the box underneath
-                    // never saw a tap — the reasoning would not open on a
-                    // question whose AI mark was still undecided, and the tick
-                    // bar beside it could lose the same touch.
-                    .allowsHitTesting(false)
-                }
+                badgeLayer(
+                    results: visibleResults,
+                    width: width,
+                    height: height,
+                    margin: marginForPage,
+                    boxRects: boxRects
+                )
 
-                // The AI's note beside each box, above the paper and under the
-                // highlights. Dropped rather than allowed to overlap print,
-                // ink-guides or the page edge.
-                if !labels.isEmpty {
-                    MarkLabelOverlay(
-                        labels: labels,
-                        pageWidth: width,
-                        pageHeight: height
-                    )
-                }
+                annotationLayer(
+                    labels: labels,
+                    width: width,
+                    height: height
+                )
 
                 // Capture sits UNDER the existing highlights: a Pencil drag
                 // that starts on one moves it, and a drag on empty paper draws
@@ -318,6 +315,37 @@ struct PageCompositeView: View {
             .task(id: page.id) {
                 pageBlocks = await PageOCRStore.shared.blocks(for: page)
             }
+            // The answer areas the vision pass found, so the canvas can
+            // outline each answer and put the AI's note beside the writing
+            // rather than beside the margin. Cached-first: a page already
+            // detected costs a dictionary read, and the store de-dupes
+            // in-flight requests so a page stack that lays out twice does not
+            // pay for two detections. It returns nil under -uiTesting and
+            // -mockMarking, which is why the canvas has to look right with no
+            // regions at all.
+            .task(id: regionTaskKey) {
+                if regionsPageID != page.id {
+                    regionsPageID = page.id
+                    pageRegions = [:]
+                }
+                let refs = regionRefs
+                guard !refs.isEmpty else { return }
+                if let cached = await PageRegionStore.shared.cachedRegions(
+                    pageID: page.id,
+                    refs: refs
+                ) {
+                    pageRegions = cached
+                }
+                if pageRegions.isEmpty,
+                   let fresh = await PageRegionStore.shared.regions(
+                       pageID: page.id,
+                       pageIndex: page.pageIndex,
+                       imageRelativePath: page.imageRelativePath,
+                       refs: refs
+                   ) {
+                    pageRegions = fresh
+                }
+            }
         }
         .aspectRatio(page.width / max(page.height, 1), contentMode: .fit)
         .background(MAColor.surfaceLowest)
@@ -327,6 +355,90 @@ struct PageCompositeView: View {
                 .strokeBorder(MAColor.outlineVariant.opacity(0.35), lineWidth: 0.5)
         }
         .shadow(color: MAShadow.tint.opacity(0.08), radius: 8, x: 0, y: 3)
+    }
+
+    // MARK: Canvas layers
+
+    @ViewBuilder
+    private func scoreGuideLayer(
+        boxes: [ScoreBox],
+        resultsByRef: [String: QuestionResult],
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        ForEach(boxes.indices, id: \.self) { index in
+            let box = boxes[index]
+            let result = resultsByRef[box.questionRef]
+            ScoreBoxGuide(
+                box: box,
+                maxMark: maxMark(for: box.questionRef, in: resultsByRef),
+                pageWidth: width,
+                pageHeight: height,
+                conflictMark: result?.aiMarkConflict,
+                isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
+                isWritten: result?.markedByNumber == true
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func badgeLayer(
+        results: [QuestionResult],
+        width: CGFloat,
+        height: CGFloat,
+        margin: ScoreBox.Margin,
+        boxRects: [String: CGRect]
+    ) -> some View {
+        ForEach(results, id: \.id) { result in
+            // The mark sits in the margin beside its own score box — the same
+            // rule the feed uses. Parked at the answer's end it landed on the
+            // last printed words and on the box.
+            AISuggestionBadgeView(
+                result: result,
+                pageWidth: width,
+                pageHeight: height,
+                compact: true,
+                margin: margin,
+                scoreBoxRect: boxRects[result.questionRef]
+            )
+            // Ghost ink, not a control: the badge sits exactly over the score
+            // box, and taking hits meant the box underneath never saw a tap —
+            // the reasoning would not open on a question whose AI mark was
+            // still undecided, and the tick bar beside it could lose the same
+            // touch.
+            .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private func annotationLayer(
+        labels: [String: MarkLabelLayout.Placement],
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        // The detected answer area itself, outlined and labelled with the
+        // mark it earned. Above the paper and the score guides, under the ink:
+        // the teacher reads the student's writing inside its own box.
+        if !regionMarks.isEmpty {
+            AnswerRegionOverlay(
+                marks: regionMarks,
+                pageWidth: width,
+                pageHeight: height
+            )
+        }
+
+        // The AI's note beside each box, above the paper and under the
+        // highlights. Dropped rather than allowed to overlap print, ink-guides
+        // or the page edge.
+        if !labels.isEmpty {
+            MarkLabelOverlay(
+                labels: labels,
+                pageWidth: width,
+                pageHeight: height,
+                titles: noteTitles,
+                tints: noteTints
+            )
+        }
     }
 
     private func notifyStateChange() {
@@ -376,14 +488,18 @@ struct PageCompositeView: View {
     /// close to their own answer as that allows. These mirror what the feed
     /// draws: ink written in one settles that question, ink anywhere else
     /// does not.
-    private func scoreBoxes() -> [ScoreBox] {
+    ///
+    /// Filtered before allocation, never after: a hidden region's box used to
+    /// still reserve its row, which left a gap in the margin where a mark had
+    /// been hidden.
+    private func scoreBoxes(for results: [QuestionResult]) -> [ScoreBox] {
         let size = ScoreBox.sizeForMargin(
             blocks: pageBlocks,
             margin: margin,
             pageAspect: page.height / max(page.width, 1)
         )
         return ScoreBox.placements(
-            for: pageResults.map { ($0.questionRef, $0.anchorY) },
+            for: results.map { ($0.questionRef, $0.anchorY) },
             margin: margin,
             size: size,
             // Room for the accept bar in the column's gap. It is a page
@@ -396,6 +512,84 @@ struct PageCompositeView: View {
 
     private func maxMark(for questionRef: String, in results: [String: QuestionResult]) -> Double {
         results[questionRef]?.maxMark ?? 0
+    }
+
+    // MARK: Visible regions
+
+    private var assignmentForPage: Assignment? {
+        page.submission?.assignment
+    }
+
+    /// The marks this page draws. The paper's Lost/Full filters hide decided
+    /// verdicts only — an undecided question still needs its score box on
+    /// screen, because that is the only place a decision can be written.
+    ///
+    /// Only the display geometry reads this. Writes — a written score, an
+    /// erased one, ink finding its question — stay on `pageResults`, so a
+    /// hidden region can never stop accepting the teacher's pen.
+    private var visibleResults: [QuestionResult] {
+        guard let assignment = assignmentForPage else { return pageResults }
+        return pageResults.filter { assignment.showsRegion(AnswerRegionVerdict.of($0)) }
+    }
+
+    /// The rubric's question order, which is the order the region detector is
+    /// asked about and the order the cache is keyed on. Falls back to the
+    /// page's own results for a paper whose rubric has not been read.
+    /// Re-run detection when either the page or the rubric it is asked about
+    /// changes. Keying on `page.id` alone missed a rubric that arrived after
+    /// the first layout, leaving the page cached under the old ref signature.
+    private var regionTaskKey: String {
+        page.id.uuidString + "|" + regionRefs.joined(separator: ",")
+    }
+
+    private var regionRefs: [String] {
+        let specs = assignmentForPage?.questionSpecs ?? []
+        let refs = specs.sorted { $0.sortOrder < $1.sortOrder }.map(\.questionRef)
+        return refs.isEmpty ? pageResults.map(\.questionRef) : refs
+    }
+
+    /// The answer areas to outline: a plausible detected box, drawn at the
+    /// mark that will be awarded — the AI's proposal until the teacher settles
+    /// it, their own number after.
+    private var regionMarks: [AnswerRegionOverlay.Mark] {
+        visibleResults.compactMap { result in
+            guard let region = pageRegions[result.questionRef],
+                  region.answerBox.isPlausible
+            else { return nil }
+            let verdict = AnswerRegionVerdict.of(result)
+            return AnswerRegionOverlay.Mark(
+                ref: result.questionRef,
+                box: region.answerBox,
+                verdict: verdict,
+                value: verdict == .undecided ? result.aiMark : result.finalMark,
+                maxValue: result.maxMark
+            )
+        }
+    }
+
+    /// The heading on each note: the question's ref, so a comment on a paper
+    /// with a dozen boxes still says which question it is about.
+    private var noteTitles: [String: String] {
+        Dictionary(
+            visibleResults.map { ($0.questionRef, QuestionRef.display($0.questionRef)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    /// The heading's colour, from the same verdict the region outline uses.
+    private var noteTints: [String: Color] {
+        Dictionary(
+            visibleResults.map { result in
+                let verdict = AnswerRegionVerdict.of(result)
+                let tint: Color = switch verdict {
+                case .fullMarks: MAInk.full
+                case .lostMarks: MAInk.pen
+                case .undecided: MAColor.onSurfaceVariant
+                }
+                return (result.questionRef, tint)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     /// Whether the AI's note is drawn beside this page's score boxes.
@@ -413,26 +607,52 @@ struct PageCompositeView: View {
     /// The notes for this page. Both a decided mark and a still-undecided one
     /// carry the AI's reasoning; the label does not change with the verdict,
     /// only the score box's colour does.
-    private func markLabels(boxes: [ScoreBox]) -> [String: MarkLabelLayout.Placement] {
-        guard showsMarkLabels, !pageResults.isEmpty else { return [:] }
+    private func markLabels(
+        boxes: [ScoreBox],
+        results: [QuestionResult],
+        pageWidth: CGFloat
+    ) -> [String: MarkLabelLayout.Placement] {
+        guard showsMarkLabels, !results.isEmpty else { return [:] }
         let texts = Dictionary(
-            pageResults.compactMap { result -> (String, String)? in
+            results.compactMap { result -> (String, String)? in
                 let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
                 return text.isEmpty ? nil : (result.questionRef, text)
             },
             uniquingKeysWith: { first, _ in first }
         )
         guard !texts.isEmpty else { return [:] }
-        // Where the AI said the student's answer is: the ink search measures
-        // every candidate against this point, so a note lands near the
-        // writing rather than near the box.
-        let anchors = Dictionary(
-            pageResults.map { ($0.questionRef, CGPoint(x: $0.anchorX, y: $0.anchorY)) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        // The note is measured against the answer area the vision pass found,
+        // not against the margin square: a note parked beside the score box
+        // reads as part of the margin, while a note beside the writing reads
+        // as a comment on it. A question with no region keeps its box, so the
+        // rule degrades to exactly the old one.
+        let noteBoxes: [ScoreBox] = results.compactMap { result in
+            if let region = pageRegions[result.questionRef] {
+                return ScoreBox(questionRef: result.questionRef, rect: region.answerBox.cgRect)
+            }
+            return boxes.first { $0.questionRef == result.questionRef }
+        }
+        guard !noteBoxes.isEmpty else { return [:] }
+        // Where the answer ends: the ink search measures every candidate
+        // against this point, so a note lands beside the writing rather than
+        // beside the margin.
+        // The comment sits just past the answer's right edge; the score box
+        // in the left margin already carries the ref and the number.
+        let anchors = Dictionary(results.map { result in
+            if let region = pageRegions[result.questionRef] {
+                return (
+                    result.questionRef,
+                    CGPoint(
+                        x: region.answerBox.maxX + 0.004,
+                        y: region.answerBox.midY
+                    )
+                )
+            }
+            return (result.questionRef, CGPoint(x: result.anchorX, y: result.anchorY))
+        }, uniquingKeysWith: { first, _ in first })
         return MarkLabelLayout.placements(
             pageAspect: page.height / max(page.width, 1),
-            boxes: boxes,
+            boxes: noteBoxes,
             texts: texts,
             ocrBlocks: pageBlocks,
             pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),

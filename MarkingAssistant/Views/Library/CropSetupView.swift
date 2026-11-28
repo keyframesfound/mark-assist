@@ -619,7 +619,7 @@ struct CropSetupView: View {
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
                 if !isComplete, !uncoveredRefs.isEmpty {
-                    Text("\(uncoveredRefs.count) not ticked: \(uncoveredRefs.joined(separator: ", "))")
+                    Text("\(uncoveredRefs.count) not ticked: \(uncoveredRefs.map(QuestionRef.display).joined(separator: ", "))")
                         .font(.maCaption.weight(.semibold))
                         .foregroundStyle(MAColor.error)
                         .accessibilityIdentifier("cropMissingRefs")
@@ -662,7 +662,7 @@ struct CropSetupView: View {
                     .foregroundStyle(mine ? MAColor.primary
                                      : owner == nil ? MAColor.outline : MAColor.onSurfaceVariant)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(spec.questionRef)
+                    Text(QuestionRef.display(spec.questionRef))
                         .font(.maLabelMD)
                         .foregroundStyle(MAColor.onSurface)
                     if let owner, !mine {
@@ -684,13 +684,13 @@ struct CropSetupView: View {
         }
         .buttonStyle(.plain)
         .disabled(selectedID == nil)
-        .accessibilityIdentifier("cropQuestion-\(spec.questionRef)")
+        .accessibilityIdentifier("cropQuestion-\(QuestionRef.display(spec.questionRef))")
     }
 
     private func selectedCropControls(_ crop: QuestionCrop) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(crop.questionRefs.sorted().joined(separator: ", "))
+                Text(crop.questionRefs.sorted().map(QuestionRef.display).joined(separator: ", "))
                     .font(.maLabelMD)
                     .lineLimit(2)
                 Spacer()

@@ -117,7 +117,7 @@ enum ExportService {
             let result = onPage.first { $0.questionRef == box.questionRef }
             return MarkedPDFJob.Box(
                 rect: box.rect,
-                label: box.questionRef,
+                label: QuestionRef.display(box.questionRef),
                 score: result?.state == .confirmed ? result?.finalMark : nil
             )
         }

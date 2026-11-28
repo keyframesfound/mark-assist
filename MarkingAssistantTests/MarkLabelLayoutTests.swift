@@ -305,6 +305,64 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertFalse(MarkLabelLayout.isRedundant("Spooling correct"))
         XCTAssertFalse(MarkLabelLayout.isRedundant("Answered C; B is correct."))
     }
+
+    // MARK: Region-edge anchors
+
+    /// Once a page's answer areas are known, the note is placed from the end
+    /// of the student's answer — the region's own right edge — rather than
+    /// from the margin square. The note must land on the answer's row and on
+    /// blank paper beside it, not travel down the margin to the score box.
+    func testANoteAnchoredAtTheRegionEdgeLandsOnTheAnswersRow() throws {
+        // The student's answer, written on the left of the region; the right
+        // half of the row is blank paper, which is where the note belongs.
+        let answer = CGRect(x: 0.10, y: 0.62, width: 0.40, height: 0.04)
+        let map = try inkMap(blocks: [answer])
+
+        // The detected answer area, and the anchor at its right edge, level
+        // with it — exactly what PageCompositeView hands the layout engine.
+        let regionBox = CGRect(x: 0.08, y: 0.60, width: 0.44, height: 0.08)
+        let box = ScoreBox(questionRef: "2(b)", rect: regionBox)
+        let anchor = CGPoint(x: regionBox.maxX, y: regionBox.midY)
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.4142,
+            boxes: [box],
+            texts: ["2(b)": "State the unit."],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["2(b)": anchor]
+        )
+        let placement = try XCTUnwrap(labels["2(b)"])
+
+        // On the region's own row, not parked beside a margin box.
+        XCTAssertGreaterThanOrEqual(placement.frame.minY, regionBox.minY)
+        XCTAssertLessThanOrEqual(placement.frame.maxY, regionBox.maxY)
+        // Beside the answer, on white space.
+        XCTAssertGreaterThanOrEqual(placement.frame.minX, anchor.x - 0.001)
+        XCTAssertEqual(map.ink(in: placement.frame), 0, "the note covered handwriting")
+    }
+
+    /// A page whose answer area is all the student's writing has no blank
+    /// paper to put a note on: the note is dropped rather than drawn on top.
+    func testANoteIsDroppedWhenTheRegionHasNoBlankPaper() throws {
+        let map = try inkMap(blocks: [CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)])
+        let box = ScoreBox(
+            questionRef: "2(b)",
+            rect: CGRect(x: 0.08, y: 0.60, width: 0.44, height: 0.08)
+        )
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.4142,
+            boxes: [box],
+            texts: ["2(b)": "State the unit."],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            answerAnchors: ["2(b)": CGPoint(x: 0.52, y: 0.64)]
+        )
+        XCTAssertTrue(labels.isEmpty)
+    }
 }
 
 private extension OCRTextBlock {

@@ -18,6 +18,7 @@ struct FeedJump: Equatable {
 /// same question thirty times in a row — the comparison the marking actually
 /// needs — with each answer cropped to the band that question occupies.
 struct QuestionFeedView: View {
+    @Environment(\.modelContext) private var modelContext
     let assignment: Assignment
     let students: [Submission]
     let specs: [QuestionSpec]
@@ -46,6 +47,11 @@ struct QuestionFeedView: View {
     /// OCR lines per page, keyed like the bands. Cards use them to put the
     /// score box and mark in whichever margin is actually clear.
     @State private var pageBlocks: [String: [OCRTextBlock]] = [:]
+    /// The vision pass's answer areas per page, keyed like the bands. Each
+    /// card passes its own page's slice down so the crop can outline the
+    /// answer and hang the AI's note off the writing. Empty under
+    /// `-uiTesting`, which just leaves the old margin-only presentation.
+    @State private var pageRegions: [String: [String: QuestionRegion]] = [:]
     @State private var flashedStudentID: UUID?
     @State private var flashedMarkID: UUID?
     @State private var flashToken = 0
@@ -89,6 +95,13 @@ struct QuestionFeedView: View {
         .background(MAColor.surface)
         .task(id: prepareKey) { await prepareFeed() }
         .onAppear {
+            // Refs are read by the bands, the region cache and every card
+            // alike; folding stray symbols once on entry keeps them all
+            // answering to the same key. Idempotent, and a no-op for plain
+            // refs like `A1`.
+            if QuestionRefRepair.repairSymbols(assignment) {
+                try? modelContext.save()
+            }
             // Fingers scroll the feed until a tool is picked, exactly like
             // the Full Paper screen. No crop has been inked yet, so undo must
             // not point at a paper canvas from the other mode.
@@ -418,6 +431,7 @@ struct QuestionFeedView: View {
                     page: page,
                     band: band,
                     results: results,
+                    regions: pageRegions[pageKey(student, page.pageIndex)] ?? [:],
                     pageBlocks: blocks,
                     bookmarks: bookmarks,
                     // The key is written only once this page's OCR pass has
@@ -445,6 +459,7 @@ struct QuestionFeedView: View {
                 page: page,
                 band: band,
                 results: results,
+                regions: pageRegions[pageKey(student, page.pageIndex)] ?? [:],
                 pageBlocks: blocks,
                 bookmarks: bookmarks,
                 // Same key rule as the crop path: present means the OCR pass
@@ -810,6 +825,15 @@ struct QuestionFeedView: View {
         regions: [String: [String: QuestionRegion]],
         refs: [String]
     ) async {
+        // Publish the boxes before any band is built: the cards read this
+        // dictionary for their answer regions, and the second (detection)
+        // pass replaces the cached entries page by page.
+        var mergedRegions = pageRegions
+        mergedRegions.merge(regions) { _, new in new }
+        if mergedRegions != pageRegions {
+            pageRegions = mergedRegions
+        }
+
         // The section's rows only. Everything below — anchors, OCR blocks,
         // reference positions, bands — used to run for the whole taxonomy.
         let sectionSpecs = specs

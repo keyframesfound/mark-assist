@@ -55,10 +55,16 @@ struct QuestionRegionSet: Codable, Equatable {
     var refsSignature: String
     var regions: [QuestionRegion]
 
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     static func signature(for refs: [String]) -> String {
-        refs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "|")
+        // Order-insensitive: the whole-paper view, the feed and the anchor
+        // pass can each ask with a different slice of the rubric, and a
+        // reordered list must not miss the cache and pay for a new vision
+        // pass. Sorting here is what makes one cached file serve them all.
+        refs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .sorted()
+            .joined(separator: "|")
     }
 
     func region(for ref: String) -> QuestionRegion? {

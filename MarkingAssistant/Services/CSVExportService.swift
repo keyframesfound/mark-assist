@@ -6,7 +6,7 @@ enum CSVExportService {
     static func csvData(for assignment: Assignment) -> Data {
         let specs = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
         var header = ["Student Name", "Status", "Total Score", "Max Score", "Percentage"]
-        header += specs.map { "\($0.questionRef) (\(Format.mark($0.maxMark)))" }
+        header += specs.map { "\(QuestionRef.display($0.questionRef)) (\(Format.mark($0.maxMark)))" }
         header.append("Overall Comment")
 
         var lines = [header.map(csvEscaped).joined(separator: ",")]

@@ -234,7 +234,7 @@ struct ReferenceSidebar: View {
                                 reasoningPanel(for: result)
                                     .padding(.leading, 46)
                                     .padding(.bottom, 2)
-                                    .accessibilityIdentifier("reasoning-\(result.questionRef)")
+                                    .accessibilityIdentifier("reasoning-\(QuestionRef.display(result.questionRef))")
                             }
                         }
                         .padding(.vertical, 3)
@@ -281,13 +281,13 @@ struct ReferenceSidebar: View {
     }
 
     private func rowTitle(for result: QuestionResult) -> String {
-        guard questionContext != nil else { return result.questionRef }
-        return result.submission?.studentName ?? result.questionRef
+        guard questionContext != nil else { return QuestionRef.display(result.questionRef) }
+        return result.submission?.studentName ?? QuestionRef.display(result.questionRef)
     }
 
     private func rowIdentifier(for result: QuestionResult) -> String {
-        guard questionContext != nil else { return "sidebarMark-\(result.questionRef)" }
-        return "sidebarMark-\(result.questionRef)-\(result.submission?.studentName ?? "")"
+        guard questionContext != nil else { return "sidebarMark-\(QuestionRef.display(result.questionRef))" }
+        return "sidebarMark-\(QuestionRef.display(result.questionRef))-\(result.submission?.studentName ?? "")"
     }
 
     /// Decision-first grouping: the rows a teacher still has to touch come

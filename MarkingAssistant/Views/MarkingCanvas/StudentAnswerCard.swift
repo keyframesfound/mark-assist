@@ -10,6 +10,9 @@ struct AnswerSlice: Identifiable {
     let page: SubmissionPage
     let band: CropBand
     let results: [QuestionResult]
+    /// This page's detected answer areas, keyed by question ref. Display
+    /// geometry only — the marks themselves live in `results`.
+    var regions: [String: QuestionRegion] = [:]
     let pageBlocks: [OCRTextBlock]
     let bookmarks: [BookmarkRect]
     /// False until the section's OCR has landed. The score-box geometry is
@@ -72,6 +75,7 @@ struct StudentAnswerCard: View {
                         page: slice.page,
                         band: slice.band,
                         results: slice.results,
+                        regions: slice.regions,
                         pageBlocks: slice.pageBlocks,
                         showsMarkLabels: showsMarkLabels,
                         isGeometrySettled: slice.isGeometrySettled,

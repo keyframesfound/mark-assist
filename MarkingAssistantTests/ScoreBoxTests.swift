@@ -363,6 +363,61 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertEqual(column.map(\.questionRef), ["16", "16(a)", "16(b)", "17"])
     }
 
+    // MARK: Filtered before placement
+
+    /// Hiding a mark must hide its row too. Placing every box and then
+    /// dropping the hidden ones leaves the column where it was — an empty slot
+    /// in the margin with nothing to write in — so the results are filtered
+    /// first and the remaining boxes close up.
+    func testFilteringResultsBeforePlacementLeavesNoReservedGap() {
+        let all: [(questionRef: String, anchorY: Double)] = [
+            ("1(a)", 0.30),
+            ("1(b)", 0.32),
+            ("1(c)", 0.34),
+        ]
+        let placed = ScoreBox.placements(for: all)
+        let visible = all.filter { $0.questionRef != "1(b)" }
+        let boxes = ScoreBox.placements(for: visible)
+
+        // Question order survives the filter.
+        XCTAssertEqual(boxes.map(\.questionRef), ["1(a)", "1(c)"])
+
+        // The column closes to its normal gap rather than holding 1(b)'s row
+        // open — the box for 1(c) rides higher than it did among all three.
+        let keptInPlace = placed
+            .filter { $0.questionRef != "1(b)" }
+            .sorted { $0.rect.minY < $1.rect.minY }
+        XCTAssertLessThan(
+            boxes[1].rect.minY,
+            keptInPlace[1].rect.minY,
+            "1(b)'s row must not stay reserved"
+        )
+        XCTAssertEqual(
+            boxes[1].rect.minY - boxes[0].rect.maxY,
+            ScoreBox.gap,
+            accuracy: 0.0005,
+            "The shown boxes sit as close as the column allows"
+        )
+    }
+
+    /// The filter must not reshuffle what is left: a page whose middle
+    /// question is hidden still reads top to bottom in question order.
+    func testAFilteredColumnKeepsQuestionOrder() {
+        let all: [(questionRef: String, anchorY: Double)] = [
+            ("2(a)", 0.20),
+            ("2(b)", 0.40),
+            ("2(c)", 0.60),
+            ("2(d)", 0.80),
+        ]
+        let visible = all.filter { $0.questionRef != "2(b)" }
+        let boxes = ScoreBox.placements(for: visible).sorted { $0.rect.minY < $1.rect.minY }
+
+        XCTAssertEqual(boxes.map(\.questionRef), ["2(a)", "2(c)", "2(d)"])
+        for (first, second) in zip(boxes, boxes.dropFirst()) {
+            XCTAssertLessThanOrEqual(first.rect.maxY, second.rect.minY + 0.0001)
+        }
+    }
+
     // MARK: Fast multi-box writing
 
     /// Let the deferred half of a settle run: callbacks are dispatched a

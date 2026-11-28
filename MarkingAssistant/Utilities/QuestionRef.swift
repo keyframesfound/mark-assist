@@ -89,6 +89,47 @@ enum QuestionRef {
         }
     }
 
+    /// Canonical refs with collisions made distinct, keeping the rubric's
+    /// casing. Unlike `uniqueRefs`, a ref that only differs in case is left
+    /// alone, so the UI identifier built from it does not change under the
+    /// teacher.
+    static func uniqueRefsCasePreserving(for rawRefs: [String]) -> [String] {
+        var taken = Set<String>()
+        return rawRefs.enumerated().map { index, raw in
+            var base = canonicalCasePreserving(raw)
+            if base.isEmpty { base = "q\(index + 1)" }
+            var candidate = base
+            var copy = 2
+            while taken.contains(candidate) {
+                candidate = "\(base)-\(copy)"
+                copy += 1
+            }
+            taken.insert(candidate)
+            return candidate
+        }
+    }
+
+    /// The ref as the UI shows it: symbols folded, whitespace trimmed, case and
+    /// brackets left alone.
+    ///
+    /// This is the display boundary. It must never lowercase: UI identifiers
+    /// are built from the ref (`"scoreBox-" + display(ref)`), and the rubric
+    /// decides the casing. `display("A1")` stays `"A1"`; only the characters
+    /// iOS Smart Punctuation rewrites are folded.
+    static func display(_ raw: String) -> String {
+        foldSymbols(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `canonical` without the lowercasing when the ref already reads the way
+    /// the rubric writes it. `A1` and `1(B)` survive; `(C)`, `©️` and
+    /// `（Ｃ）` still fold to `c`.
+    static func canonicalCasePreserving(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonical = canonical(trimmed)
+        if canonical.lowercased() == trimmed.lowercased() { return trimmed }
+        return canonical
+    }
+
     // MARK: - Internals
 
     private static func foldSymbols(_ raw: String) -> String {

@@ -14,6 +14,10 @@ struct AnswerCropView: View {
     let page: SubmissionPage
     let band: CropBand
     let results: [QuestionResult]
+    /// The vision pass's answer areas for this page, keyed by question ref.
+    /// Empty until detection lands — and empty for good on a paper the pass
+    /// could not read, which simply leaves the margin boxes on their own.
+    var regions: [String: QuestionRegion] = [:]
     /// This page's OCR lines — they decide which margin is clear.
     let pageBlocks: [OCRTextBlock]
     /// The AI's one-line note beside each score box. Display only.
@@ -108,10 +112,71 @@ struct AnswerCropView: View {
     /// The rows the answers and their boxes actually occupy. Headings and
     /// "(3 marks)" sit well above them and must not push the boxes left.
     private var scoreAnchorRange: ClosedRange<Double>? {
-        let anchors = results.map(\.anchorY)
+        let anchors = visibleResults.map(\.anchorY)
         guard let low = anchors.min(), let high = anchors.max() else { return nil }
         let pad = Double(ScoreBox.height) * 1.5
         return (low - pad)...(high + pad)
+    }
+
+    // MARK: Visible regions
+
+    private var assignmentForCrop: Assignment? {
+        page.submission?.assignment
+    }
+
+    /// The marks this crop draws. The paper's Full/Lost filters hide decided
+    /// verdicts only — an undecided question still needs its score box on
+    /// screen, because that is the only place a decision can be written.
+    ///
+    /// Only the display geometry reads this. Writes — a written score, an
+    /// erased one, ink finding its question — stay on `results`, so a hidden
+    /// result can never stop accepting the teacher's pen.
+    private var visibleResults: [QuestionResult] {
+        guard let assignment = assignmentForCrop else { return results }
+        return results.filter { assignment.showsRegion(AnswerRegionVerdict.of($0)) }
+    }
+
+    /// The answer areas to outline: a plausible detected box, drawn at the
+    /// mark that will be awarded — the AI's proposal until the teacher settles
+    /// it, their own number after.
+    private var regionMarks: [AnswerRegionOverlay.Mark] {
+        visibleResults.compactMap { result in
+            guard let region = regions[result.questionRef],
+                  region.answerBox.isPlausible
+            else { return nil }
+            let verdict = AnswerRegionVerdict.of(result)
+            return AnswerRegionOverlay.Mark(
+                ref: result.questionRef,
+                box: region.answerBox,
+                verdict: verdict,
+                value: verdict == .undecided ? result.aiMark : result.finalMark,
+                maxValue: result.maxMark
+            )
+        }
+    }
+
+    /// The heading on each note: the question's ref, so a crop holding three
+    /// boxes still says which question a comment is about.
+    private var noteTitles: [String: String] {
+        Dictionary(
+            visibleResults.map { ($0.questionRef, QuestionRef.display($0.questionRef)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    /// The heading's colour, from the same verdict the region outline uses.
+    private var noteTints: [String: Color] {
+        Dictionary(
+            visibleResults.map { result in
+                let tint: Color = switch AnswerRegionVerdict.of(result) {
+                case .fullMarks: MAInk.full
+                case .lostMarks: MAInk.pen
+                case .undecided: MAColor.onSurfaceVariant
+                }
+                return (result.questionRef, tint)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     var body: some View {
@@ -161,10 +226,13 @@ struct AnswerCropView: View {
             anchorRange: scoreAnchorRange,
             pageAspect: pageAspect
         )
+        // Display only: a hidden result reserves no box, so the margin has
+        // no gap where a mark was filtered out.
+        let displayResults = visibleResults
         let scoreBoxes = ScoreBox.placements(
             // Boxes follow the drag's live anchor, so the mark stays in its
             // box without touching the model.
-            for: results.map { (questionRef: $0.questionRef, anchorY: Double(anchor(for: $0).y)) },
+            for: displayResults.map { (questionRef: $0.questionRef, anchorY: Double(anchor(for: $0).y)) },
             band: band,
             margin: margin,
             size: boxSize,
@@ -173,37 +241,26 @@ struct AnswerCropView: View {
             minimumGap: ScoreBox.tickRowFraction,
             bottomReserve: ScoreBox.tickRowFraction
         )
+        // Settlement keeps a box for every result, including a filtered one:
+        // hiding a mark must not make ink written where its box was resolve
+        // to a neighbour and rewrite the wrong question.
+        let settlementBoxes = ScoreBox.placements(
+            for: results.map { (questionRef: $0.questionRef, anchorY: Double(anchor(for: $0).y)) },
+            band: band,
+            margin: margin,
+            size: boxSize,
+            minimumGap: ScoreBox.tickRowFraction,
+            bottomReserve: ScoreBox.tickRowFraction
+        )
         func result(_ ref: String) -> QuestionResult? {
-            results.first { $0.questionRef == ref }
+            displayResults.first { $0.questionRef == ref }
         }
         func box(for result: QuestionResult) -> ScoreBox? {
             scoreBoxes.first { $0.questionRef == result.questionRef }
         }
         // The notes are fixed to the same page space as the boxes, then
         // slid up with the band's offset below.
-        let labelTexts = Dictionary(
-            results.compactMap { result -> (String, String)? in
-                let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty ? nil : (result.questionRef, text)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let anchors = Dictionary(
-            results.map { ($0.questionRef, CGPoint(x: $0.anchorX, y: $0.anchorY)) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let labels: [String: MarkLabelLayout.Placement] = showsMarkLabels && !labelTexts.isEmpty
-            ? MarkLabelLayout.placements(
-                pageAspect: pageAspect,
-                boxes: scoreBoxes,
-                texts: labelTexts,
-                ocrBlocks: pageBlocks,
-                pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
-                ink: inkMap,
-                answerAnchors: anchors,
-                band: CGFloat(band.top)...CGFloat(band.bottom)
-            )
-            : [:]
+        let labels = markLabels(boxes: scoreBoxes, results: displayResults, pageWidth: width)
 
         return ZStack(alignment: .topLeading) {
             CropImageView(page: page, band: band, width: width)
@@ -228,11 +285,11 @@ struct AnswerCropView: View {
                 width: width,
                 pageHeight: pageHeight,
                 cropHeight: cropHeight,
-                scoreBoxes: scoreBoxes,
+                scoreBoxes: settlementBoxes,
                 onFingerTap: { normalized in
                     guard !bookmarkMode,
-                          let box = scoreBoxes.first(where: { $0.rect.contains(normalized) }),
-                          let owner = result(box.questionRef)
+                          let box = settlementBoxes.first(where: { $0.rect.contains(normalized) }),
+                          let owner = results.first(where: { $0.questionRef == box.questionRef })
                     else { return }
                     onShowReasoning(owner)
                 }
@@ -286,6 +343,19 @@ struct AnswerCropView: View {
                 }
             }
 
+            // The detected answer area itself, outlined and labelled with
+            // the mark it earned — the feed's half of the review canvas. The
+            // band's offset puts it on the same page coordinates the score
+            // boxes use.
+            if !regionMarks.isEmpty {
+                AnswerRegionOverlay(
+                    marks: regionMarks,
+                    pageWidth: width,
+                    pageHeight: pageHeight,
+                    pageOffsetY: -CGFloat(band.top) * pageHeight
+                )
+            }
+
             // The AI's note beside each box, above the crop and under the
             // highlights. The band's offset puts it on the same page
             // coordinates the score boxes use.
@@ -294,7 +364,9 @@ struct AnswerCropView: View {
                     labels: labels,
                     pageWidth: width,
                     pageHeight: pageHeight,
-                    pageOffsetY: -CGFloat(band.top) * pageHeight
+                    pageOffsetY: -CGFloat(band.top) * pageHeight,
+                    titles: noteTitles,
+                    tints: noteTints
                 )
             }
 
@@ -330,7 +402,7 @@ struct AnswerCropView: View {
                 .allowsHitTesting(bookmarkMode)
             }
 
-            ForEach(results, id: \.id) { result in
+            ForEach(displayResults, id: \.id) { result in
                 AISuggestionBadgeView(
                     result: result,
                     pageWidth: width,
@@ -367,6 +439,62 @@ struct AnswerCropView: View {
         }
         .frame(width: width, height: cropHeight, alignment: .topLeading)
         .clipped()
+    }
+
+    /// The AI's note for each visible box.
+    ///
+    /// Measured against the answer area the vision pass found, not against
+    /// the margin square: a note parked beside the box reads as part of the
+    /// margin, while a note beside the writing reads as a comment on it. A
+    /// question with no region keeps its box and its mark anchor, so the rule
+    /// degrades to exactly the old one.
+    private func markLabels(
+        boxes: [ScoreBox],
+        results: [QuestionResult],
+        pageWidth: CGFloat
+    ) -> [String: MarkLabelLayout.Placement] {
+        guard showsMarkLabels, !results.isEmpty else { return [:] }
+        let texts = Dictionary(
+            results.compactMap { result -> (String, String)? in
+                let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : (result.questionRef, text)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let noteBoxes: [ScoreBox] = results.compactMap { result in
+            if let region = regions[result.questionRef] {
+                return ScoreBox(questionRef: result.questionRef, rect: region.answerBox.cgRect)
+            }
+            return boxes.first { $0.questionRef == result.questionRef }
+        }
+        guard !texts.isEmpty, !noteBoxes.isEmpty else { return [:] }
+        // Where the answer ends: the ink search measures every candidate
+        // against this point, so the note lands beside the writing rather
+        // than beside the margin.
+        // The comment sits just past the answer's right edge; the score box
+        // in the crop's left margin already carries the ref and the number.
+        let anchors = Dictionary(results.map { result in
+            if let region = regions[result.questionRef] {
+                return (
+                    result.questionRef,
+                    CGPoint(
+                        x: region.answerBox.maxX + 0.004,
+                        y: region.answerBox.midY
+                    )
+                )
+            }
+            return (result.questionRef, CGPoint(x: result.anchorX, y: result.anchorY))
+        }, uniquingKeysWith: { first, _ in first })
+        return MarkLabelLayout.placements(
+            pageAspect: pageAspect,
+            boxes: noteBoxes,
+            texts: texts,
+            ocrBlocks: pageBlocks,
+            pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
+            ink: inkMap,
+            answerAnchors: anchors,
+            band: CGFloat(band.top)...CGFloat(band.bottom)
+        )
     }
 
     /// The ink Scribble consumed stays on the page.

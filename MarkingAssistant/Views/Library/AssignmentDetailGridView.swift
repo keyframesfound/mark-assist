@@ -894,7 +894,7 @@ struct AssignmentDetailGridView: View {
                 return MarkEntry(
                     id: crop.id.uuidString,
                     label: crop.label,
-                    title: refs.joined(separator: " · "),
+                    title: refs.map(QuestionRef.display).joined(separator: " · "),
                     refs: refs,
                     maxMark: specs.reduce(0) { $0 + $1.maxMark }
                 )
@@ -903,7 +903,7 @@ struct AssignmentDetailGridView: View {
         return orderedSpecs.map { spec in
             MarkEntry(
                 id: spec.id.uuidString,
-                label: spec.questionRef,
+                label: QuestionRef.display(spec.questionRef),
                 title: spec.questionText,
                 refs: [spec.questionRef],
                 maxMark: spec.maxMark

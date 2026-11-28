@@ -58,7 +58,7 @@ struct ScoreBoxGuide: View {
             }
             // Which question this box answers, inside its top-left corner.
             .overlay(alignment: .topLeading) {
-                Text(box.questionRef)
+                Text(QuestionRef.display(box.questionRef))
                     .font(.system(size: labelFontSize, weight: .bold).monospacedDigit())
                     .foregroundStyle(ink)
                     .lineLimit(1)
@@ -85,10 +85,10 @@ struct ScoreBoxGuide: View {
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel(conflictMark.map {
-                "Score box for \(box.questionRef), out of \(Format.mark(maxMark)); this score overrides the approved AI mark of \(Format.mark($0))"
-            } ?? "Score box for \(box.questionRef), out of \(Format.mark(maxMark))")
+                "Score box for \(QuestionRef.display(box.questionRef)), out of \(Format.mark(maxMark)); this score overrides the approved AI mark of \(Format.mark($0))"
+            } ?? "Score box for \(QuestionRef.display(box.questionRef)), out of \(Format.mark(maxMark))")
             .accessibilityHint("Write the mark here or under the answer")
-            .accessibilityIdentifier("scoreBox-\(box.questionRef)")
+            .accessibilityIdentifier("scoreBox-\(QuestionRef.display(box.questionRef))")
     }
 }
 
@@ -157,8 +157,8 @@ struct ScoreTickButton: View {
 
     var body: some View {
         TickBar(
-            label: "Use the AI's score for \(box.questionRef)",
-            identifier: "scoreTick-\(box.questionRef)",
+            label: "Use the AI's score for \(QuestionRef.display(box.questionRef))",
+            identifier: "scoreTick-\(QuestionRef.display(box.questionRef))",
             onTap: onTap
         )
         .frame(width: frame.width, height: Self.height)

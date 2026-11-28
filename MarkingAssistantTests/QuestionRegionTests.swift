@@ -69,6 +69,15 @@ final class QuestionRegionTests: XCTestCase {
         XCTAssertEqual(a, QuestionRegionSet.signature(for: [" 1(a) ", "1(b)"]))
     }
 
+    func testSignatureIgnoresTheOrderTheCallerAsksIn() {
+        // The whole-paper view, the feed and the anchor pass each ask with a
+        // different slice/order of the same rubric. They must agree on one
+        // cache key or every open pays for a new vision pass.
+        let a = QuestionRegionSet.signature(for: ["1(b)", "1(a)", "2(a)"])
+        let b = QuestionRegionSet.signature(for: ["2(a)", "1(a)", "1(b)"])
+        XCTAssertEqual(a, b)
+    }
+
     // MARK: Anchoring
 
     @MainActor
