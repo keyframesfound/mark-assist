@@ -355,7 +355,8 @@ struct AnswerCropView: View {
                     pageHeight: pageHeight,
                     pageOffsetY: -CGFloat(band.top) * pageHeight,
                     titles: noteTitles,
-                    tints: noteTints
+                    tints: noteTints,
+                    solidRefs: noteRefsOverPrint(labels)
                 )
             }
 
@@ -458,13 +459,16 @@ struct AnswerCropView: View {
         pageWidth: CGFloat
     ) -> [String: MarkLabelLayout.Placement] {
         guard !results.isEmpty else { return [:] }
-        let texts = Dictionary(
-            results.compactMap { result -> (String, String)? in
-                let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty ? nil : (result.questionRef, text)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
+        var texts: [String: String] = [:]
+        for result in results {
+            let height: Double? = regions[result.questionRef]?.answerBox.h
+            guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, regionHeight: height)
+            else { continue }
+            let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, texts[result.questionRef] == nil {
+                texts[result.questionRef] = text
+            }
+        }
         let noteBoxes: [ScoreBox] = results.compactMap { result in
             if let region = regions[result.questionRef] {
                 return ScoreBox(questionRef: result.questionRef, rect: region.answerBox.cgRect)
@@ -501,6 +505,19 @@ struct AnswerCropView: View {
             band: CGFloat(band.top)...CGFloat(band.bottom),
             obstacles: boxes.map(\.rect)
         )
+    }
+
+    /// The notes that ended up on printed text, which draw more solidly.
+    private func noteRefsOverPrint(
+        _ labels: [String: MarkLabelLayout.Placement]
+    ) -> Set<String> {
+        let printed = printedBlocks.map {
+            CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+        }
+        guard !printed.isEmpty else { return [] }
+        return Set(labels.compactMap { ref, placement in
+            printed.contains { $0.intersects(placement.frame) } ? ref : nil
+        })
     }
 
     /// The ink Scribble consumed stays on the page.

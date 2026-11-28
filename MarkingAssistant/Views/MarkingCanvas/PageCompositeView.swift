@@ -436,9 +436,24 @@ struct PageCompositeView: View {
                 pageWidth: width,
                 pageHeight: height,
                 titles: noteTitles,
-                tints: noteTints
+                tints: noteTints,
+                solidRefs: noteRefsOverPrint(labels)
             )
         }
+    }
+
+    /// The notes whose frame sits on printed text, measured against the same
+    /// OCR lines the placer was given.
+    private func noteRefsOverPrint(
+        _ labels: [String: MarkLabelLayout.Placement]
+    ) -> Set<String> {
+        let printed = printedBlocks(pageBlocks).map {
+            CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+        }
+        guard !printed.isEmpty else { return [] }
+        return Set(labels.compactMap { ref, placement in
+            printed.contains { $0.intersects(placement.frame) } ? ref : nil
+        })
     }
 
     private func notifyStateChange() {
@@ -591,13 +606,18 @@ struct PageCompositeView: View {
         pageWidth: CGFloat
     ) -> [String: MarkLabelLayout.Placement] {
         guard !results.isEmpty else { return [:] }
-        let texts = Dictionary(
-            results.compactMap { result -> (String, String)? in
-                let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty ? nil : (result.questionRef, text)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
+        var texts: [String: String] = [:]
+        for result in results {
+            // Options and one-line answers get no note: the score box is the
+            // whole message there.
+            let height: Double? = pageRegions[result.questionRef]?.answerBox.h
+            guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, regionHeight: height)
+            else { continue }
+            let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, texts[result.questionRef] == nil {
+                texts[result.questionRef] = text
+            }
+        }
         guard !texts.isEmpty else { return [:] }
         // The note is measured against the answer area the vision pass found,
         // not against the margin square: a note parked beside the score box

@@ -19,6 +19,10 @@ struct MarkLabelOverlay: View {
     /// The heading's colour per ref — the mark's verdict, so the note reads
     /// green, red or AI-grey at a glance.
     var tints: [String: Color] = [:]
+    /// Notes that ended up on top of printed text. They draw more solidly:
+    /// at 40% the question line and the comment would otherwise be legible
+    /// through each other.
+    var solidRefs: Set<String> = []
 
     /// The note's type size, tied to the page width so it reads the same on
     /// the full paper and in a zoomed card. 1.7% of the sheet is the 12 px the
@@ -78,10 +82,7 @@ struct MarkLabelOverlay: View {
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .fill(.ultraThinMaterial)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(Color.white.opacity(0.40))
-                                )
+                                .opacity(solidRefs.contains(ref) ? 0.74 : 0.40)
                         )
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)

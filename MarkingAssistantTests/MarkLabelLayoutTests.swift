@@ -322,8 +322,9 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertTrue(labels.isEmpty, "Every slot sits on the writing, so the note is dropped")
     }
 
-    /// The same ink, declared as print, is allowed: the paper lets a note sit
-    /// on its own question text.
+    /// Print is still allowed — a dense paper leaves nowhere else — and the
+    /// note draws more solidly when it lands there, which is why the placer
+    /// prefers blank paper but does not refuse the question line.
     func testANoteMayCoverALineTheCallerCallsPrinted() throws {
         let map = try inkMap(blocks: [CGRect(x: 0, y: 0, width: 1, height: 1)])
         let box = ScoreBox(questionRef: "16(a)", rect: CGRect(x: 0.6, y: 0.44, width: 0.3, height: 0.04))
@@ -340,7 +341,17 @@ final class MarkLabelLayoutTests: XCTestCase {
             answerAnchors: ["16(a)": CGPoint(x: 0.9, y: 0.46)]
         )
 
-        XCTAssertNotNil(labels["16(a)"])
+        XCTAssertNotNil(labels["16(a)"], "With blank paper gone, print is the last resort")
+    }
+
+    /// Options and one-line answers do not get a note: a mark's own box says
+    /// everything, and a comment there only crowds the grid.
+    func testOnlyLongerAnswersEarnANote() {
+        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 1, regionHeight: 0.12))
+        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 1, regionHeight: nil))
+        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 2, regionHeight: 0.04))
+        XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 2, regionHeight: 0.12))
+        XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 3, regionHeight: nil))
     }
 
     /// A note is one row. A long sentence is kept and the row runs wider —

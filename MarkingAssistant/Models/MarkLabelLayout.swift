@@ -202,6 +202,11 @@ enum MarkLabelLayout {
         return words.allSatisfy { filler.contains($0) }
     }
 
+    /// How far up or down the page a note may sit from the answer it is
+    /// about. A note keeps to its own band: the same block of the page, not
+    /// the block above or below.
+    static let maximumVerticalDistance: CGFloat = 0.14
+
     /// Ink pixels a slot may hold that no OCR line accounts for — JPEG noise
     /// and the soft edge of a printed glyph, not a stroke of handwriting.
     private static let freeInkTolerance = 3
@@ -237,7 +242,9 @@ enum MarkLabelLayout {
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            // The note is one row, always, and it keeps its whole sentence.
+            // The note is one row, always, and it keeps its whole sentence —
+            // the first one. A second sentence is the reasoning, and reasoning
+            // belongs in the sidebar, not on top of the paper.
             // The row runs as wide as the page allows and the type tightens
             // to fit, because half a comment reads as a bug: a teacher cannot
             // tell "Method mark awarded" from "Method mark awarded because…".
@@ -299,9 +306,10 @@ enum MarkLabelLayout {
             guard !accepted.contains(where: { $0.intersects(candidate) }) else { continue }
             guard !obstacles.contains(where: { $0.intersects(candidate) }) else { continue }
 
-            // Ink that is not the printed question is the student's work or a
-            // mark already on the page: never cover that. The printed text is
-            // fair game, which is the one thing the paper allows.
+            // Never the student's writing. Printed text is allowed — a dense
+            // paper leaves nowhere else — and the note draws itself more
+            // solidly when it lands there, so the question and the comment do
+            // not read through each other.
             let inked = ink.ink(in: candidate)
             let onPrinted = printed.reduce(0) { total, rect in
                 let overlap = candidate.intersection(rect)
@@ -311,16 +319,33 @@ enum MarkLabelLayout {
             let freeInk = inked - min(onPrinted, inked)
             guard freeInk <= Self.freeInkTolerance else { continue }
 
-            // Blank beats printed, and only then does distance decide.
-            let tier: CGFloat = inked == 0 ? 0 : 1
+            // A note parked half a page from its answer is not a note about
+            // that answer. It keeps to the answer's band; when the only blank
+            // paper is in another block, the note is dropped and the sidebar
+            // carries the reasoning instead.
             let centre = CGPoint(x: candidate.midX, y: candidate.midY)
+            guard abs(centre.y - anchor.y) <= Self.maximumVerticalDistance else { continue }
             let distance = hypot(centre.x - anchor.x, centre.y - anchor.y)
-            let score = tier * 10 + distance
+            // Blank paper first; print only when that is all there is.
+            let score = (inked == 0 ? 0 : 10) + distance
             if best == nil || score < best!.score {
                 best = (candidate, score)
             }
         }
         return best?.frame
+    }
+
+    /// Whether a question earns a note at all.
+    ///
+    /// A one-mark question is an option to circle or a number to write; the
+    /// score box beside it already says what happened, and a note that repeats
+    /// the option just crowds the grid. The same goes for a single-line answer
+    /// area, which is the "really short" case: there is nothing to explain
+    /// that the mark does not.
+    static func wantsNote(maxMark: Double, regionHeight: Double?) -> Bool {
+        guard maxMark > 1 else { return false }
+        if let regionHeight, regionHeight <= 0.055 { return false }
+        return true
     }
 
     /// How wide a note may be. Not the answer's column — the printed page is
