@@ -237,16 +237,11 @@ enum MarkLabelLayout {
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            // The note is one row, always: a teacher reads a comment on the
-            // paper the way they read a caption, and a wrapped block turns
-            // into a paragraph sitting on the page. So the row is allowed to
-            // run wide — up to nearly the printed column — and the sentence
-            // is trimmed to what one row of that width can hold.
-            let text = shortened(
-                raw,
-                maxWords: 40,
-                maxCharacters: singleLineCapacity(aspect: aspect, content: content)
-            )
+            // The note is one row, always, and it keeps its whole sentence.
+            // The row runs as wide as the page allows and the type tightens
+            // to fit, because half a comment reads as a bug: a teacher cannot
+            // tell "Method mark awarded" from "Method mark awarded because…".
+            let text = shortened(raw)
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -328,20 +323,10 @@ enum MarkLabelLayout {
         return best?.frame
     }
 
-    /// One row's worth of characters at the widest a note may run. The row is
-    /// the unit of a note: long text is kept, tall text is not.
-    private static func singleLineCapacity(
-        aspect: CGFloat,
-        content: (left: CGFloat, right: CGFloat)
-    ) -> Int {
-        let width = widestNoteWidth(content: content) - 0.008
-        return max(Int((width / (0.017 * 0.52)).rounded(.down)), 16)
-    }
-
     /// How wide a note may be. Not the answer's column — the printed page is
-    /// fair game for a note, and a single row needs the room.
+    /// fair game for a note, and one row needs every point of it.
     private static func widestNoteWidth(content: (left: CGFloat, right: CGFloat)) -> CGFloat {
-        min(max(content.right - content.left, 0.12), 0.62)
+        min(max(content.right - content.left, 0.12), 0.80)
     }
 
     /// A note's page-normalized box, sized the way it is drawn: one row of

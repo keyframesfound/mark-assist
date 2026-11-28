@@ -65,7 +65,7 @@ struct MarkLabelOverlay: View {
                     // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.55)
                         .allowsTightening(true)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 4)

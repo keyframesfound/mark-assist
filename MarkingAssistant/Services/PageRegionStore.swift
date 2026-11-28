@@ -113,6 +113,28 @@ actor PageRegionStore {
         return dictionary(from: detected, refs: refs)
     }
 
+    /// Fixture only: write the answer areas a seeded paper already knows.
+    ///
+    /// The demo and test papers ship with their marks placed by hand, so the
+    /// canvas can outline the same areas a vision pass would have found —
+    /// without a token, a network call, or a cache miss on every screenshot.
+    /// Nothing here runs for a real paper: a teacher's pages come through
+    /// regions(...) and the provider.
+    func seed(
+        pageID: UUID,
+        pageIndex: Int,
+        imageRelativePath: String,
+        set: QuestionRegionSet
+    ) async {
+        cache[pageID] = set
+        let directory = FileStorageManager.shared
+            .resolve(imageRelativePath)
+            .deletingLastPathComponent()
+        let fileURL = directory.appendingPathComponent("regions_page_\(pageIndex).json")
+        guard let encoded = try? JSONEncoder().encode(set) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? encoded.write(to: fileURL, options: .atomic)
+    }
     private func dictionary(
         from set: QuestionRegionSet?,
         refs: [String]

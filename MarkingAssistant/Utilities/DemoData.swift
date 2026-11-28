@@ -457,6 +457,52 @@ enum DemoData {
 
     /// Sample QuestionResults anchored to the sample question paper layout,
     /// so the marking canvas has content before the AI pipeline runs.
+    /// The answer areas the sample paper's marks already imply.
+    ///
+    /// A seeded paper has no vision pass behind it, so without this the review
+    /// canvas has nothing to outline and the demo looks unfinished: score boxes
+    /// in the margin, no green or red around the answer itself. The box is
+    /// built from the mark's own anchor — the spot beside the end of the
+    /// writing — so it frames the handwriting rather than the question text.
+    @MainActor
+    private static func seedRegions(into assignment: Assignment, submission: Submission) async {
+        let refs = assignment.questionSpecs
+            .sorted { $0.sortOrder < $1.sortOrder }
+            .map(\.questionRef)
+        guard !refs.isEmpty else { return }
+        let signature = QuestionRegionSet.signature(for: refs)
+        let byPage = Dictionary(grouping: submission.results, by: \.pageIndex)
+
+        for page in submission.pages {
+            let results = byPage[page.pageIndex] ?? []
+            let regions: [QuestionRegion] = refs.compactMap { ref in
+                guard let result = results.first(where: { $0.questionRef == ref }) else { return nil }
+                let left = 0.115
+                let right = min(max(result.anchorX + 0.02, left + 0.08), 0.97)
+                let top = max(result.anchorY - 0.032, 0.02)
+                let box = NormalizedBox(
+                    x: left,
+                    y: top,
+                    w: right - left,
+                    h: min(0.062, 0.98 - top)
+                )
+                return QuestionRegion(questionRef: ref, questionBox: box, answerBox: box)
+            }
+            guard !regions.isEmpty else { continue }
+            await PageRegionStore.shared.seed(
+                pageID: page.id,
+                pageIndex: page.pageIndex,
+                imageRelativePath: page.imageRelativePath,
+                set: QuestionRegionSet(
+                    version: QuestionRegionSet.currentVersion,
+                    pageIndex: page.pageIndex,
+                    refsSignature: signature,
+                    regions: regions
+                )
+            )
+        }
+    }
+
     private static func seedResults(
         into assignment: Assignment,
         for studentName: String,
@@ -583,6 +629,7 @@ enum DemoData {
                 submission.pages.append(page)
             }
             rasterized.append((submission, images, submissionDir))
+            await seedRegions(into: assignment, submission: submission)
         }
 
         if !skipOCR {
