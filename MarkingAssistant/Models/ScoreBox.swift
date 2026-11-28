@@ -227,7 +227,7 @@ struct ScoreBox: Equatable {
                 size: CGSize(width: boxWidth, height: boxHeight)
             )
         }
-        let order = questions.indices.sorted { questions[$0].anchorY < questions[$1].anchorY }
+        let order = columnOrder(for: questions, boxHeight: boxHeight)
 
         // Place each box below the one before it. Do not clamp an individual
         // box to the band's bottom: clamping the last box there while its
@@ -260,6 +260,99 @@ struct ScoreBox: Equatable {
             }
         }
         return boxes
+    }
+
+    /// The order the column stacks in: the page's own top-to-bottom order,
+    /// with each row read in question order.
+    ///
+    /// A page's boxes follow their answers down the margin, but questions
+    /// printed side by side — an MCQ grid — share an anchor to within a
+    /// hundredth of the page. Anchoring on those differences alone reads the
+    /// row in whatever order the recogniser happened to report. Grouping the
+    /// anchors into rows and sorting each row by the question's own number
+    /// keeps box 1 above box 2 above box 3 while every box still sits near its
+    /// own answer. Anchors further apart than a box height stay page-ordered.
+    private static func columnOrder(
+        for questions: [(questionRef: String, anchorY: Double)],
+        boxHeight: CGFloat
+    ) -> [Int] {
+        let byAnchor = questions.indices.sorted { questions[$0].anchorY < questions[$1].anchorY }
+        var order: [Int] = []
+        order.reserveCapacity(byAnchor.count)
+
+        var rowStart = 0
+        while rowStart < byAnchor.count {
+            let rowAnchor = questions[byAnchor[rowStart]].anchorY
+            var rowEnd = rowStart + 1
+            while rowEnd < byAnchor.count,
+                  questions[byAnchor[rowEnd]].anchorY - rowAnchor <= Double(boxHeight) {
+                rowEnd += 1
+            }
+            let row = byAnchor[rowStart..<rowEnd].sorted {
+                isOrderedBefore(
+                    questions[$0].questionRef,
+                    questions[$1].questionRef
+                )
+            }
+            order.append(contentsOf: row)
+            rowStart = rowEnd
+        }
+        return order
+    }
+
+    /// A question reference split into the pieces that decide its order: the
+    /// numbers compare as numbers ("2" before "10"), the words as text, and a
+    /// plain part precedes its own sub-parts ("16", "16(a)", "16(b)", "17").
+    private enum RefToken: Equatable {
+        case number(Int)
+        case text(String)
+    }
+
+    /// True when `lhs` is the question that belongs higher in the column.
+    private static func isOrderedBefore(_ lhs: String, _ rhs: String) -> Bool {
+        let left = refTokens(lhs)
+        let right = refTokens(rhs)
+        for (a, b) in zip(left, right) where a != b {
+            switch (a, b) {
+            case let (.number(x), .number(y)):
+                return x < y
+            case let (.text(x), .text(y)):
+                return x < y
+            case (.number, .text):
+                return true
+            case (.text, .number):
+                return false
+            }
+        }
+        return left.count < right.count
+    }
+
+    /// Split a reference into alternating runs of digits and the punctuation
+    /// and letters between them. "16(a)(ii)" reads as 16, "(a)(ii)": enough to
+    /// put "16" first and then order its parts as printed.
+    private static func refTokens(_ ref: String) -> [RefToken] {
+        var tokens: [RefToken] = []
+        var current = ""
+        var currentIsDigits = false
+
+        func flush() {
+            guard !current.isEmpty else { return }
+            if currentIsDigits, let value = Int(current) {
+                tokens.append(.number(value))
+            } else {
+                tokens.append(.text(current.lowercased()))
+            }
+            current = ""
+        }
+
+        for character in ref {
+            let isDigit = character.isNumber
+            if !current.isEmpty && isDigit != currentIsDigits { flush() }
+            currentIsDigits = isDigit
+            current.append(character)
+        }
+        flush()
+        return tokens
     }
 
     /// The box a mark whose ink is centred on `center` belongs to.

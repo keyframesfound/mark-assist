@@ -330,6 +330,39 @@ final class ScoreBoxTests: XCTestCase {
         }
     }
 
+    /// An MCQ grid prints several questions on one row, so their anchors are
+    /// all but identical. Tiny anchor differences must not decide the column:
+    /// the boxes read 1, 2, 3… with box 1 highest.
+    func testARowOfQuestionsReadsInQuestionOrder() {
+        let refs = ["1", "2", "3", "4", "5", "6"]
+        let boxes = ScoreBox.placements(
+            for: refs.map { (questionRef: $0, anchorY: 0.30) }
+        )
+
+        XCTAssertEqual(boxes.map(\.questionRef), refs,
+                       "Each box stays in its input position")
+        for (first, second) in zip(boxes, boxes.dropFirst()) {
+            XCTAssertLessThan(
+                first.rect.minY,
+                second.rect.minY,
+                "Box \(first.questionRef) must sit above box \(second.questionRef)"
+            )
+            XCTAssertLessThanOrEqual(first.rect.maxY, second.rect.minY + 0.0001,
+                                     "Boxes on one row must not overlap")
+        }
+    }
+
+    /// A plain part precedes its own sub-parts, and a later question still
+    /// follows: 16, 16(a), 16(b), 17 — all sharing one anchor.
+    func testSubPartsReadAfterTheirParentAndBeforeTheNextQuestion() {
+        let boxes = ScoreBox.placements(
+            for: ["16", "16(a)", "16(b)", "17"].map { (questionRef: $0, anchorY: 0.30) }
+        )
+        let column = boxes.sorted { $0.rect.minY < $1.rect.minY }
+
+        XCTAssertEqual(column.map(\.questionRef), ["16", "16(a)", "16(b)", "17"])
+    }
+
     // MARK: Fast multi-box writing
 
     /// Let the deferred half of a settle run: callbacks are dispatched a
