@@ -582,7 +582,6 @@ struct PageCompositeView: View {
         )
     }
 
-    /// Whether the AI's note is drawn beside this page's score boxes.
     /// The notes for this page. Both a decided mark and a still-undecided one
     /// carry the AI's reasoning; the label does not change with the verdict,
     /// only the score box's colour does.
