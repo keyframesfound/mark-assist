@@ -348,6 +348,8 @@ final class MarkLabelLayoutTests: XCTestCase {
     func testAVerdictOnlyNoteIsDropped() {
         XCTAssertTrue(MarkLabelLayout.isRedundant("C correctly given."))
         XCTAssertTrue(MarkLabelLayout.isRedundant("D correct"))
+        XCTAssertTrue(MarkLabelLayout.isRedundant("Correct option B."),
+                      "A note that only names the option repeats the score box")
         XCTAssertFalse(MarkLabelLayout.isRedundant("10 s, units shown"))
         XCTAssertFalse(MarkLabelLayout.isRedundant("Spooling correct"))
         XCTAssertFalse(MarkLabelLayout.isRedundant("Answered C; B is correct."))

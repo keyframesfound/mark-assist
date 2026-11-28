@@ -25,8 +25,8 @@ enum MarkLabelLayout {
     /// the page, so it takes the first sentence and caps it hard.
     static func shortened(
         _ text: String,
-        maxWords: Int = 10,
-        maxCharacters: Int = 64
+        maxWords: Int = 8,
+        maxCharacters: Int = 46
     ) -> String {
         guard maxWords > 0, maxCharacters > 0 else { return "" }
 
@@ -188,7 +188,8 @@ enum MarkLabelLayout {
     static func isRedundant(_ text: String) -> Bool {
         let filler: Set<String> = [
             "a", "b", "c", "d", "e", "correct", "correctly", "given",
-            "right", "yes", "true", "ok", "okay",
+            "right", "yes", "true", "ok", "okay", "option", "options",
+            "answer", "chosen", "chose",
         ]
         let words = text.lowercased()
             .split(whereSeparator: { !$0.isLetter })
@@ -243,8 +244,8 @@ enum MarkLabelLayout {
             // version gets the same paper before the note is dropped — never
             // the student's ink.
             let attempts = [
-                shortened(raw, maxWords: 18, maxCharacters: characterCap),
-                shortened(raw, maxWords: 5, maxCharacters: 34),
+                shortened(raw, maxWords: 9, maxCharacters: min(characterCap, 52)),
+                shortened(raw, maxWords: 4, maxCharacters: 26),
             ].filter { !$0.isEmpty && !isRedundant($0) }
             guard !attempts.isEmpty else { continue }
 

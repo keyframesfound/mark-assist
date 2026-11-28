@@ -59,18 +59,22 @@ struct MarkLabelOverlay: View {
                     )
                     // One line, sized to the page rather than to a card: the
                     // placement already measured this exact width, so the
-                    // note must not wrap or shrink inside it. The wash is a
-                    // hint of paper white, not a panel — the note has to stay
-                    // legible over handwriting without hiding it.
+                    // note must not wrap or shrink inside it. The backing is a
+                    // frosted pane: it blurs the ruling and print behind the
+                    // words just enough to read them, without turning the note
+                    // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
                         .lineLimit(1)
                         .padding(.horizontal, 4)
                         .frame(width: frame.width, height: frame.height, alignment: .leading)
                         .background(
-                            Color.white.opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .ultraThinMaterial,
+                            in: RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                         )
-                        .shadow(color: Color.white.opacity(0.85), radius: 1.2, x: 0, y: 0)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .fill(Color.white.opacity(0.28))
+                        )
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(
