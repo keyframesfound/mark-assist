@@ -61,9 +61,13 @@ actor PageRegionStore {
         }
 
         // UI tests and mock runs must never spend tokens or wait on a network.
+        // A capture run that is willing to pay for detection opts back in with
+        // -allowRegions, which is how the screenshots show real outlined
+        // answers instead of a paper with none.
         let arguments = ProcessInfo.processInfo.arguments
+        let allowedInTests = arguments.contains("-allowRegions")
         guard !arguments.contains("-mockMarking"),
-              !arguments.contains("-uiTesting"),
+              allowedInTests || !arguments.contains("-uiTesting"),
               let data = try? Data(contentsOf: imageURL)
         else { return nil }
 

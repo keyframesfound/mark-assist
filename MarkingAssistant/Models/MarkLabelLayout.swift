@@ -193,7 +193,7 @@ enum MarkLabelLayout {
         let filler: Set<String> = [
             "a", "b", "c", "d", "e", "correct", "correctly", "given",
             "right", "yes", "true", "ok", "okay", "option", "options",
-            "answer", "chosen", "chose",
+            "answer", "chosen", "chose", "selected", "picked", "ticked",
         ]
         let words = text.lowercased()
             .split(whereSeparator: { !$0.isLetter })
