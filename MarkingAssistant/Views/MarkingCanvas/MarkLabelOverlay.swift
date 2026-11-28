@@ -71,7 +71,7 @@ struct MarkLabelOverlay: View {
                         .background(
                             RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                 .fill(.ultraThinMaterial)
-                                .opacity(0.78)
+                                .opacity(0.92)
                         )
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)
