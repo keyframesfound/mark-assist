@@ -370,7 +370,6 @@ struct PageCompositeView: View {
         )
         return ScoreBox.placements(
             for: pageResults.map { ($0.questionRef, $0.anchorY) },
-            cropHints: cropHints,
             margin: margin,
             size: size,
             // Room for the accept bar in the column's gap. It is a page
@@ -379,30 +378,6 @@ struct PageCompositeView: View {
             minimumGap: ScoreBox.tickRowFraction,
             bottomReserve: ScoreBox.tickRowFraction
         )
-    }
-
-    /// The teacher's own crop for each row on this page.
-    ///
-    /// Where the crop view drew a question's area, that rectangle decides
-    /// where the score box sits — the same place the teacher framed, instead
-    /// of an anchor guessed from the end of this student's answer. Rows the
-    /// teacher never framed keep the automatic placement.
-    private var cropHints: [String: ScoreBox.CropHint] {
-        guard let assignment = page.submission?.assignment else { return [:] }
-        var hints: [String: ScoreBox.CropHint] = [:]
-        for crop in assignment.crops {
-            guard let segment = crop.orderedSegments.first(
-                where: { $0.pageIndex == page.pageIndex }
-            ) else { continue }
-            for (rank, ref) in assignment.orderedRefs(for: crop).enumerated() {
-                hints[ref] = ScoreBox.CropHint(
-                    band: segment.band,
-                    group: crop.id,
-                    rank: rank
-                )
-            }
-        }
-        return hints
     }
 
     private func maxMark(for questionRef: String, in results: [String: QuestionResult]) -> Double {

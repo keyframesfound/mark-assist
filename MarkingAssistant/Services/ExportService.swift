@@ -108,7 +108,6 @@ enum ExportService {
         let size = ScoreBox.sizeForMargin(blocks: [], margin: .right, pageAspect: aspect)
         let placements = ScoreBox.placements(
             for: onPage.map { ($0.questionRef, $0.anchorY) },
-            cropHints: cropHints(for: page, in: submission),
             margin: .right,
             size: size,
             minimumGap: ScoreBox.tickRowFraction,
@@ -122,32 +121,6 @@ enum ExportService {
                 score: result?.state == .confirmed ? result?.finalMark : nil
             )
         }
-    }
-
-    /// The teacher's own crop for each row on this page, matching the canvas.
-    ///
-    /// The export must draw a box where the teacher sees one, so it reads the
-    /// same crop layout the whole-paper canvas does. Read here, on the main
-    /// actor, before the job goes off-thread.
-    private static func cropHints(
-        for page: SubmissionPage,
-        in submission: Submission
-    ) -> [String: ScoreBox.CropHint] {
-        guard let assignment = submission.assignment else { return [:] }
-        var hints: [String: ScoreBox.CropHint] = [:]
-        for crop in assignment.crops {
-            guard let segment = crop.orderedSegments.first(
-                where: { $0.pageIndex == page.pageIndex }
-            ) else { continue }
-            for (rank, ref) in assignment.orderedRefs(for: crop).enumerated() {
-                hints[ref] = ScoreBox.CropHint(
-                    band: segment.band,
-                    group: crop.id,
-                    rank: rank
-                )
-            }
-        }
-        return hints
     }
 
     /// Does the rasterising. Safe off the main thread: no SwiftData, no models.
