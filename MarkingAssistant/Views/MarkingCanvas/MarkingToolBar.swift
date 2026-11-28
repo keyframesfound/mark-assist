@@ -11,34 +11,23 @@ import UIKit
 /// the old colour dots were easy to miss and easy to hit twice.
 ///
 /// Layout, left to right: scroll/everyday tools panel, highlights panel, page
-/// pager, zoom, undo/redo. The rail scrolls horizontally only when the screen
-/// is too narrow for all of it (drawer open in portrait), so no panel is ever
-/// cut off.
+/// pager, undo/redo. The rail scrolls horizontally only when the screen is too
+/// narrow for all of it (drawer open in portrait), so no panel is ever cut off.
+///
+/// The AI notes, the lost/full filter and the zoom stepper are deliberately
+/// absent: notes and regions are always drawn now, and zoom is a pinch or a
+/// double-tap on the paper rather than a chip in the way.
 struct MarkingToolBar: View {
     @ObservedObject var controller: CanvasToolController
     var pageCount: Int = 0
     var visiblePage: Int = 0
-    var zoomPercent: Int = 100
     var onGotoPage: (Int) -> Void = { _ in }
-    /// The feed has no page stack; its zoom magnifies the answer crops.
-    var onZoomIn: (() -> Void)? = nil
-    var onZoomOut: (() -> Void)? = nil
     /// Highlights are drawn on a student's page, so the tool works in both
     /// marking modes — in the feed, the crop names the page.
     var bookmarksEnabled: Bool = true
     /// Whether the AI's note is drawn beside each score box.
-    var showsMarkLabels: Bool = true
-    /// Persisted per assignment by the workspace — the rail only reports the
-    /// tap, exactly like the highlight tool.
-    var onToggleMarkLabels: () -> Void = {}
-    /// Which decided answer regions the canvas draws. Undecided ones always
-    /// show; the filter is about reading a finished paper, not hiding work.
-    var showsLostMarkRegions: Bool = true
-    var showsFullMarkRegions: Bool = true
-    var onToggleLostMarkRegions: () -> Void = {}
-    var onToggleFullMarkRegions: () -> Void = {}
     /// Legacy switch for a strip without navigation. Both marking surfaces
-    /// now share the full rail (pager, zoom, ink tools).
+    /// now share the full rail (pager, ink tools).
     var showsNavigation: Bool = true
     /// Points the rail may use. The workspace knows this exactly — it already
     /// subtracts the reference drawer — so the toolbar never has to guess from
@@ -137,17 +126,8 @@ struct MarkingToolBar: View {
                 }
             }
 
-            panel {
-                notesCell
-            }
-
-            panel { filterCell }
-
-            if showsNavigation {
-                if pageCount > 1 {
-                    panel { pager }
-                }
-                panel { zoom }
+            if showsNavigation, pageCount > 1 {
+                panel { pager }
             }
 
             panel {
@@ -180,19 +160,11 @@ struct MarkingToolBar: View {
                     }
                 }
 
-                panel {
-                    notesCell
-                }
-
-                panel { filterCell }
             }
 
             HStack(spacing: 8) {
-                if showsNavigation {
-                    if pageCount > 1 {
-                        panel { pager }
-                    }
-                    panel { zoom }
+                if showsNavigation, pageCount > 1 {
+                    panel { pager }
                 }
 
                 panel {
@@ -459,56 +431,7 @@ struct MarkingToolBar: View {
         .accessibilityIdentifier("bookmarkTool")
     }
 
-    /// Show/hide the AI's note beside each box. A display switch, so it stays
-    /// out of the ink tools and never touches how a mark is settled.
-    private var notesCell: some View {
-        let selected = showsMarkLabels
-        return cell(
-            title: "Notes",
-            selected: selected,
-            tint: MAColor.primary,
-            action: onToggleMarkLabels
-        ) {
-            Image(systemName: selected ? "text.bubble.fill" : "text.bubble")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(selected ? selectionForeground(MAColor.primary) : MAColor.onSurfaceVariant)
-        }
-        .accessibilityLabel(selected ? "AI notes, shown" : "AI notes, hidden")
-        .accessibilityIdentifier("markLabelsToggle")
-    }
-
-    /// Which decided marks the paper shows. One cell, two switches: the
-    /// teacher hides "lost" to check the work that is already right, or hides
-    /// "full" to work only the gaps. Undecided questions are never filtered —
-    /// a suggestion still waiting on the teacher has to stay reachable.
-    private var filterCell: some View {
-        Menu {
-            Toggle("Lost marks", isOn: Binding(
-                get: { showsLostMarkRegions },
-                set: { _ in onToggleLostMarkRegions() }
-            ))
-            .accessibilityIdentifier("lostMarksToggle")
-            Toggle("Full marks", isOn: Binding(
-                get: { showsFullMarkRegions },
-                set: { _ in onToggleFullMarkRegions() }
-            ))
-            .accessibilityIdentifier("fullMarksToggle")
-        } label: {
-            VStack(spacing: 2) {
-                Image(systemName: "line.3.horizontal.decrease.circle")
-                    .font(.system(size: 18, weight: .semibold))
-                Text("Filter")
-                    .font(.system(size: 9.5, weight: .semibold))
-            }
-            .foregroundStyle(MAColor.onSurfaceVariant)
-            .frame(width: cell + 4, height: cell)
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-        .accessibilityLabel("Mark filters")
-        .accessibilityIdentifier("markFilterMenu")
-    }
-
-    // MARK: Pager + zoom
+    // MARK: Pager
 
     private var pager: some View {
         HStack(spacing: 2) {
@@ -536,23 +459,6 @@ struct MarkingToolBar: View {
             }
             .disabled(visiblePage >= pageCount - 1)
             .opacity(visiblePage < pageCount - 1 ? 1 : 0.35)
-        }
-    }
-
-    private var zoom: some View {
-        HStack(spacing: 2) {
-            stepperIcon(symbol: "minus.magnifyingglass", label: "Zoom Out", identifier: "ZoomOut") {
-                if let onZoomOut { onZoomOut() } else { controller.pageCommands?.zoomOut() }
-            }
-            Text("\(zoomPercent)%")
-                .font(.maLabelSM.monospacedDigit())
-                .foregroundStyle(MAColor.onSurface)
-                .frame(minWidth: 40)
-                .accessibilityLabel("Zoom \(zoomPercent) percent")
-                .accessibilityIdentifier("zoomLabel")
-            stepperIcon(symbol: "plus.magnifyingglass", label: "Zoom In", identifier: "ZoomIn") {
-                if let onZoomIn { onZoomIn() } else { controller.pageCommands?.zoomIn() }
-            }
         }
     }
 

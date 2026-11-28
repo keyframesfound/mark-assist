@@ -153,16 +153,16 @@ final class Assignment {
     /// Starred in the library (Goodnotes favourites).
     var isFavorite: Bool = false
 
-    /// The AI's one-line feedback shown beside each score box on the paper.
-    /// Defaults on: the note is a hint the teacher can turn off, not a mode
-    /// they have to remember to turn on. Persisted per assignment so a
-    /// teacher who marks without it does not have it come back next paper.
+    /// Retired in 1.2: the rail no longer offers a notes switch, so the AI's
+    /// notes are always drawn. Kept as a stored property because existing
+    /// stores carry it, and dropping a field from the model would force a
+    /// migration for no gain.
     var showsMarkLabels: Bool = true
 
-    /// Show answer regions that lost marks on the review canvas.
+    /// Retired in 1.2 with the Lost/Full filter. Both verdicts always draw.
     var showsLostMarkRegions: Bool = true
 
-    /// Show answer regions that earned full marks on the review canvas.
+    /// Retired in 1.2 with the Lost/Full filter. Both verdicts always draw.
     var showsFullMarkRegions: Bool = true
 
     /// Last failure of the auto import/rubric pipeline, surfaced on the
@@ -210,19 +210,6 @@ final class Assignment {
     var markingMode: MarkingMode {
         get { MarkingMode(rawValue: markingModeRaw) ?? .perStudent }
         set { markingModeRaw = newValue.rawValue }
-    }
-
-    /// Whether the review canvas shows an answer region with this verdict.
-    ///
-    /// The filter only hides decided verdicts. An undecided question always
-    /// shows, because a suggested mark still waits on the teacher — hiding it
-    /// would leave the decision with nowhere to happen.
-    func showsRegion(_ verdict: AnswerRegionVerdict) -> Bool {
-        switch verdict {
-        case .undecided: return true
-        case .lostMarks: return showsLostMarkRegions
-        case .fullMarks: return showsFullMarkRegions
-        }
     }
 
     // MARK: Question crops

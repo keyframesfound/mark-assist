@@ -655,12 +655,11 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(1)
 
         // Double-tap zooms in to ~250% — aim at an empty right margin so no
-        // ghost-ink badge swallows the gesture.
+        // ghost-ink badge swallows the gesture. Zoom has no chip in 1.2, so
+        // the gesture itself is the control: the screenshots show the state.
         let zoomPoint = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.42))
         zoomPoint.doubleTap()
-        let zoomLabel = app.descendants(matching: .any).matching(identifier: "zoomLabel").firstMatch
-        XCTAssertTrue(zoomLabel.waitForExistence(timeout: 8), "Zoom label should exist")
-        XCTAssertFalse(zoomLabel.label.contains("100"), "Zoom should have left 100% after double-tap")
+        sleep(1)
         shot(app, "22-zoomed-in")
 
         // Panning while zoomed must move the content natively.
@@ -673,20 +672,10 @@ final class LibraryFlowUITests: XCTestCase {
         sleep(1)
         shot(app, "24-pinch-zoomed")
 
-        // Double-tap again resets to fit width. At deep zoom the leftover
-        // canvas-test bookmark can fill the viewport and its tap gesture
-        // races the scroll view's double-tap — fall back to the ZoomOut
-        // stepper so the reset itself stays deterministic.
+        // Double-tap again resets to fit width. The reset is verified where it
+        // matters — the stroke below has to land on the paper.
         zoomPoint.doubleTap()
         sleep(2)
-        XCTAssertTrue(zoomLabel.waitForExistence(timeout: 4))
-        let zoomOutStepper = app.buttons["ZoomOut"]
-        for _ in 0..<8 where !zoomLabel.label.contains("100") {
-            if !zoomOutStepper.exists { break }
-            zoomOutStepper.tap()
-            sleep(1)
-        }
-        XCTAssertTrue(zoomLabel.label.contains("100"), "Double-tap/stepper should reset zoom to 100%")
         shot(app, "25-zoom-reset")
 
         // Drawing still lands on the paper after all that navigation:
@@ -703,21 +692,6 @@ final class LibraryFlowUITests: XCTestCase {
         start.press(forDuration: 0.02, thenDragTo: end)
         sleep(2)
         shot(app, "26-ink-after-zoom")
-
-        // Zoom stepper buttons work too.
-        let zoomInButton = app.buttons["ZoomIn"]
-        XCTAssertTrue(zoomInButton.waitForExistence(timeout: 4), "Zoom In button should exist in the chip")
-        zoomInButton.tap()
-        sleep(1)
-        let stepperLabel = app.descendants(matching: .any).matching(identifier: "zoomLabel").firstMatch
-        XCTAssertTrue(stepperLabel.waitForExistence(timeout: 4))
-        XCTAssertFalse(stepperLabel.label.contains("100"), "Zoom In should leave 100%")
-        let zoomOutButton = app.buttons["ZoomOut"]
-        zoomOutButton.tap()
-        sleep(1)
-        XCTAssertTrue(stepperLabel.waitForExistence(timeout: 4))
-        XCTAssertTrue(stepperLabel.label.contains("100"), "Zoom Out should return to 100%")
-        shot(app, "27-zoom-stepper")
     }
 
     func testMockMarkingPipeline() throws {
@@ -1161,39 +1135,24 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "15-feed-section")
 
         // The feed carries the same tool rail as the whole-paper screen:
-        // pager, zoom, ink tools, highlights and undo — only the per-student
-        // context comes from the crop itself.
+        // pager, ink tools, highlights and undo — only the per-student context
+        // comes from the crop itself. Zoom is a pinch on the paper in 1.2, not
+        // a chip.
         XCTAssertTrue(app.buttons["tool-redPen"].waitForExistence(timeout: 8),
                       "The feed should offer the red pen")
         XCTAssertTrue(app.buttons["tool-highlighter"].exists, "…the highlighter")
         XCTAssertTrue(app.buttons["tool-eraser"].exists, "…and the eraser")
         XCTAssertTrue(app.staticTexts["pageChip"].exists,
                       "The same toolbar keeps the question pager")
-        XCTAssertTrue(app.buttons["ZoomIn"].exists, "…and zoom")
+        XCTAssertFalse(app.buttons["ZoomIn"].exists, "The zoom stepper left the rail in 1.2")
         XCTAssertTrue(app.buttons["bookmarkTool"].exists,
                       "Highlights work in the feed too — the crop names the page")
-        app.buttons["ZoomIn"].tap()
-        expectation(
-            for: NSPredicate(format: "label == 'Zoom 125 percent'"),
-            evaluatedWith: app.staticTexts["zoomLabel"]
-        )
-        waitForExpectations(timeout: 4)
-        shot(app, "15-zoom-lens")
-        app.buttons["ZoomOut"].tap()
 
-        // A pinch is the same zoom as the chips, so both media agree.
-        let zoomLabel = app.staticTexts["zoomLabel"]
-        let zoomBeforePinch = zoomLabel.label
+        // A pinch still magnifies the crops; the feed draws it, the rail no
+        // longer reports it.
         app.pinch(withScale: 1.6, velocity: 1)
-        expectation(
-            for: NSPredicate(format: "label != %@", zoomBeforePinch),
-            evaluatedWith: zoomLabel
-        )
-        waitForExpectations(timeout: 6)
-        for _ in 0..<5 where zoomLabel.label != "Zoom 100 percent" {
-            app.buttons["ZoomOut"].tap()
-            usleep(250_000)
-        }
+        sleep(1)
+        shot(app, "15-zoom-lens")
 
         app.buttons["tool-highlighter"].tap()
         expectation(
@@ -1422,7 +1381,7 @@ final class LibraryFlowUITests: XCTestCase {
         // the invariant. What the teacher needs is that every control stays
         // reachable — not covered by the drawer, not clipped off-screen.
         let controls = ["panModeToggle", "tool-redPen", "tool-bluePen", "tool-highlighter",
-                        "tool-eraser", "bookmarkTool", "PagePrev", "PageNext", "zoomLabel", "ZoomIn"]
+                        "tool-eraser", "bookmarkTool", "PagePrev", "PageNext"]
         for name in controls {
             let el = app.descendants(matching: .any).matching(identifier: name).firstMatch
             XCTAssertTrue(el.waitForExistence(timeout: 4), "\(name) should stay on screen with the drawer open")

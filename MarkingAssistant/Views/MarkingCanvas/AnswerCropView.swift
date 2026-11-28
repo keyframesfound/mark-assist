@@ -20,8 +20,6 @@ struct AnswerCropView: View {
     var regions: [String: QuestionRegion] = [:]
     /// This page's OCR lines — they decide which margin is clear.
     let pageBlocks: [OCRTextBlock]
-    /// The AI's one-line note beside each score box. Display only.
-    var showsMarkLabels: Bool = true
     /// False until the section's OCR has landed. The box geometry is derived
     /// from `pageBlocks`, so a field mounted before then would move out from
     /// under the Pencil mid-stroke.
@@ -120,20 +118,11 @@ struct AnswerCropView: View {
 
     // MARK: Visible regions
 
-    private var assignmentForCrop: Assignment? {
-        page.submission?.assignment
-    }
-
-    /// The marks this crop draws. The paper's Full/Lost filters hide decided
-    /// verdicts only — an undecided question still needs its score box on
-    /// screen, because that is the only place a decision can be written.
-    ///
-    /// Only the display geometry reads this. Writes — a written score, an
-    /// erased one, ink finding its question — stay on `results`, so a hidden
-    /// result can never stop accepting the teacher's pen.
+    /// The marks this crop draws. Every verdict is drawn: the Lost/Full filter
+    /// left the rail in 1.2, so a stale stored `false` must not hide a crop's
+    /// regions with no on-screen control to bring them back.
     private var visibleResults: [QuestionResult] {
-        guard let assignment = assignmentForCrop else { return results }
-        return results.filter { assignment.showsRegion(AnswerRegionVerdict.of($0)) }
+        results
     }
 
     /// The answer areas to outline: a plausible detected box, drawn at the
@@ -468,7 +457,7 @@ struct AnswerCropView: View {
         results: [QuestionResult],
         pageWidth: CGFloat
     ) -> [String: MarkLabelLayout.Placement] {
-        guard showsMarkLabels, !results.isEmpty else { return [:] }
+        guard !results.isEmpty else { return [:] }
         let texts = Dictionary(
             results.compactMap { result -> (String, String)? in
                 let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)

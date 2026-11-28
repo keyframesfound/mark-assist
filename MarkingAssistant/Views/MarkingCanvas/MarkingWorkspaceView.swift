@@ -697,12 +697,6 @@ struct MarkingWorkspaceView: View {
                 pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
                 feedIndex: feedIndex,
                 feedZoom: $feedZoom,
-                showsMarkLabels: assignment.showsMarkLabels,
-                onToggleMarkLabels: toggleMarkLabels,
-                showsLostMarkRegions: assignment.showsLostMarkRegions,
-                showsFullMarkRegions: assignment.showsFullMarkRegions,
-                onToggleLostMarkRegions: toggleLostMarkRegions,
-                onToggleFullMarkRegions: toggleFullMarkRegions,
                 availableWidth: available,
                 onGotoPage: { index in
                     if feedsQuestions {
@@ -715,27 +709,6 @@ struct MarkingWorkspaceView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 6)
-    }
-
-    /// The paper-level display switch. Persisted immediately so it belongs to
-    /// this assignment rather than this session — a teacher who marks without
-    /// the AI's notes does not want them back on the next paper.
-    private func toggleMarkLabels() {
-        assignment.showsMarkLabels.toggle()
-        try? modelContext.save()
-    }
-
-    /// Which decided regions the paper draws. Persisted for the same reason as
-    /// the notes switch: a teacher reviewing only the lost marks wants that
-    /// filter on the next paper too.
-    private func toggleLostMarkRegions() {
-        assignment.showsLostMarkRegions.toggle()
-        try? modelContext.save()
-    }
-
-    private func toggleFullMarkRegions() {
-        assignment.showsFullMarkRegions.toggle()
-        try? modelContext.save()
     }
 
     // MARK: Bookmarks
@@ -1049,12 +1022,6 @@ private struct WorkspaceRail: View {
     /// pager while the question feed is on screen.
     let feedIndex: Int
     @Binding var feedZoom: CGFloat
-    let showsMarkLabels: Bool
-    let onToggleMarkLabels: () -> Void
-    let showsLostMarkRegions: Bool
-    let showsFullMarkRegions: Bool
-    let onToggleLostMarkRegions: () -> Void
-    let onToggleFullMarkRegions: () -> Void
     let availableWidth: CGFloat
     let onGotoPage: (Int) -> Void
 
@@ -1063,19 +1030,10 @@ private struct WorkspaceRail: View {
             controller: controller,
             pageCount: pageCount,
             visiblePage: feedsQuestions ? feedIndex : viewport.visiblePage,
-            zoomPercent: feedsQuestions ? Int((feedZoom * 100).rounded()) : viewport.zoomPercent,
             onGotoPage: onGotoPage,
-            onZoomIn: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = min(2.5, feedZoom * 1.25) } } : nil,
-            onZoomOut: feedsQuestions ? { withAnimation(.easeOut(duration: 0.15)) { feedZoom = max(1, feedZoom / 1.25) } } : nil,
             // Highlights work in both modes now: in the feed, a highlight is
             // drawn on the student's page under the crop it was drawn in.
             bookmarksEnabled: true,
-            showsMarkLabels: showsMarkLabels,
-            onToggleMarkLabels: onToggleMarkLabels,
-            showsLostMarkRegions: showsLostMarkRegions,
-            showsFullMarkRegions: showsFullMarkRegions,
-            onToggleLostMarkRegions: onToggleLostMarkRegions,
-            onToggleFullMarkRegions: onToggleFullMarkRegions,
             showsNavigation: true,
             // The rail may only use the width the drawer leaves it.
             availableWidth: availableWidth

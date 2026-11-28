@@ -81,29 +81,19 @@ final class AnswerRegionVerdictTests: XCTestCase {
         )
     }
 
-    // MARK: Assignment filter
+    // MARK: Retired display switches
 
-    func testShowsRegionDefaultsToShowingEverything() {
+    /// 1.2 removed the notes switch and the Lost/Full filter from the rail, so
+    /// the canvas draws every region and every note unconditionally. The
+    /// stored flags stay on the model — an existing store still carries them —
+    /// and must decode as "shown", so a paper opened after the update cannot
+    /// arrive with its regions hidden and no control to bring them back.
+    func testTheRetiredDisplaySwitchesDefaultToShown() {
         let assignment = Assignment(title: "Test", maxTotal: 10)
 
+        XCTAssertTrue(assignment.showsMarkLabels)
         XCTAssertTrue(assignment.showsLostMarkRegions)
         XCTAssertTrue(assignment.showsFullMarkRegions)
-        XCTAssertTrue(assignment.showsRegion(.lostMarks))
-        XCTAssertTrue(assignment.showsRegion(.fullMarks))
-        XCTAssertTrue(assignment.showsRegion(.undecided))
-    }
-
-    func testShowsRegionHonoursTheToggles() {
-        let assignment = Assignment(title: "Test", maxTotal: 10)
-        assignment.showsLostMarkRegions = false
-        assignment.showsFullMarkRegions = false
-
-        XCTAssertFalse(assignment.showsRegion(.lostMarks))
-        XCTAssertFalse(assignment.showsRegion(.fullMarks))
-        XCTAssertTrue(
-            assignment.showsRegion(.undecided),
-            "An undecided region always shows — its suggested mark still needs a decision"
-        )
     }
 
     // MARK: Region tint

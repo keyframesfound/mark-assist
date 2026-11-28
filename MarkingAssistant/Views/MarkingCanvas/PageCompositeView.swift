@@ -516,20 +516,11 @@ struct PageCompositeView: View {
 
     // MARK: Visible regions
 
-    private var assignmentForPage: Assignment? {
-        page.submission?.assignment
-    }
-
-    /// The marks this page draws. The paper's Lost/Full filters hide decided
-    /// verdicts only — an undecided question still needs its score box on
-    /// screen, because that is the only place a decision can be written.
-    ///
-    /// Only the display geometry reads this. Writes — a written score, an
-    /// erased one, ink finding its question — stay on `pageResults`, so a
-    /// hidden region can never stop accepting the teacher's pen.
+    /// The marks this page draws. Every verdict is drawn: the Lost/Full filter
+    /// and the notes switch left the rail in 1.2, and a paper must not come
+    /// back from a stale stored `false` with no control on screen to undo it.
     private var visibleResults: [QuestionResult] {
-        guard let assignment = assignmentForPage else { return pageResults }
-        return pageResults.filter { assignment.showsRegion(AnswerRegionVerdict.of($0)) }
+        pageResults
     }
 
     /// The rubric's question order, which is the order the region detector is
@@ -543,7 +534,7 @@ struct PageCompositeView: View {
     }
 
     private var regionRefs: [String] {
-        let specs = assignmentForPage?.questionSpecs ?? []
+        let specs = page.submission?.assignment?.questionSpecs ?? []
         let refs = specs.sorted { $0.sortOrder < $1.sortOrder }.map(\.questionRef)
         return refs.isEmpty ? pageResults.map(\.questionRef) : refs
     }
@@ -592,17 +583,6 @@ struct PageCompositeView: View {
     }
 
     /// Whether the AI's note is drawn beside this page's score boxes.
-    ///
-    /// Read from the paper's own assignment rather than passed in: this view
-    /// is hosted by a UIHostingController whose root is only swapped when the
-    /// page structure changes, and a toggle must not rebuild (and re-fit) the
-    /// page stack. The assignment is a shared model object, so updating it
-    /// reaches this view through Observation — the same flag the toolbar
-    /// writes.
-    private var showsMarkLabels: Bool {
-        page.submission?.assignment?.showsMarkLabels ?? true
-    }
-
     /// The notes for this page. Both a decided mark and a still-undecided one
     /// carry the AI's reasoning; the label does not change with the verdict,
     /// only the score box's colour does.
@@ -611,7 +591,7 @@ struct PageCompositeView: View {
         results: [QuestionResult],
         pageWidth: CGFloat
     ) -> [String: MarkLabelLayout.Placement] {
-        guard showsMarkLabels, !results.isEmpty else { return [:] }
+        guard !results.isEmpty else { return [:] }
         let texts = Dictionary(
             results.compactMap { result -> (String, String)? in
                 let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
