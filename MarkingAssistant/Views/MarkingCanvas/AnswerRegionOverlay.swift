@@ -72,11 +72,14 @@ struct AnswerRegionOverlay: View {
         )
         .insetBy(dx: -1, dy: -1)
         return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(tint.opacity(0.10))
+            // The prototype's own weights: a 7% wash you can read the writing
+            // through and a crisp 1.7-point edge, so the outline frames the
+            // answer instead of tinting it.
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(tint.opacity(0.07))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke(tint.opacity(0.55), lineWidth: 1.4)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .stroke(tint.opacity(0.75), lineWidth: 1.7)
                 }
                 .frame(width: region.width, height: region.height)
                 .position(x: region.midX, y: region.midY)

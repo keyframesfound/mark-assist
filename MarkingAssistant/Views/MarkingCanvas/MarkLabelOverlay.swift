@@ -31,16 +31,17 @@ struct MarkLabelOverlay: View {
     /// asked for one. Bold and tinted like the mark's own verdict, so the
     /// ribbon on the paper matches the score box beside it.
     private func labelText(ref: String, text: String) -> Text {
-        // Black, not a verdict tint: the note sits on a blurred pane over
-        // ruling and print, and the region outline already says how the
-        // question went. Legibility is the note's only job.
+        // The prototype's ink: near-black body, verdict-tinted ref. The ref
+        // carries the colour so a glance down the page finds the marks that
+        // lost something, while the sentence itself stays plain enough to read
+        // over ruling.
         let body = Text(text)
             .font(.system(size: fontSize, weight: .medium))
-            .foregroundColor(.black.opacity(0.92))
+            .foregroundColor(Color(red: 0.18, green: 0.18, blue: 0.16))
         if let title = titles[ref] {
             return Text(title)
                 .font(.system(size: fontSize, weight: .bold))
-                .foregroundColor(.black)
+                .foregroundColor(tints[ref] ?? Color(red: 0.18, green: 0.18, blue: 0.16))
                 + Text(" ")
                 + body
         }
@@ -71,10 +72,10 @@ struct MarkLabelOverlay: View {
                         .padding(.horizontal, 4)
                         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                         .background(
-                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .opacity(0.92)
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.white.opacity(0.90))
                         )
+                        .shadow(color: Color.white.opacity(0.85), radius: 1.5, x: 0, y: 0)
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(
