@@ -76,6 +76,20 @@ enum MarkLabelLayout {
             truncated = true
         }
 
+        // A cut that lands on a comma can end there instead of trailing off:
+        // "Both sets complete: eye strain with anti-glare and wrist pain…"
+        // reads better as "Both sets complete: eye strain with anti-glare,".
+        if truncated,
+           let comma = result.lastIndex(where: { $0 == "," || $0 == ";" || $0 == ":" }) {
+            let head = String(result[..<comma])
+            let kept = head.split(separator: " ").count
+            if kept >= max(4, maxWords / 2) {
+                var cleaned = head.trimmingCharacters(in: .whitespaces)
+                if cleaned.hasSuffix(",") { cleaned.removeLast() }
+                return cleaned
+            }
+        }
+
         return truncated ? result + "…" : result
     }
 
@@ -242,13 +256,11 @@ enum MarkLabelLayout {
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            // The note is one row, always, and it keeps its whole sentence —
-            // the first one. A second sentence is the reasoning, and reasoning
-            // belongs in the sidebar, not on top of the paper.
-            // The row runs as wide as the page allows and the type tightens
-            // to fit, because half a comment reads as a bug: a teacher cannot
-            // tell "Method mark awarded" from "Method mark awarded because…".
-            let text = shortened(raw)
+            // The note is one row, always, and short on purpose: twelve words
+            // is the headline of the sentence, not its argument. A longer note
+            // made the type shrink to fit the row, and a note nobody can read
+            // is worse than no note at all.
+            let text = shortened(raw, maxWords: 7, maxCharacters: 46)
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -351,7 +363,7 @@ enum MarkLabelLayout {
     /// How wide a note may be. Not the answer's column — the printed page is
     /// fair game for a note, and one row needs every point of it.
     private static func widestNoteWidth(content: (left: CGFloat, right: CGFloat)) -> CGFloat {
-        min(max(content.right - content.left, 0.12), 0.80)
+        min(max(content.right - content.left, 0.12), 0.70)
     }
 
     /// A note's page-normalized box, sized the way it is drawn: one row of
@@ -365,7 +377,9 @@ enum MarkLabelLayout {
         let font: CGFloat = 0.021
         let padding: CGFloat = 0.008
         let perCharacter = font * 0.52
-        let lineHeight = font * 1.35 / max(aspect, 0.2)
+        // One tight line box. The old 1.35 left a full extra row of backing
+        // under the words, which is why a one-line note looked like two.
+        let lineHeight = font * 1.02 / max(aspect, 0.2)
         let estimated = CGFloat(text.count) * perCharacter + padding
         let width = min(max(estimated, 0.10), widestNoteWidth(content: content))
         return CGSize(width: width, height: lineHeight + 0.004)
