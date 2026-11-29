@@ -395,7 +395,7 @@ struct PageCompositeView: View {
                 questionRef: group.id,
                 rect: CGRect(
                     x: group.rect.minX,
-                    y: group.rect.midY - group.unitHeight / 2,
+                    y: group.rect.minY,
                     width: group.rect.width,
                     height: group.unitHeight
                 )

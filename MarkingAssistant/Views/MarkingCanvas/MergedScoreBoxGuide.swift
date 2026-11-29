@@ -9,16 +9,15 @@ struct MergedScoreBoxGuide: View {
     let pageHeight: CGFloat
     var isActive: Bool = false
 
-    /// One box the size of any other mark, centred on the run it stands for —
-    /// so it reads as belonging to that part of the paper rather than to the
-    /// first option in it.
+    /// One box the size of any other mark, at the top of the run it stands for
+    /// — beside the first question of the group, never over the question that
+    /// follows it.
     private var frame: CGRect {
-        let height = group.unitHeight * pageHeight
-        return CGRect(
+        CGRect(
             x: group.rect.minX * pageWidth,
-            y: group.rect.midY * pageHeight - height / 2,
+            y: group.rect.minY * pageHeight,
             width: group.rect.width * pageWidth,
-            height: height
+            height: group.unitHeight * pageHeight
         )
     }
 
@@ -40,6 +39,16 @@ struct MergedScoreBoxGuide: View {
                         style: StrokeStyle(lineWidth: isActive ? 2 : 1.5, dash: [6, 4])
                     )
             }
+            // The same reading as any other box: the questions it covers at
+            // the top-left, the total filling the box.
+            .overlay(alignment: .topLeading) {
+                Text(group.id)
+                    .font(.system(size: labelFontSize, weight: .bold).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(2)
+            }
             .overlay {
                 Text("\(Format.mark(group.awarded))/\(Format.mark(group.total))")
                     .font(.system(size: labelFontSize, weight: .heavy).monospacedDigit())
@@ -47,6 +56,7 @@ struct MergedScoreBoxGuide: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .padding(.horizontal, 2)
+                    .padding(.top, labelFontSize * 0.6)
             }
             .frame(width: frame.width, height: frame.height)
             .position(x: frame.midX, y: frame.midY)
