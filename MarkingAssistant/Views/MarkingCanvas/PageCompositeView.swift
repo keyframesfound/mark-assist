@@ -385,7 +385,10 @@ struct PageCompositeView: View {
     /// A run never merges across one.
     private var sectionHeadingYs: [Double] {
         pageBlocks
-            .filter { $0.text.lowercased().hasPrefix("section") }
+            .filter {
+                let text = $0.text.lowercased().trimmingCharacters(in: .whitespaces)
+                return text.hasPrefix("section") || text.hasPrefix("part")
+            }
             .map(\.y)
     }
 
@@ -652,8 +655,17 @@ struct PageCompositeView: View {
         // Re-fit on draw as well as on cache read: the boxes are stored per
         // page, and a page whose OCR arrived after the detection went out with
         // an answer ending a line early.
+        // Detection first, per question: a pass can return boxes for some
+        // answers and none for others, which used to leave half a page
+        // outlined and half bare with no explanation. Any question the pass
+        // skipped gets a conservative box around the AI's own anchor.
+        var stored = pageRegions
+        for (ref, fallback) in AnswerRegionFallback.regions(for: visibleResults)
+        where stored[ref] == nil {
+            stored[ref] = fallback
+        }
         let refined = Dictionary(
-            AnswerRegionRefiner.refine(Array(pageRegions.values), ocrBlocks: pageBlocks)
+            AnswerRegionRefiner.refine(Array(stored.values), ocrBlocks: pageBlocks)
                 .map { ($0.questionRef, $0) },
             uniquingKeysWith: { first, _ in first }
         )

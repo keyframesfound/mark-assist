@@ -125,6 +125,14 @@ enum ScoreBoxMerge {
         return groups
     }
 
+    /// The leading letters of a ref: "B4" is B, "C3(e)" is C, "16(a)" is
+    /// empty because it starts with a number. A change means a new part of the
+    /// paper.
+    private static func sectionPrefix(of ref: String) -> String {
+        let display = QuestionRef.display(ref)
+        return String(display.prefix { $0.isLetter })
+    }
+
     /// A printed "Section B" heading between two answers, or a change in what
     /// the answers look like — plain numbers becoming lettered refs — ends the
     /// run. A teacher never wants Q15 and 16(a) in one total.
@@ -134,6 +142,11 @@ enum ScoreBoxMerge {
         headingYs: [Double]
     ) -> Bool {
         if headingYs.contains(where: { $0 > previous.anchorY && $0 < next.anchorY }) {
+            return true
+        }
+        // "B4" and "C3(e)" are different parts of the paper even though both
+        // are lettered: the leading prefix is the section marker.
+        if sectionPrefix(of: previous.questionRef) != sectionPrefix(of: next.questionRef) {
             return true
         }
         let previousShape = QuestionRef.display(previous.questionRef)

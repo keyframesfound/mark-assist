@@ -82,6 +82,24 @@ final class ScoreBoxMergeTests: XCTestCase {
         }
     }
 
+    /// "B4" and "C3(e)" are different parts of the paper: a run must not carry
+    /// a total across the boundary even though both refs are lettered.
+    func testALetterPrefixChangeEndsTheRun() {
+        let results = [
+            result("B3", y: 0.20), result("B4", y: 0.21),
+            result("C3(d)", y: 0.22), result("C3(e)", y: 0.23),
+        ]
+        let boxes = [box("B3", y: 0.20), box("B4", y: 0.22), box("C3(d)", y: 0.24), box("C3(e)", y: 0.26)]
+
+        let groups = ScoreBoxMerge.groups(results: results, boxes: boxes, minimumRun: 2)
+        for group in groups {
+            XCTAssertFalse(
+                group.refs.contains("B4") && group.refs.contains("C3(d)"),
+                "Part B and Part C never share a total"
+            )
+        }
+    }
+
     func testAQuestionWorthMoreThanOneMarkEndsTheRun() {
         let results = [
             result("1", y: 0.20), result("2", y: 0.21),
