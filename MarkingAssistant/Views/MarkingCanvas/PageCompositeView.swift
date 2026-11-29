@@ -583,11 +583,14 @@ struct PageCompositeView: View {
 
     // MARK: Score boxes
 
-    /// Right margin when the page's printed lines leave room there, left
-    /// otherwise.
+    /// Always the right margin. A teacher marks down the right edge, and a
+    /// box that jumps to the left because the printed lines run wide reads as
+    /// a different part of the screen; the box shrinks to the free strip
+    /// instead of moving.
     private var margin: ScoreBox.Margin {
         ScoreBox.preferredMargin(
             blocks: pageBlocks,
+            preferRight: true,
             pageAspect: page.height / max(page.width, 1)
         )
     }
@@ -660,9 +663,19 @@ struct PageCompositeView: View {
         // outlined and half bare with no explanation. Any question the pass
         // skipped gets a conservative box around the AI's own anchor.
         var stored = pageRegions
-        for (ref, fallback) in AnswerRegionFallback.regions(for: visibleResults)
-        where stored[ref] == nil {
-            stored[ref] = fallback
+        let fallbacks = AnswerRegionFallback.regions(for: visibleResults)
+        for (ref, fallback) in fallbacks {
+            guard let detected = stored[ref] else {
+                stored[ref] = fallback
+                continue
+            }
+            // A one-mark answer is a written word or a ticked letter. When the
+            // vision box is the size of a cell — tall, wide, or both — it is
+            // framing the table rather than the writing, and the anchor box is
+            // closer to the truth.
+            if detected.answerBox.h > 0.075 || detected.answerBox.w > 0.34 {
+                stored[ref] = fallback
+            }
         }
         let refined = Dictionary(
             AnswerRegionRefiner.refine(Array(stored.values), ocrBlocks: pageBlocks)
