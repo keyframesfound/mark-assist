@@ -82,6 +82,8 @@ struct PageCompositeView: View {
             // accesses below; the per-box result lookups used to be linear
             // scans of `pageResults`. Same boxes, same first-match semantics.
             let boxes: [ScoreBox] = scoreBoxes(for: visibleResults)
+            let mergedGroups = ScoreBoxMerge.groups(results: visibleResults, boxes: boxes)
+            let mergedRefs = Set(mergedGroups.flatMap(\.refs))
             // Settlement keeps a box for every result, including a filtered
             // one: hiding a mark must not make ink written where its box was
             // resolve to a neighbour and rewrite the wrong question.
@@ -120,11 +122,14 @@ struct PageCompositeView: View {
                 // number, tick and tap target must stay on top of it.
                 regionLayer(width: width, height: height, boxes: boxes)
 
+                mergedGuideLayer(groups: mergedGroups, width: width, height: height)
+
                 // The score boxes sit on the paper, under the ink: they read
                 // as part of the sheet, and a score written over one is still
                 // the topmost thing on the page.
                 scoreGuideLayer(
                     boxes: boxes,
+                    mergedRefs: mergedRefs,
                     resultsByRef: resultsByRef,
                     width: width,
                     height: height
@@ -197,7 +202,8 @@ struct PageCompositeView: View {
                 if scribbleFieldsMounted {
                     ForEach(boxes.indices, id: \.self) { index in
                         let box = boxes[index]
-                        if let owner = resultsByRef[box.questionRef] {
+                        if let owner = resultsByRef[box.questionRef],
+                           !mergedRefs.contains(box.questionRef) {
                             ScoreScribbleBox(
                                 box: box,
                                 session: scribbleSession,
@@ -221,7 +227,8 @@ struct PageCompositeView: View {
                 if scoreBoxesInteractive {
                     ForEach(boxes.indices, id: \.self) { index in
                         let box = boxes[index]
-                        if let owner = resultsByRef[box.questionRef], !owner.markedByNumber {
+                        if let owner = resultsByRef[box.questionRef], !owner.markedByNumber,
+                           !mergedRefs.contains(box.questionRef) {
                             ScoreTickButton(
                                 box: box,
                                 pageWidth: width,
@@ -369,15 +376,36 @@ struct PageCompositeView: View {
 
     // MARK: Canvas layers
 
+    /// Runs of one-mark answers whose margin box is merged into one. Marks
+    /// themselves are untouched; only the margin consolidates.
     @ViewBuilder
+    private func mergedGuideLayer(
+        groups: [ScoreBoxGroup],
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        ForEach(groups) { group in
+            MergedScoreBoxGuide(
+                group: group,
+                pageWidth: width,
+                pageHeight: height,
+                isActive: !controller.isPanMode && !controller.isBookmarkToolActive
+            )
+        }
+    }
+
     private func scoreGuideLayer(
         boxes: [ScoreBox],
+        mergedRefs: Set<String>,
         resultsByRef: [String: QuestionResult],
         width: CGFloat,
         height: CGFloat
     ) -> some View {
         ForEach(boxes.indices, id: \.self) { index in
             let box = boxes[index]
+            if mergedRefs.contains(box.questionRef) {
+                EmptyView()
+            } else {
             let result = resultsByRef[box.questionRef]
             ScoreBoxGuide(
                 box: box,
@@ -388,6 +416,7 @@ struct PageCompositeView: View {
                 isActive: !controller.isPanMode && !controller.isBookmarkToolActive,
                 isWritten: result?.markedByNumber == true
             )
+            }
         }
     }
 

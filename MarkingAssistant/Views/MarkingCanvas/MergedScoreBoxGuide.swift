@@ -1,0 +1,61 @@
+import SwiftUI
+
+/// The margin box for a merged run of one-mark answers: the range at the
+/// top-left, the total at the bottom. Same dashed language as a single box, so
+/// it reads as the same kind of object, just standing for more.
+struct MergedScoreBoxGuide: View {
+    let group: ScoreBoxGroup
+    let pageWidth: CGFloat
+    let pageHeight: CGFloat
+    var isActive: Bool = false
+
+    private var frame: CGRect {
+        CGRect(
+            x: group.rect.minX * pageWidth,
+            y: group.rect.minY * pageHeight,
+            width: group.rect.width * pageWidth,
+            height: group.rect.height * pageHeight
+        )
+    }
+
+    private var ink: Color {
+        group.awarded >= group.total - 0.001 ? MAInk.full : MAInk.pen
+    }
+
+    private var labelFontSize: CGFloat {
+        min(max(frame.height * 0.11, 9), 14)
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(ink.opacity(isActive ? 0.06 : 0.03))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        ink.opacity(isActive ? 0.7 : 0.45),
+                        style: StrokeStyle(lineWidth: isActive ? 2 : 1.5, dash: [6, 4])
+                    )
+            }
+            .overlay(alignment: .topLeading) {
+                Text(group.id)
+                    .font(.system(size: labelFontSize, weight: .bold).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(3)
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text("\(Format.mark(group.awarded))/\(Format.mark(group.total))")
+                    .font(.system(size: labelFontSize + 2, weight: .heavy).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(3)
+            }
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(group.id): \(Format.mark(group.awarded)) of \(Format.mark(group.total))")
+    }
+}
