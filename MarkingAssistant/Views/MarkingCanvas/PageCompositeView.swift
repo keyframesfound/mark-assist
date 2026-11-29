@@ -113,7 +113,7 @@ struct PageCompositeView: View {
                 // The answer areas sit under their own score boxes and tick
                 // buttons: the outline is a wash on the paper, and the box's
                 // number, tick and tap target must stay on top of it.
-                regionLayer(width: width, height: height)
+                regionLayer(width: width, height: height, boxes: boxes)
 
                 // The score boxes sit on the paper, under the ink: they read
                 // as part of the sheet, and a score written over one is still
@@ -416,10 +416,12 @@ struct PageCompositeView: View {
     }
 
     @ViewBuilder
-    private func regionLayer(width: CGFloat, height: CGFloat) -> some View {
-        if !regionMarks.isEmpty {
+    private func regionLayer(width: CGFloat, height: CGFloat, boxes: [ScoreBox]) -> some View {
+        let marginLeft = boxes.map { $0.rect.minX }.min() ?? 0.94
+        let marks = regionMarks(marginLeft: marginLeft)
+        if !marks.isEmpty {
             AnswerRegionOverlay(
-                marks: regionMarks,
+                marks: marks,
                 pageWidth: width,
                 pageHeight: height
             )
@@ -562,7 +564,7 @@ struct PageCompositeView: View {
     /// The answer areas to outline: a plausible detected box, drawn at the
     /// mark that will be awarded — the AI's proposal until the teacher settles
     /// it, their own number after.
-    private var regionMarks: [AnswerRegionOverlay.Mark] {
+    private func regionMarks(marginLeft: CGFloat) -> [AnswerRegionOverlay.Mark] {
         // Re-fit on draw as well as on cache read: the boxes are stored per
         // page, and a page whose OCR arrived after the detection went out with
         // an answer ending a line early.
@@ -578,7 +580,10 @@ struct PageCompositeView: View {
             let verdict = AnswerRegionVerdict.of(result)
             return AnswerRegionOverlay.Mark(
                 ref: result.questionRef,
-                box: region.answerBox,
+                box: AnswerRegionOverlay.clampedToMargin(
+                    region.answerBox,
+                    marginLeft: marginLeft
+                ),
                 verdict: verdict,
                 value: verdict == .undecided ? result.aiMark : result.finalMark,
                 maxValue: result.maxMark

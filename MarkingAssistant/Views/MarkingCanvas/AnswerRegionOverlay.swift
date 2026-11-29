@@ -43,6 +43,25 @@ struct AnswerRegionOverlay: View {
     /// The verdict alone is not enough — an AI suggestion is still
     /// "undecided", yet the teacher needs to see which answers it thinks lost
     /// marks. So the colour follows the number on the paper, whoever set it.
+    /// Keeps a region clear of the margin column, where the score boxes and
+    /// their tick buttons live. A wash that touches a box reads as if the two
+    /// were one control; a gap of a few points is enough to separate them.
+    static func clampedToMargin(
+        _ box: NormalizedBox,
+        marginLeft: CGFloat,
+        gap: CGFloat = 0.006
+    ) -> NormalizedBox {
+        let limit = marginLeft - gap
+        guard limit > box.minX + 0.02 else { return box }
+        guard box.maxX > limit else { return box }
+        return NormalizedBox(
+            x: box.x,
+            y: box.y,
+            w: limit - box.minX,
+            h: box.h
+        )
+    }
+
     static func tint(value: Double, maxValue: Double) -> Color {
         maxValue > 0 && value >= maxValue - 0.001 ? MAInk.full : MAInk.pen
     }

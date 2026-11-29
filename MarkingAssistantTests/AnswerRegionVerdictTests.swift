@@ -96,6 +96,23 @@ final class AnswerRegionVerdictTests: XCTestCase {
         XCTAssertTrue(assignment.showsFullMarkRegions)
     }
 
+    // MARK: Region margin
+
+    /// The outline stops short of the score-box column: a wash touching a box
+    /// reads as part of the control rather than as the answer's area.
+    func testARegionStopsBeforeTheMarginColumn() {
+        let box = NormalizedBox(x: 0.06, y: 0.30, w: 0.90, h: 0.08)
+        let clamped = AnswerRegionOverlay.clampedToMargin(box, marginLeft: 0.918)
+        XCTAssertEqual(clamped.maxX, 0.912, accuracy: 0.0001)
+        XCTAssertEqual(clamped.minX, 0.06, accuracy: 0.0001)
+        XCTAssertEqual(clamped.h, 0.08, accuracy: 0.0001)
+    }
+
+    func testARegionAlreadyClearOfTheMarginIsLeftAlone() {
+        let box = NormalizedBox(x: 0.06, y: 0.30, w: 0.60, h: 0.08)
+        XCTAssertEqual(AnswerRegionOverlay.clampedToMargin(box, marginLeft: 0.918), box)
+    }
+
     // MARK: Region tint
 
     /// The paper's colour answers "did this get the mark?", not "has the

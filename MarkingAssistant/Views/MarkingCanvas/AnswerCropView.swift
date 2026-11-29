@@ -128,7 +128,7 @@ struct AnswerCropView: View {
     /// The answer areas to outline: a plausible detected box, drawn at the
     /// mark that will be awarded — the AI's proposal until the teacher settles
     /// it, their own number after.
-    private var regionMarks: [AnswerRegionOverlay.Mark] {
+    private func regionMarks(marginLeft: CGFloat) -> [AnswerRegionOverlay.Mark] {
         let refined = Dictionary(
             AnswerRegionRefiner.refine(Array(regions.values), ocrBlocks: pageBlocks)
                 .map { ($0.questionRef, $0) },
@@ -141,7 +141,10 @@ struct AnswerCropView: View {
             let verdict = AnswerRegionVerdict.of(result)
             return AnswerRegionOverlay.Mark(
                 ref: result.questionRef,
-                box: region.answerBox,
+                box: AnswerRegionOverlay.clampedToMargin(
+                    region.answerBox,
+                    marginLeft: marginLeft
+                ),
                 verdict: verdict,
                 value: verdict == .undecided ? result.aiMark : result.finalMark,
                 maxValue: result.maxMark
@@ -341,9 +344,10 @@ struct AnswerCropView: View {
             // the mark it earned — the feed's half of the review canvas. The
             // band's offset puts it on the same page coordinates the score
             // boxes use.
-            if !regionMarks.isEmpty {
+            let marks = regionMarks(marginLeft: scoreBoxes.map { $0.rect.minX }.min() ?? 0.94)
+            if !marks.isEmpty {
                 AnswerRegionOverlay(
-                    marks: regionMarks,
+                    marks: marks,
                     pageWidth: width,
                     pageHeight: pageHeight,
                     pageOffsetY: -CGFloat(band.top) * pageHeight
