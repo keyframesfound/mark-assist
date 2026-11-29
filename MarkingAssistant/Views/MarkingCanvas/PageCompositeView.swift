@@ -452,12 +452,12 @@ struct PageCompositeView: View {
     private func noteRefsOverPrint(
         _ labels: [String: MarkLabelLayout.Placement]
     ) -> Set<String> {
-        let printed = printedBlocks(pageBlocks).map {
-            CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
-        }
-        guard !printed.isEmpty else { return [] }
+        // Ink, not OCR: a note that ended up on the question line has to be
+        // solid even when the OCR has not landed yet, which is exactly when a
+        // first render happens. OCR blocks and printed glyphs both register.
+        guard let inkMap else { return [] }
         return Set(labels.compactMap { ref, placement in
-            printed.contains { $0.intersects(placement.frame) } ? ref : nil
+            inkMap.ink(in: placement.frame) > 0 ? ref : nil
         })
     }
 

@@ -369,10 +369,10 @@ enum MarkLabelLayout {
         // the question line — is worth more than a question that says nothing,
         // which is what a dense paper produced once notes stopped covering
         // print.
-        // The score boxes live in the margin; a fallback row stops before
-        // them rather than being rejected by their obstacle rectangle.
-        let marginLeft = obstacles.map { $0.minX }.min() ?? content.right
-        let width = min(size.width, max(marginLeft - content.left - 0.004, 0.2))
+        // Full width: the strip sits above the answer, so the score box in the
+        // margin is usually below it. The obstacle check below rejects the
+        // frame only when it genuinely reaches one.
+        let width = min(size.width, content.right - content.left)
         for y in [box.minY - size.height - 0.004, box.maxY + 0.004] {
             let frame = CGRect(x: content.left, y: y, width: width, height: size.height)
             guard frame.minY >= pageBounds.minY + 0.004,
