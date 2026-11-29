@@ -249,6 +249,7 @@ struct PageCompositeView: View {
 
                 badgeLayer(
                     results: visibleResults,
+                    mergedRefs: mergedRefs,
                     width: width,
                     height: height,
                     margin: marginForPage,
@@ -423,12 +424,13 @@ struct PageCompositeView: View {
     @ViewBuilder
     private func badgeLayer(
         results: [QuestionResult],
+        mergedRefs: Set<String>,
         width: CGFloat,
         height: CGFloat,
         margin: ScoreBox.Margin,
         boxRects: [String: CGRect]
     ) -> some View {
-        ForEach(results, id: \.id) { result in
+        ForEach(results.filter { !mergedRefs.contains($0.questionRef) }, id: \.id) { result in
             // The mark sits in the margin beside its own score box — the same
             // rule the feed uses. Parked at the answer's end it landed on the
             // last printed words and on the box.
