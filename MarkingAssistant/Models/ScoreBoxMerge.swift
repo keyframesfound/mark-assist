@@ -4,13 +4,13 @@ import Foundation
 /// One margin box standing in for a run of one-mark answers.
 ///
 /// A fifteen-question MCQ grid would otherwise put fifteen boxes down the
-/// margin, and on a full sheet they start landing on each other and on the
-/// next question's space. The answers themselves are still decided one by one —
-/// this is the *margin* that merges, not the marking: the red and green areas
-/// on the paper stay per answer, which is what tells the teacher which option
-/// was right.
+/// margin, and on a full sheet they start landing on each other and on the next
+/// question's space. The answers themselves are still decided one by one — this
+/// is the *margin* that merges, not the marking: the red and green areas on the
+/// paper stay per answer, which is what tells the teacher which option was
+/// right.
 struct ScoreBoxGroup: Identifiable, Equatable {
-    /// "1–5" — the range the box stands for.
+    /// "1–15" — the range the box stands for.
     let id: String
     let refs: [String]
     /// Union of the member boxes, page-normalized.
@@ -26,28 +26,32 @@ struct ScoreBoxGroup: Identifiable, Equatable {
 }
 
 enum ScoreBoxMerge {
-    /// The smallest run worth merging. Two adjacent boxes read fine as two;
-    /// three or more is a grid, and a grid is one thing to look at.
+    /// The smallest run worth merging. Two boxes read fine as two; three is
+    /// where a column starts to look like clutter.
     static let minimumRun = 3
     /// How far apart two boxes may be and still count as one run, as a
     /// multiple of their own height.
     static let adjacency: CGFloat = 2.4
+    /// Room one box needs in the margin: the box itself plus the accept bar
+    /// that sits under it. Expressed as a multiple of the box height so the
+    /// comparison stays in page fractions.
+    static let slotFactor: CGFloat = 1.7
 
-    /// Runs of consecutive one-mark answers, in page order.
+    /// Runs of one-mark answers that do not fit their own part of the page.
     ///
-    /// Only one-mark questions qualify: anything worth two or more is a piece
-    /// of work of its own, and a merged box would hide which part earned what.
+    /// Merging is a remedy for cramped margins, not a style: if the boxes would
+    /// fit beside the questions they belong to, they are all drawn. Only when
+    /// the run needs more vertical room than the questions themselves occupy
+    /// does it collapse into one box.
     static func groups(
         results: [QuestionResult],
         boxes: [ScoreBox],
+        sectionHeadingYs: [Double] = [],
         minimumRun: Int = minimumRun
     ) -> [ScoreBoxGroup] {
         let oneMark = results.filter { $0.maxMark == 1 }
         guard oneMark.count >= minimumRun else { return [] }
-        let refs = Set(oneMark.map(\.questionRef))
-        // Every box, in page order: a question that does not qualify sits
-        // *between* its neighbours and breaks their run, even though it has no
-        // box of its own in the group.
+        let byRef = Dictionary(oneMark.map { ($0.questionRef, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = boxes.sorted { $0.rect.minY < $1.rect.minY }
         guard ordered.count >= minimumRun else { return [] }
 
@@ -55,49 +59,62 @@ enum ScoreBoxMerge {
         var run: [ScoreBox] = []
 
         func flush() {
+            defer { run.removeAll() }
             guard run.count >= minimumRun,
-                  let first = run.first, let last = run.last
-            else {
-                run.removeAll()
-                return
-            }
+                  let first = run.first, let last = run.last,
+                  let firstResult = byRef[first.questionRef],
+                  let lastResult = byRef[last.questionRef]
+            else { return }
+
+            // Does the run fit where its questions are? The questions own the
+            // space between the first and the last of them; the margin needs
+            // slotFactor per box.
+            let span = lastResult.anchorY - firstResult.anchorY + Double(first.rect.height)
+            let needed = Double(run.count) * first.rect.height * Double(slotFactor)
+            guard needed > span else { return }
+
             let union = run.reduce(first.rect) { $0.union($1.rect) }
             let awarded = run.reduce(0.0) { total, box in
-                let result = oneMark.first { $0.questionRef == box.questionRef }
-                guard let result else { return total }
+                guard let result = byRef[box.questionRef] else { return total }
                 return total + (result.markedByNumber || result.state != .suggested
                     ? result.finalMark
                     : result.aiMark)
             }
-            let anchor = oneMark.first { $0.questionRef == first.questionRef }?.anchorY
-                ?? union.midY
             groups.append(
                 ScoreBoxGroup(
                     id: "\(QuestionRef.display(first.questionRef))–\(QuestionRef.display(last.questionRef))",
                     refs: run.map(\.questionRef),
                     rect: union,
                     unitHeight: first.rect.height,
-                    anchorY: anchor,
+                    anchorY: firstResult.anchorY,
                     awarded: awarded,
                     total: Double(run.count)
                 )
             )
-            run.removeAll()
         }
 
         for box in ordered {
-            guard refs.contains(box.questionRef) else {
-                // A question worth more than one mark is a decision of its
-                // own, so it ends the run rather than joining it.
+            guard let result = byRef[box.questionRef] else {
+                // A question worth more than one mark is a decision of its own,
+                // so it ends the run rather than joining it.
                 flush()
                 continue
             }
-            guard let previous = run.last else {
+            guard let previous = run.last,
+                  let previousResult = byRef[previous.questionRef]
+            else {
                 run = [box]
                 continue
             }
+
             let gap = box.rect.minY - previous.rect.maxY
-            if gap <= previous.rect.height * adjacency {
+            let adjacent = gap <= previous.rect.height * adjacency
+            let sameSection = !breaksSection(
+                from: previousResult,
+                to: result,
+                headingYs: sectionHeadingYs
+            )
+            if adjacent, sameSection {
                 run.append(box)
             } else {
                 flush()
@@ -106,5 +123,23 @@ enum ScoreBoxMerge {
         }
         flush()
         return groups
+    }
+
+    /// A printed "Section B" heading between two answers, or a change in what
+    /// the answers look like — plain numbers becoming lettered refs — ends the
+    /// run. A teacher never wants Q15 and 16(a) in one total.
+    private static func breaksSection(
+        from previous: QuestionResult,
+        to next: QuestionResult,
+        headingYs: [Double]
+    ) -> Bool {
+        if headingYs.contains(where: { $0 > previous.anchorY && $0 < next.anchorY }) {
+            return true
+        }
+        let previousShape = QuestionRef.display(previous.questionRef)
+        let nextShape = QuestionRef.display(next.questionRef)
+        let previousPlain = previousShape.allSatisfy(\.isNumber)
+        let nextPlain = nextShape.allSatisfy(\.isNumber)
+        return previousPlain != nextPlain
     }
 }

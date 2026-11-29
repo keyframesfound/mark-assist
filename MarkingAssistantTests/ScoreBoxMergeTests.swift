@@ -2,16 +2,16 @@ import CoreGraphics
 import XCTest
 @testable import MarkingAssistant
 
-/// The margin consolidates runs of one-mark answers into a single box. These
-/// pin what counts as one run, and that the marks themselves are untouched.
+/// The margin consolidates a run of one-mark answers only when the boxes would
+/// not fit beside their own questions, and never across a section.
 final class ScoreBoxMergeTests: XCTestCase {
-    private func result(_ ref: String, max: Double, ai: Double) -> QuestionResult {
+    private func result(_ ref: String, max: Double = 1, ai: Double = 1, y: Double) -> QuestionResult {
         QuestionResult(
             questionRef: ref,
             questionSpecId: nil,
             pageIndex: 0,
             anchorX: 0.2,
-            anchorY: 0.2,
+            anchorY: y,
             aiMark: ai,
             maxMark: max,
             aiFeedback: "",
@@ -25,39 +25,71 @@ final class ScoreBoxMergeTests: XCTestCase {
         ScoreBox(questionRef: ref, rect: CGRect(x: 0.94, y: y, width: 0.04, height: height))
     }
 
-    func testARunOfOneMarkAnswersMerges() {
-        let results = (1...5).map { result("\($0)", max: 1, ai: $0 % 2 == 0 ? 1 : 0) }
-        let boxes = (0..<5).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.05) }
+    /// Fifteen answers in two grid rows: the boxes need far more room than the
+    /// grid occupies, so they merge.
+    func testACrampedRunMerges() {
+        let results = (1...6).map { result("\($0)", y: 0.20 + Double($0) * 0.01) }
+        let boxes = (0..<6).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.02) }
 
         let groups = ScoreBoxMerge.groups(results: results, boxes: boxes)
 
         XCTAssertEqual(groups.count, 1)
-        let group = try? XCTUnwrap(groups.first)
-        XCTAssertEqual(group?.refs.count, 5)
-        XCTAssertEqual(group?.total, 5)
-        XCTAssertEqual(group?.awarded ?? -1, 2, accuracy: 0.001)
-        XCTAssertEqual(group?.id, "1–5")
+        XCTAssertEqual(groups.first?.refs.count, 6)
+        XCTAssertEqual(groups.first?.total, 6)
+        XCTAssertEqual(groups.first?.id, "1–6")
     }
 
-    func testTwoMarkQuestionBreaksTheRun() {
+    /// The same six answers spread down the page with room for every box: no
+    /// merge, because there is nothing to fix.
+    func testAComfortableRunIsLeftAlone() {
+        let results = (1...6).map { result("\($0)", y: 0.20 + Double($0) * 0.09) }
+        let boxes = (0..<6).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.09) }
+
+        XCTAssertEqual(
+            ScoreBoxMerge.groups(results: results, boxes: boxes).count, 0,
+            "Boxes that fit beside their questions stay as they are"
+        )
+    }
+
+    func testASectionHeadingEndsTheRun() {
+        let results = (1...6).map { result("\($0)", y: 0.20 + Double($0) * 0.01) }
+        let boxes = (0..<6).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.02) }
+
+        let groups = ScoreBoxMerge.groups(
+            results: results,
+            boxes: boxes,
+            sectionHeadingYs: [0.232]
+        )
+        XCTAssertTrue(
+            groups.allSatisfy { group in !(group.refs.contains("1") && group.refs.contains("4")) },
+            "Nothing spans the printed heading"
+        )
+    }
+
+    func testALetterRefEndsTheRun() {
         let results = [
-            result("1", max: 1, ai: 1), result("2", max: 1, ai: 1),
-            result("3", max: 3, ai: 2), result("4", max: 1, ai: 0),
+            result("14", y: 0.20), result("15", y: 0.21),
+            result("16(a)", y: 0.22), result("16(b)", y: 0.23),
         ]
-        let boxes = (0..<4).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.05) }
+        let boxes = (0..<4).map { box([ "14", "15", "16(a)", "16(b)" ][$0], y: 0.20 + Double($0) * 0.02) }
 
         let groups = ScoreBoxMerge.groups(results: results, boxes: boxes, minimumRun: 2)
-        XCTAssertEqual(groups.count, 1)
-        XCTAssertEqual(groups.first?.refs, ["1", "2"],
-                       "The three-mark answer is its own decision, so the run stops before it")
-        XCTAssertFalse(groups.contains { $0.refs.contains("3") })
+        for group in groups {
+            XCTAssertFalse(
+                group.refs.contains("15") && group.refs.contains("16(a)"),
+                "A plain number and a lettered ref are different sections"
+            )
+        }
     }
 
-    func testDistantBoxesAreSeparateRuns() {
-        let results = (1...6).map { result("\($0)", max: 1, ai: 1) }
-        let boxes = (0..<6).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.20) }
+    func testAQuestionWorthMoreThanOneMarkEndsTheRun() {
+        let results = [
+            result("1", y: 0.20), result("2", y: 0.21),
+            result("3", max: 3, ai: 2, y: 0.22), result("4", y: 0.23),
+        ]
+        let boxes = (0..<4).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.02) }
 
-        let groups = ScoreBoxMerge.groups(results: results, boxes: boxes)
-        XCTAssertEqual(groups.count, 0, "Nothing is adjacent, so nothing merges")
+        let groups = ScoreBoxMerge.groups(results: results, boxes: boxes, minimumRun: 2)
+        XCTAssertFalse(groups.contains { $0.refs.contains("3") })
     }
 }

@@ -82,7 +82,11 @@ struct PageCompositeView: View {
             // accesses below; the per-box result lookups used to be linear
             // scans of `pageResults`. Same boxes, same first-match semantics.
             let boxes: [ScoreBox] = scoreBoxes(for: visibleResults)
-            let mergedGroups = ScoreBoxMerge.groups(results: visibleResults, boxes: boxes)
+            let mergedGroups = ScoreBoxMerge.groups(
+                results: visibleResults,
+                boxes: boxes,
+                sectionHeadingYs: sectionHeadingYs
+            )
             let mergedRefs = Set(mergedGroups.flatMap(\.refs))
             // Settlement keeps a box for every result, including a filtered
             // one: hiding a mark must not make ink written where its box was
@@ -376,6 +380,14 @@ struct PageCompositeView: View {
     }
 
     // MARK: Canvas layers
+
+    /// Printed section headings on this page ("Section A Multiple Choice").
+    /// A run never merges across one.
+    private var sectionHeadingYs: [Double] {
+        pageBlocks
+            .filter { $0.text.lowercased().hasPrefix("section") }
+            .map(\.y)
+    }
 
     /// Runs of one-mark answers whose margin box is merged into one. Marks
     /// themselves are untouched; only the margin consolidates.
