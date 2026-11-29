@@ -34,6 +34,11 @@ struct PageZoomScroller: UIViewControllerRepresentable {
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
     var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
     var onShowReasoning: (QuestionResult) -> Void = { _ in }
+    /// The paper's display switches, passed in so a change re-hosts the page
+    /// stack: the canvases live inside a hosted UIKit scroll view, where a
+    /// model read alone does not redraw them.
+    var showsComments: Bool = true
+    var showsAnswerAreas: Bool = true
     let onVisiblePage: (Int) -> Void
     let onZoomChange: (Int) -> Void
 
@@ -61,7 +66,9 @@ struct PageZoomScroller: UIViewControllerRepresentable {
                 onDeleteBookmark: onDeleteBookmark,
                 onMoveBookmark: onMoveBookmark,
                 onEditNoteBookmark: onEditNoteBookmark,
-                onShowReasoning: onShowReasoning
+                onShowReasoning: onShowReasoning,
+                showsComments: showsComments,
+                showsAnswerAreas: showsAnswerAreas
             ),
             pageSizes: pages.map { CGSize(width: $0.page.width, height: $0.page.height) },
             pageIndexes: pages.map { $0.page.pageIndex }
@@ -93,6 +100,11 @@ struct PageStackView: View {
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
     var onEditNoteBookmark: (BookmarkRect) -> Void = { _ in }
     var onShowReasoning: (QuestionResult) -> Void = { _ in }
+    /// Display switches, passed down rather than read from the model: the
+    /// canvases live inside a hosted UIKit scroll view, where a model read
+    /// alone does not redraw them.
+    var showsComments: Bool = true
+    var showsAnswerAreas: Bool = true
 
     var body: some View {
         VStack(spacing: 18) {
@@ -108,6 +120,8 @@ struct PageStackView: View {
                     onStateChange: onStateChange,
                     onInkChanged: onInkChanged,
                     onShowReasoning: onShowReasoning,
+                    showsComments: showsComments,
+                    showsAnswerAreas: showsAnswerAreas,
                     onCreateBookmark: onCreateBookmark,
                     onDeleteBookmark: onDeleteBookmark,
                     onMoveBookmark: onMoveBookmark,

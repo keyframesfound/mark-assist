@@ -183,7 +183,7 @@ enum MarkLabelLayout {
                 NSLog("NOTE-SEEN %@ hasText=%d", box.questionRef, texts[box.questionRef] == nil ? 0 : 1)
             }
             guard let raw = texts[box.questionRef] else { continue }
-            let text = shortened(raw, maxWords: 14, maxCharacters: 84)
+            let text = shortened(raw)
             if ProcessInfo.processInfo.arguments.contains("-noteDiagnostics") {
                 NSLog("NOTE-TEXT %@ raw=%d short=%d :: %@", box.questionRef, raw.count, text.count, text)
             }
@@ -266,7 +266,7 @@ enum MarkLabelLayout {
             // that stops at "eye strain with…" is a comment the teacher has to
             // go to the sidebar to finish. The row takes the page's width and
             // the type gives way first, down to a floor that is still legible.
-            let text = shortened(raw, maxWords: 14, maxCharacters: 84)
+            let text = shortened(raw)
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -457,7 +457,12 @@ enum MarkLabelLayout {
         let lineHeight = font * 1.02 / max(aspect, 0.2)
         let estimated = CGFloat(text.count) * perCharacter + padding
         let width = min(max(estimated, 0.10), widestNoteWidth(content: content))
-        return CGSize(width: width, height: lineHeight + 0.004)
+        // One row where the words fit; two when they do not, so the sentence
+        // is never cut. Three would make it a paragraph — that belongs in the
+        // sidebar.
+        let perLine = max(Int(((width - padding) / perCharacter).rounded(.down)), 8)
+        let lines = min(max(Int((Double(text.count) / Double(perLine)).rounded(.up)), 1), 2)
+        return CGSize(width: width, height: lineHeight * CGFloat(lines) + 0.004)
     }
 
     /// The slots a note may try, in the order the prototype found them useful:

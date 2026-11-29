@@ -88,10 +88,11 @@ final class AnswerRegionVerdictTests: XCTestCase {
     /// stored flags stay on the model — an existing store still carries them —
     /// and must decode as "shown", so a paper opened after the update cannot
     /// arrive with its regions hidden and no control to bring them back.
-    func testTheRetiredDisplaySwitchesDefaultToShown() {
+    func testTheDisplaySwitchesDefaultToShown() {
         let assignment = Assignment(title: "Test", maxTotal: 10)
 
-        XCTAssertTrue(assignment.showsMarkLabels)
+        XCTAssertTrue(assignment.showsMarkLabels, "Comments are on until a teacher hides them")
+        XCTAssertTrue(assignment.showsAnswerAreas, "Answer areas are on too, and toggle apart")
         XCTAssertTrue(assignment.showsLostMarkRegions)
         XCTAssertTrue(assignment.showsFullMarkRegions)
     }

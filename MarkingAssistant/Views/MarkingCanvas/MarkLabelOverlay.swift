@@ -73,9 +73,9 @@ struct MarkLabelOverlay: View {
                     // words just enough to read them, without turning the note
                     // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.tail)
-                        .minimumScaleFactor(0.52)
+                        .minimumScaleFactor(0.70)
                         .allowsTightening(true)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 4)
@@ -83,7 +83,7 @@ struct MarkLabelOverlay: View {
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .fill(.ultraThinMaterial)
-                                .opacity(solidRefs.contains(ref) ? 0.74 : 0.40)
+                                .opacity(solidRefs.contains(ref) ? 0.64 : 0.34)
                         )
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)

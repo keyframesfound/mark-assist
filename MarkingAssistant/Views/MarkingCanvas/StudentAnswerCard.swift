@@ -36,6 +36,8 @@ struct StudentAnswerCard: View {
     /// The marks those rows add up to.
     let totalMax: Double
     let slices: [AnswerSlice]
+    var showsComments: Bool = true
+    var showsAnswerAreas: Bool = true
     /// False until the section's OCR has landed — see `AnswerSlice`.
     var isGeometrySettled: Bool = true
     let flashToken: Int
@@ -74,6 +76,8 @@ struct StudentAnswerCard: View {
                         results: slice.results,
                         regions: slice.regions,
                         pageBlocks: slice.pageBlocks,
+                        showsComments: showsComments,
+                        showsAnswerAreas: showsAnswerAreas,
                         isGeometrySettled: slice.isGeometrySettled,
                         bookmarks: slice.bookmarks,
                         flashMarkID: flashedMarkID,

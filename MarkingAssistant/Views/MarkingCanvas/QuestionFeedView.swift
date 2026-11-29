@@ -344,6 +344,8 @@ struct QuestionFeedView: View {
             refs: section.refs,
             totalMax: section.totalMark,
             slices: slices,
+            showsComments: assignment.showsMarkLabels,
+            showsAnswerAreas: assignment.showsAnswerAreas,
             isGeometrySettled: geometrySettled,
             flashToken: isFlashed ? flashToken : 0,
             flashedMarkID: isFlashed ? flashedMarkID : nil,

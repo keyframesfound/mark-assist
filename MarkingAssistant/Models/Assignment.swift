@@ -153,11 +153,15 @@ final class Assignment {
     /// Starred in the library (Goodnotes favourites).
     var isFavorite: Bool = false
 
-    /// Retired in 1.2: the rail no longer offers a notes switch, so the AI's
-    /// notes are always drawn. Kept as a stored property because existing
-    /// stores carry it, and dropping a field from the model would force a
-    /// migration for no gain.
+    /// Whether the AI's comment is drawn beside each answer on the paper.
+    /// Persisted per assignment, so a teacher who marks without comments does
+    /// not have them back on the next paper.
     var showsMarkLabels: Bool = true
+
+    /// Whether the answer areas are outlined. Separate from the comments on
+    /// purpose: a teacher checking the marks themselves hides the comments and
+    /// keeps the boxes, or the other way round.
+    var showsAnswerAreas: Bool = true
 
     /// Retired in 1.2 with the Lost/Full filter. Both verdicts always draw.
     var showsLostMarkRegions: Bool = true

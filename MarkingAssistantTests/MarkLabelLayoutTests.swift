@@ -381,9 +381,10 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 3, regionHeight: nil))
     }
 
-    /// A note is one row. A long sentence is kept and the row runs wider —
-    /// what the teacher must never get is a paragraph sitting on the paper.
-    func testALongNoteIsOneRowWideRatherThanTall() throws {
+    /// A long note keeps its whole sentence: the row runs wider first, and
+    /// takes a second row rather than cutting a word. A third row is never
+    /// used — that would be a paragraph on the paper.
+    func testALongNoteTakesOneExtraRowRatherThanCuttingWords() throws {
         let map = try inkMap(blocks: [])
         let box = ScoreBox(questionRef: "16(a)", rect: CGRect(x: 0.1, y: 0.40, width: 0.55, height: 0.06))
         let short = MarkLabelLayout.placements(
@@ -410,9 +411,9 @@ final class MarkLabelLayoutTests: XCTestCase {
 
         let shortNote = try XCTUnwrap(short)
         let longNote = try XCTUnwrap(long)
-        XCTAssertEqual(
-            longNote.frame.height, shortNote.frame.height, accuracy: 0.0001,
-            "A long note must not grow taller — it runs wider instead"
+        XCTAssertLessThanOrEqual(
+            longNote.frame.height, shortNote.frame.height * 2 + 0.0001,
+            "A long note may take one extra row, never more"
         )
         XCTAssertGreaterThan(longNote.frame.width, shortNote.frame.width)
         XCTAssertLessThanOrEqual(longNote.frame.width, 0.92 + 0.0001, "…but no wider than the note's column")

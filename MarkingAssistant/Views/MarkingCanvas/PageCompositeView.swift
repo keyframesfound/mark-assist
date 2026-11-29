@@ -63,6 +63,11 @@ struct PageCompositeView: View {
     var onInkChanged: (Submission) -> Void = { _ in }
     /// A score box was tapped — open this mark's reasoning in the sidebar.
     var onShowReasoning: (QuestionResult) -> Void = { _ in }
+    /// The paper's display switches. Passed in, not read from the model: this
+    /// view is hosted by a UIKit scroll view, so a change here is what makes
+    /// the overlay redraw.
+    var showsComments: Bool = true
+    var showsAnswerAreas: Bool = true
     let onCreateBookmark: (Submission, Int, CGRect) -> Void
     let onDeleteBookmark: (BookmarkRect) -> Void
     var onMoveBookmark: (BookmarkRect) -> Void = { _ in }
@@ -418,7 +423,7 @@ struct PageCompositeView: View {
     @ViewBuilder
     private func regionLayer(width: CGFloat, height: CGFloat, boxes: [ScoreBox]) -> some View {
         let marginLeft = boxes.map { $0.rect.minX }.min() ?? 0.94
-        let marks = regionMarks(marginLeft: marginLeft)
+        let marks = showsAnswerAreas ? regionMarks(marginLeft: marginLeft) : []
         if !marks.isEmpty {
             AnswerRegionOverlay(
                 marks: marks,
@@ -439,7 +444,7 @@ struct PageCompositeView: View {
         // or the page edge.
         if !labels.isEmpty {
             MarkLabelOverlay(
-                labels: labels,
+                labels: showsComments ? labels : [:],
                 pageWidth: width,
                 pageHeight: height,
                 titles: noteTitles,

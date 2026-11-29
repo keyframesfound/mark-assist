@@ -669,11 +669,16 @@ struct MarkingWorkspaceView: View {
                         noteBookmark = bookmark
                     },
                     onShowReasoning: presentReasoning,
+                    showsComments: assignment.showsMarkLabels,
+                    showsAnswerAreas: assignment.showsAnswerAreas,
                     onVisiblePage: { viewport.visiblePage = $0 },
                     onZoomChange: { viewport.zoomPercent = $0 }
                 )
                 .ignoresSafeArea(edges: .bottom)
-                .id(current.id.uuidString)
+                // The page canvases live inside a hosted UIKit scroll view,
+                // so a display switch has to re-host the stack: changing the
+                // identity is what makes the overlays redraw.
+                .id("\(current.id.uuidString)|\(assignment.showsMarkLabels)|\(assignment.showsAnswerAreas)")
                 .transition(
                     reduceMotion ? .opacity :
                         .asymmetric(
@@ -697,6 +702,10 @@ struct MarkingWorkspaceView: View {
                 pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
                 feedIndex: feedIndex,
                 feedZoom: $feedZoom,
+                showsComments: assignment.showsMarkLabels,
+                onToggleComments: toggleComments,
+                showsAnswerAreas: assignment.showsAnswerAreas,
+                onToggleAnswerAreas: toggleAnswerAreas,
                 availableWidth: available,
                 onGotoPage: { index in
                     if feedsQuestions {
@@ -709,6 +718,18 @@ struct MarkingWorkspaceView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 6)
+    }
+
+    /// The paper-level display switches. Persisted immediately, so they belong
+    /// to this assignment rather than this session.
+    private func toggleComments() {
+        assignment.showsMarkLabels.toggle()
+        try? modelContext.save()
+    }
+
+    private func toggleAnswerAreas() {
+        assignment.showsAnswerAreas.toggle()
+        try? modelContext.save()
     }
 
     // MARK: Bookmarks
@@ -1022,6 +1043,10 @@ private struct WorkspaceRail: View {
     /// pager while the question feed is on screen.
     let feedIndex: Int
     @Binding var feedZoom: CGFloat
+    let showsComments: Bool
+    let onToggleComments: () -> Void
+    let showsAnswerAreas: Bool
+    let onToggleAnswerAreas: () -> Void
     let availableWidth: CGFloat
     let onGotoPage: (Int) -> Void
 
@@ -1034,6 +1059,10 @@ private struct WorkspaceRail: View {
             // Highlights work in both modes now: in the feed, a highlight is
             // drawn on the student's page under the crop it was drawn in.
             bookmarksEnabled: true,
+            showsComments: showsComments,
+            onToggleComments: onToggleComments,
+            showsAnswerAreas: showsAnswerAreas,
+            onToggleAnswerAreas: onToggleAnswerAreas,
             showsNavigation: true,
             // The rail may only use the width the drawer leaves it.
             availableWidth: availableWidth

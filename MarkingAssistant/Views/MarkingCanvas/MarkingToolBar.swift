@@ -26,6 +26,12 @@ struct MarkingToolBar: View {
     /// marking modes — in the feed, the crop names the page.
     var bookmarksEnabled: Bool = true
     /// Whether the AI's note is drawn beside each score box.
+    /// What the paper draws over itself. Two independent switches: the
+    /// comments can go while the boxes stay, and the other way round.
+    var showsComments: Bool = true
+    var onToggleComments: () -> Void = {}
+    var showsAnswerAreas: Bool = true
+    var onToggleAnswerAreas: () -> Void = {}
     /// Legacy switch for a strip without navigation. Both marking surfaces
     /// now share the full rail (pager, ink tools).
     var showsNavigation: Bool = true
@@ -126,6 +132,11 @@ struct MarkingToolBar: View {
                 }
             }
 
+            panel {
+                commentsCell
+                areasCell
+            }
+
             if showsNavigation, pageCount > 1 {
                 panel { pager }
             }
@@ -160,6 +171,10 @@ struct MarkingToolBar: View {
                     }
                 }
 
+                panel {
+                    commentsCell
+                    areasCell
+                }
             }
 
             HStack(spacing: 8) {
@@ -429,6 +444,47 @@ struct MarkingToolBar: View {
         }
         .accessibilityLabel(selected ? "Bookmark tool, selected" : "Bookmark tool")
         .accessibilityIdentifier("bookmarkTool")
+    }
+
+    /// Show/hide the AI's comment beside each answer.
+    private var commentsCell: some View {
+        cell(
+            title: "Notes",
+            selected: showsComments,
+            tint: MAColor.primary,
+            action: onToggleComments
+        ) {
+            Image(systemName: showsComments ? "text.bubble.fill" : "text.bubble")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(
+                    showsComments
+                        ? selectionForeground(MAColor.primary)
+                        : MAColor.onSurfaceVariant
+                )
+        }
+        .accessibilityLabel(showsComments ? "AI comments, shown" : "AI comments, hidden")
+        .accessibilityIdentifier("commentsToggle")
+    }
+
+    /// Show/hide the green and red answer areas. Independent of the comments:
+    /// a teacher checking the marks themselves hides one and keeps the other.
+    private var areasCell: some View {
+        cell(
+            title: "Areas",
+            selected: showsAnswerAreas,
+            tint: MAColor.primary,
+            action: onToggleAnswerAreas
+        ) {
+            Image(systemName: showsAnswerAreas ? "rectangle.inset.filled" : "rectangle.dashed")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(
+                    showsAnswerAreas
+                        ? selectionForeground(MAColor.primary)
+                        : MAColor.onSurfaceVariant
+                )
+        }
+        .accessibilityLabel(showsAnswerAreas ? "Answer areas, shown" : "Answer areas, hidden")
+        .accessibilityIdentifier("areasToggle")
     }
 
     // MARK: Pager

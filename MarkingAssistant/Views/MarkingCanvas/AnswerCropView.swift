@@ -20,6 +20,9 @@ struct AnswerCropView: View {
     var regions: [String: QuestionRegion] = [:]
     /// This page's OCR lines — they decide which margin is clear.
     let pageBlocks: [OCRTextBlock]
+    /// The paper's display switches, passed down from the feed.
+    var showsComments: Bool = true
+    var showsAnswerAreas: Bool = true
     /// False until the section's OCR has landed. The box geometry is derived
     /// from `pageBlocks`, so a field mounted before then would move out from
     /// under the Pencil mid-stroke.
@@ -344,7 +347,9 @@ struct AnswerCropView: View {
             // the mark it earned — the feed's half of the review canvas. The
             // band's offset puts it on the same page coordinates the score
             // boxes use.
-            let marks = regionMarks(marginLeft: scoreBoxes.map { $0.rect.minX }.min() ?? 0.94)
+            let marks = showsAnswerAreas
+                ? regionMarks(marginLeft: scoreBoxes.map { $0.rect.minX }.min() ?? 0.94)
+                : []
             if !marks.isEmpty {
                 AnswerRegionOverlay(
                     marks: marks,
@@ -359,7 +364,7 @@ struct AnswerCropView: View {
             // coordinates the score boxes use.
             if !labels.isEmpty {
                 MarkLabelOverlay(
-                    labels: labels,
+                    labels: showsComments ? labels : [:],
                     pageWidth: width,
                     pageHeight: pageHeight,
                     pageOffsetY: -CGFloat(band.top) * pageHeight,
