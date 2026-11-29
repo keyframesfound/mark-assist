@@ -260,7 +260,11 @@ enum MarkLabelLayout {
             // that stops at "eye strain with…" is a comment the teacher has to
             // go to the sidebar to finish. The row takes the page's width and
             // the type gives way first, down to a floor that is still legible.
-            let text = shortened(raw).trimmingCharacters(in: .whitespaces)
+            let text = shortened(
+                firstClause(of: shortened(raw)),
+                maxWords: 12,
+                maxCharacters: 64
+            )
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -345,6 +349,27 @@ enum MarkLabelLayout {
             }
         }
         return best?.frame
+    }
+
+    /// The sentence up to its first comma, when that clause can stand alone.
+    ///
+    /// A model asked for one sentence tends to hand back a list: "eye strain
+    /// with X and Y, and wrist pain with Z". The clause before the comma is the
+    /// headline; the rest belongs in the sidebar, and keeping only the headline
+    /// is what lets the note stay short without an ellipsis in the middle of a
+    /// thought.
+    static func firstClause(of sentence: String) -> String {
+        let comma = sentence.firstIndex(of: ",")
+        let head: String
+        if let comma {
+            head = String(sentence[sentence.startIndex..<comma])
+        } else {
+            return sentence
+        }
+        let words = head.split(separator: " ").count
+        // Too short to stand alone ("Correct method") would lose the reason;
+        // let the caller's word cap handle it instead.
+        return words >= 5 ? head.trimmingCharacters(in: .whitespaces) : sentence
     }
 
     /// Whether a question earns a note at all.

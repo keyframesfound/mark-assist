@@ -59,8 +59,8 @@ enum AIMarkingPrompts {
         where the student's answer for that question appears. anchor_x/anchor_y: normalized \
         top-left-origin coordinates pointing at the student's handwritten answer for that \
         question — never on the printed question text; if the student wrote nothing, anchor \
-        just below the question's answer space. "feedback": ONE sentence, at most about \
-        twenty words, that justifies the mark you awarded. When awarded_mark equals \
+        just below the question's answer space. "feedback": ONE sentence of at most \
+        twelve words, that justifies the mark you awarded. When awarded_mark equals \
         max_mark, name what the answer did that earned every mark — the specific points or \
         reasoning the scheme asks for. When it is below max_mark, name the specific thing \
         that is missing or wrong and cost the mark. Never restate the question, never \
