@@ -66,12 +66,19 @@ enum ScoreBoxMerge {
                   let lastResult = byRef[last.questionRef]
             else { return }
 
-            // Does the run fit where its questions are? The questions own the
-            // space between the first and the last of them; the margin needs
-            // slotFactor per box.
-            let span = lastResult.anchorY - firstResult.anchorY + Double(first.rect.height)
-            let needed = Double(run.count) * first.rect.height * Double(slotFactor)
-            guard needed > span else { return }
+            // Do the boxes fit beside their own questions? They only merge when
+            // a neighbour is closer than the box plus the accept bar under it,
+            // because that is the point at which the column would have to start
+            // shoving them down the page. Plenty of papers print their options
+            // far enough apart that every box sits comfortably — those keep
+            // their own boxes.
+            let minimumCentreDistance = Double(first.rect.height) * Double(slotFactor)
+            let anchors = run.compactMap { byRef[$0.questionRef]?.anchorY }.sorted()
+            let crowded = zip(anchors, anchors.dropFirst())
+                .contains { $1 - $0 < minimumCentreDistance }
+            guard crowded else { return }
+            _ = firstResult
+            _ = lastResult
 
             let union = run.reduce(first.rect) { $0.union($1.rect) }
             let awarded = run.reduce(0.0) { total, box in

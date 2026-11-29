@@ -28,6 +28,7 @@ final class ScoreBoxMergeTests: XCTestCase {
     /// Fifteen answers in two grid rows: the boxes need far more room than the
     /// grid occupies, so they merge.
     func testACrampedRunMerges() {
+        // Anchors 1% apart with 4% boxes and a bar under each: they collide.
         let results = (1...6).map { result("\($0)", y: 0.20 + Double($0) * 0.01) }
         let boxes = (0..<6).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.02) }
 
@@ -42,8 +43,9 @@ final class ScoreBoxMergeTests: XCTestCase {
     /// The same six answers spread down the page with room for every box: no
     /// merge, because there is nothing to fix.
     func testAComfortableRunIsLeftAlone() {
-        let results = (1...6).map { result("\($0)", y: 0.20 + Double($0) * 0.09) }
-        let boxes = (0..<6).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.09) }
+        // A wide paper: 10% between answers, room for every box.
+        let results = (1...6).map { result("\($0)", y: 0.20 + Double($0) * 0.10) }
+        let boxes = (0..<6).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.10) }
 
         XCTAssertEqual(
             ScoreBoxMerge.groups(results: results, boxes: boxes).count, 0,

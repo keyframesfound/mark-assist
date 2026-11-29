@@ -427,6 +427,7 @@ struct PageCompositeView: View {
                 )
             MergedScoreBoxGuide(
                 group: group,
+                box: mergedBox,
                 pageWidth: width,
                 pageHeight: height,
                 isActive: active
