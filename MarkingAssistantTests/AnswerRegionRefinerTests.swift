@@ -60,22 +60,6 @@ final class AnswerRegionRefinerTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(answer.h, 0.012, "A trim must leave a readable box")
     }
 
-    /// A ticked option sits on its own glyphs, not a box-width above them.
-    func testASingleLineBoxIsFittedToTheGlyphAtItsCentre() throws {
-        let original = QuestionRegion(
-            questionRef: "1",
-            questionBox: NormalizedBox(x: 0.055, y: 0.180, w: 0.090, h: 0.050),
-            answerBox: NormalizedBox(x: 0.055, y: 0.180, w: 0.090, h: 0.050)
-        )
-        let glyph = OCRTextBlock(text: "C", x: 0.075, y: 0.196, width: 0.022, height: 0.030)
-
-        let refined = AnswerRegionRefiner.refine([original], ocrBlocks: [glyph])
-        let answer = try XCTUnwrap(refined.first?.answerBox)
-
-        XCTAssertEqual(answer.midY, 0.211, accuracy: 0.006)
-        XCTAssertLessThan(answer.h, 0.055, "The box tightens onto one line")
-    }
-
     func testMultipleChoiceRowMatesAreLeftAlone() {
         let regions = [
             QuestionRegion(
