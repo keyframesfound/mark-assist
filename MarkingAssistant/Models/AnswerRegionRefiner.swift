@@ -75,6 +75,17 @@ enum AnswerRegionRefiner {
                 }
             }
 
+            // A one-line answer — a ticked option, "True", a single value —
+            // should sit on the marks it is about. Detection places these a
+            // little high and left often enough to be visible on the grid, so
+            // the box is re-fitted to the OCR block at its centre: OCR reads
+            // the handwritten letter as text, and that text sits exactly where
+            // the writing does.
+            if answer.h <= singleLineHeight,
+               let snapped = snapToSingleLine(answer, blocks: ocrBlocks) {
+                answer = snapped
+            }
+
             refined.append(
                 QuestionRegion(
                     questionRef: region.questionRef,
@@ -84,6 +95,51 @@ enum AnswerRegionRefiner {
             )
         }
         return refined
+    }
+
+    /// At or below this the answer is one line — an option, a word, a number.
+    private static let singleLineHeight = 0.062
+    /// Breathing room around the recognised glyphs.
+    private static let glyphPadding = 0.009
+
+    /// Re-fits a one-line box onto the recognised text at its centre.
+    ///
+    /// Only blocks that look like a word or a letter are candidates, and the
+    /// result has to stay small: this is a nudge onto the writing, not a licence
+    /// for the box to swallow the cell around it.
+    private static func snapToSingleLine(
+        _ box: NormalizedBox,
+        blocks: [OCRTextBlock]
+    ) -> NormalizedBox? {
+        guard !blocks.isEmpty else { return nil }
+        let rect = box.cgRect
+        let centre = CGPoint(x: rect.midX, y: rect.midY)
+        // The smallest recognised block that actually contains the box's centre
+        // — that is the ticked letter, not the heading above it or a whole
+        // row of options.
+        let candidates = blocks.compactMap { block -> (CGRect, CGFloat)? in
+            guard block.height > 0, block.width > 0,
+                  block.height <= singleLineHeight,
+                  block.width <= 0.12
+            else { return nil }
+            let blockRect = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
+            guard blockRect.contains(centre) else { return nil }
+            return (blockRect, blockRect.width * blockRect.height)
+        }
+        guard let best = candidates.min(by: { $0.1 < $1.1 }) else { return nil }
+        let fitted = best.0.insetBy(dx: -glyphPadding, dy: -glyphPadding)
+        // A nudge onto the writing, never a redraw: the fitted box may grow a
+        // hair past the detected one, not past the cell it sits in.
+        guard fitted.width <= box.w + 0.03,
+              fitted.height <= box.h + 0.02,
+              fitted.height <= singleLineHeight + 0.02
+        else { return nil }
+        return NormalizedBox(
+            x: fitted.minX,
+            y: fitted.minY,
+            w: fitted.width,
+            h: fitted.height
+        )
     }
 
     /// The lowest line in the run of writing that starts at this answer.
