@@ -380,10 +380,9 @@ enum MarkLabelLayout {
             else { continue }
             guard !obstacles.contains(where: { $0.intersects(frame) }) else { continue }
             guard !accepted.contains(where: { $0.intersects(frame) }) else { continue }
-            // The last resort covers whatever is there — print, and at worst
-            // the tail of the writing — because a question with no comment at
-            // all is worse than a comment over the question line. The pane
-            // draws solid here so both stay legible.
+            // The last resort is the exception to "never over writing": on a
+            // page with no blank paper at all, a comment over the answer's own
+            // last line — drawn solid — beats a question that says nothing.
             return frame
         }
         return nil

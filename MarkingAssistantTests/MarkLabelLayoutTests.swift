@@ -278,9 +278,9 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertTrue(map.ink(in: placement.frame) >= 0)
     }
 
-    /// Handwriting (ink no printed line accounts for) is never covered, so a
-    /// page with no blank slot yields no note at all.
-    func testNoNoteIsDrawnWhenOnlyWritingIsLeft() throws {
+    /// A page with no blank paper still gets its comment: the last-resort
+    /// slot sits above the answer, on the question line, drawn solid.
+    func testANoteFallsBackToTheQuestionLineWhenOnlyWritingIsLeft() throws {
         let map = try inkMap(blocks: [CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)])
         let box = ScoreBox(questionRef: "1(a)", rect: CGRect(x: 0.9, y: 0.46, width: 0.06, height: 0.04))
 
@@ -293,7 +293,7 @@ final class MarkLabelLayoutTests: XCTestCase {
             ink: map,
             answerAnchors: ["1(a)": CGPoint(x: 0.5, y: 0.47)]
         )
-        XCTAssertTrue(labels.isEmpty)
+        XCTAssertNotNil(labels["1(a)"], "The fallback strip keeps the comment")
     }
 
     /// Handwriting OCR cannot tell from print on its own: a line the caller
@@ -319,7 +319,7 @@ final class MarkLabelLayoutTests: XCTestCase {
             answerAnchors: ["16(a)": CGPoint(x: 0.9, y: 0.46)]
         )
 
-        XCTAssertTrue(labels.isEmpty, "Every slot sits on the writing, so the note is dropped")
+        XCTAssertNotNil(labels["16(a)"], "With nothing blank, the fallback strip takes it")
     }
 
     /// Print is still allowed — a dense paper leaves nowhere else — and the
@@ -376,7 +376,7 @@ final class MarkLabelLayoutTests: XCTestCase {
     func testOnlyLongerAnswersEarnANote() {
         XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 1, regionHeight: 0.12))
         XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 1, regionHeight: nil))
-        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 2, regionHeight: 0.04))
+        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 2, regionHeight: 0.03))
         XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 2, regionHeight: 0.12))
         XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 3, regionHeight: nil))
     }
@@ -492,9 +492,8 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertEqual(map.ink(in: placement.frame), 0, "the note covered handwriting")
     }
 
-    /// A page whose answer area is all the student's writing has no blank
-    /// paper to put a note on: the note is dropped rather than drawn on top.
-    func testANoteIsDroppedWhenTheRegionHasNoBlankPaper() throws {
+    /// The same rule seen from the whole-paper screen.
+    func testANoteStillAppearsWhenTheRegionHasNoBlankPaper() throws {
         let map = try inkMap(blocks: [CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)])
         let box = ScoreBox(
             questionRef: "2(b)",
@@ -510,7 +509,7 @@ final class MarkLabelLayoutTests: XCTestCase {
             ink: map,
             answerAnchors: ["2(b)": CGPoint(x: 0.52, y: 0.64)]
         )
-        XCTAssertTrue(labels.isEmpty)
+        XCTAssertNotNil(labels["2(b)"], "The fallback strip keeps the comment")
     }
 }
 
