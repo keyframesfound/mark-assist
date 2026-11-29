@@ -18,6 +18,9 @@ struct ScoreBoxGroup: Identifiable, Equatable {
     /// The height of one member box — what the merged box is drawn at, so it
     /// keeps the same footprint as any other mark in the margin.
     let unitHeight: CGFloat
+    /// Where the first question of the run sits on the page, so the box lines
+    /// up with the question itself rather than with the top of the margin.
+    let anchorY: Double
     let awarded: Double
     let total: Double
 }
@@ -66,12 +69,15 @@ enum ScoreBoxMerge {
                     ? result.finalMark
                     : result.aiMark)
             }
+            let anchor = oneMark.first { $0.questionRef == first.questionRef }?.anchorY
+                ?? union.midY
             groups.append(
                 ScoreBoxGroup(
                     id: "\(QuestionRef.display(first.questionRef))–\(QuestionRef.display(last.questionRef))",
                     refs: run.map(\.questionRef),
                     rect: union,
                     unitHeight: first.rect.height,
+                    anchorY: anchor,
                     awarded: awarded,
                     total: Double(run.count)
                 )

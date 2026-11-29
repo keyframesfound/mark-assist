@@ -13,11 +13,14 @@ struct MergedScoreBoxGuide: View {
     /// — beside the first question of the group, never over the question that
     /// follows it.
     private var frame: CGRect {
-        CGRect(
+        let height = group.unitHeight * pageHeight
+        return CGRect(
             x: group.rect.minX * pageWidth,
-            y: group.rect.minY * pageHeight,
+            // Level with the question the run starts at, not with the topmost
+            // free slot in the margin.
+            y: group.anchorY * pageHeight - height / 2,
             width: group.rect.width * pageWidth,
-            height: group.unitHeight * pageHeight
+            height: height
         )
     }
 
