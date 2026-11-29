@@ -63,7 +63,11 @@ enum AnswerRegionRefiner {
             }
 
             if let run = inkRunBottom(below: answer, floor: floor, blocks: ocrBlocks) {
-                let target = min(run + inkPadding, floor)
+                // The writing wins. A student who writes into the margin beside
+                // the next question still wrote the answer there, and a box that
+                // stops at that question's top leaves the last line outside —
+                // which is exactly the complaint this fixes.
+                let target = run > floor ? run + inkPadding : min(run + inkPadding, floor)
                 if target > answer.maxY {
                     answer.h = target - answer.y
                 } else if answer.maxY - target > overshoot {

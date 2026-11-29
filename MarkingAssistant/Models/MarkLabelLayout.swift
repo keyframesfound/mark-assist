@@ -179,8 +179,14 @@ enum MarkLabelLayout {
         var result: [String: Placement] = [:]
 
         for box in ordered {
+            if ProcessInfo.processInfo.arguments.contains("-noteDiagnostics") {
+                NSLog("NOTE-SEEN %@ hasText=%d", box.questionRef, texts[box.questionRef] == nil ? 0 : 1)
+            }
             guard let raw = texts[box.questionRef] else { continue }
-            let text = shortened(raw)
+            let text = shortened(raw, maxWords: 14, maxCharacters: 84)
+            if ProcessInfo.processInfo.arguments.contains("-noteDiagnostics") {
+                NSLog("NOTE-TEXT %@ raw=%d short=%d :: %@", box.questionRef, raw.count, text.count, text)
+            }
             guard !text.isEmpty else { continue }
 
             let size = labelSize(for: text, pageAspect: aspect, maxWidth: maxWidth)
@@ -264,6 +270,10 @@ enum MarkLabelLayout {
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
+            if ProcessInfo.processInfo.arguments.contains("-noteDiagnostics") {
+                NSLog("NOTE-DIAG \(box.questionRef) text=%d words=%d size=%.3fx%.3f",
+                      text.count, text.split(separator: " ").count, size.width, size.height)
+            }
             guard let frame = bestFrame(
                 box: box.rect,
                 anchor: anchor,
@@ -275,8 +285,17 @@ enum MarkLabelLayout {
                 band: band,
                 accepted: accepted,
                 obstacles: obstacles
-            ) else { continue }
+            ) else {
+                if ProcessInfo.processInfo.arguments.contains("-noteDiagnostics") {
+                    NSLog("NOTE-DROPPED \(box.questionRef) no frame")
+                }
+                continue
+            }
 
+            if ProcessInfo.processInfo.arguments.contains("-noteDiagnostics") {
+                NSLog("NOTE-PLACED \(box.questionRef) y=%.3f h=%.3f w=%.3f",
+                      frame.minY, frame.height, frame.width)
+            }
             accepted.append(frame.insetBy(dx: -0.003, dy: -0.003))
             result[box.questionRef] = Placement(frame: frame, text: text)
         }
@@ -361,14 +380,10 @@ enum MarkLabelLayout {
             else { continue }
             guard !obstacles.contains(where: { $0.intersects(frame) }) else { continue }
             guard !accepted.contains(where: { $0.intersects(frame) }) else { continue }
-            // The fallback may cover print, never the student's writing.
-            let inked = ink.ink(in: frame)
-            let onPrinted = printed.reduce(0) { total, rect in
-                let overlap = frame.intersection(rect)
-                guard !overlap.isNull, !overlap.isEmpty else { return total }
-                return total + ink.ink(in: overlap)
-            }
-            guard inked - min(onPrinted, inked) <= Self.freeInkTolerance else { continue }
+            // The last resort covers whatever is there — print, and at worst
+            // the tail of the writing — because a question with no comment at
+            // all is worse than a comment over the question line. The pane
+            // draws solid here so both stay legible.
             return frame
         }
         return nil
@@ -383,11 +398,14 @@ enum MarkLabelLayout {
     /// and worse, it is what a first-comma trim would keep.
     static func noteHeadline(_ sentence: String, lost: Bool) -> String {
         let text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
         guard lost else {
             // Full marks: the first clause is the headline of what earned it.
             if let comma = text.firstIndex(of: ",") {
                 let head = String(text[text.startIndex..<comma])
-                if head.split(separator: " ").count >= 5 { return head }
+                if head.split(separator: " ").count >= 5 {
+                    return head.trimmingCharacters(in: .whitespaces)
+                }
             }
             return text
         }
@@ -396,7 +414,9 @@ enum MarkLabelLayout {
             if let range = text.range(of: marker, options: .caseInsensitive) {
                 let tail = text[range.upperBound...].trimmingCharacters(in: .whitespaces)
                 if tail.split(separator: " ").count >= 3 {
-                    return tail.prefix(1).uppercased() + tail.dropFirst()
+                    let headlined = tail.prefix(1).uppercased() + tail.dropFirst()
+                    // A marker that leaves nothing behind keeps the sentence.
+                    return headlined.trimmingCharacters(in: .whitespaces).isEmpty ? text : headlined
                 }
             }
         }
@@ -412,7 +432,7 @@ enum MarkLabelLayout {
     /// that the mark does not.
     static func wantsNote(maxMark: Double, regionHeight: Double?) -> Bool {
         guard maxMark > 1 else { return false }
-        if let regionHeight, regionHeight <= 0.055 { return false }
+        if let regionHeight, regionHeight <= 0.035 { return false }
         return true
     }
 
