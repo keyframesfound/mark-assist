@@ -9,14 +9,16 @@ struct MergedScoreBoxGuide: View {
     let pageHeight: CGFloat
     var isActive: Bool = false
 
-    /// One box the size of any other mark, at the top of the run it stands
-    /// for — not a column down the margin.
+    /// One box the size of any other mark, centred on the run it stands for —
+    /// so it reads as belonging to that part of the paper rather than to the
+    /// first option in it.
     private var frame: CGRect {
-        CGRect(
+        let height = group.unitHeight * pageHeight
+        return CGRect(
             x: group.rect.minX * pageWidth,
-            y: group.rect.minY * pageHeight,
+            y: group.rect.midY * pageHeight - height / 2,
             width: group.rect.width * pageWidth,
-            height: group.unitHeight * pageHeight
+            height: height
         )
     }
 

@@ -122,7 +122,7 @@ struct PageCompositeView: View {
                 // number, tick and tap target must stay on top of it.
                 regionLayer(width: width, height: height, boxes: boxes)
 
-                mergedGuideLayer(groups: mergedGroups, width: width, height: height)
+                mergedGuideLayer(groups: mergedGroups, boxes: boxes, width: width, height: height)
 
                 // The score boxes sit on the paper, under the ink: they read
                 // as part of the sheet, and a score written over one is still
@@ -382,16 +382,52 @@ struct PageCompositeView: View {
     @ViewBuilder
     private func mergedGuideLayer(
         groups: [ScoreBoxGroup],
+        boxes: [ScoreBox],
         width: CGFloat,
         height: CGFloat
     ) -> some View {
+        let active = !controller.isPanMode && !controller.isBookmarkToolActive
         ForEach(groups) { group in
+            // A merged group behaves like any other mark: the box shows the
+            // total, the ✔ below it accepts the AI's marks for every question
+            // in the run at once.
+            let mergedBox = ScoreBox(
+                questionRef: group.id,
+                rect: CGRect(
+                    x: group.rect.minX,
+                    y: group.rect.midY - group.unitHeight / 2,
+                    width: group.rect.width,
+                    height: group.unitHeight
+                )
+            )
             MergedScoreBoxGuide(
                 group: group,
                 pageWidth: width,
                 pageHeight: height,
-                isActive: !controller.isPanMode && !controller.isBookmarkToolActive
+                isActive: active
             )
+            if scoreBoxesInteractive {
+                ScoreTickButton(
+                    box: mergedBox,
+                    pageWidth: width,
+                    pageHeight: height,
+                    placement: ScoreTickButton.placement(
+                        for: mergedBox,
+                        among: boxes,
+                        pageWidth: width,
+                        pageHeight: height
+                    ),
+                    onTap: { acceptGroup(group) }
+                )
+            }
+        }
+    }
+
+    /// One tap accepts the AI's mark for every question in a merged run.
+    private func acceptGroup(_ group: ScoreBoxGroup) {
+        for ref in group.refs {
+            guard let result = pageResults.first(where: { $0.questionRef == ref }) else { continue }
+            applyWrittenMark(result.aiMark, to: ref)
         }
     }
 
