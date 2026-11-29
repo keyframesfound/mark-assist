@@ -344,6 +344,33 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertNotNil(labels["16(a)"], "With blank paper gone, print is the last resort")
     }
 
+    /// A lost mark's note is the reason, not praise with the reason attached.
+    func testALostMarkLeadsWithTheGap() {
+        XCTAssertEqual(
+            MarkLabelLayout.noteHeadline(
+                "Benefit and cost limitation given, but no measure suggested to address it.",
+                lost: true
+            ),
+            "No measure suggested to address it."
+        )
+        XCTAssertEqual(
+            MarkLabelLayout.noteHeadline("Freeware and shareware both defined correctly.", lost: true),
+            "Freeware and shareware both defined correctly.",
+            "With no gap marker the sentence is left alone"
+        )
+    }
+
+    /// A full-mark note keeps the headline of what earned it.
+    func testAFullMarkNoteKeepsItsFirstClause() {
+        XCTAssertEqual(
+            MarkLabelLayout.noteHeadline(
+                "Eye strain with anti-glare screen, and wrist pain with breaks.",
+                lost: false
+            ),
+            "Eye strain with anti-glare screen"
+        )
+    }
+
     /// Options and one-line answers do not get a note: a mark's own box says
     /// everything, and a comment there only crowds the grid.
     func testOnlyLongerAnswersEarnANote() {

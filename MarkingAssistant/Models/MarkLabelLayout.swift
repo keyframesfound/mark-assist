@@ -260,11 +260,7 @@ enum MarkLabelLayout {
             // that stops at "eye strain with…" is a comment the teacher has to
             // go to the sidebar to finish. The row takes the page's width and
             // the type gives way first, down to a floor that is still legible.
-            let text = shortened(
-                firstClause(of: shortened(raw)),
-                maxWords: 12,
-                maxCharacters: 64
-            )
+            let text = shortened(raw, maxWords: 14, maxCharacters: 84)
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -351,25 +347,33 @@ enum MarkLabelLayout {
         return best?.frame
     }
 
-    /// The sentence up to its first comma, when that clause can stand alone.
+    /// The part of the model's sentence that answers "why that number?".
     ///
-    /// A model asked for one sentence tends to hand back a list: "eye strain
-    /// with X and Y, and wrist pain with Z". The clause before the comma is the
-    /// headline; the rest belongs in the sidebar, and keeping only the headline
-    /// is what lets the note stay short without an ellipsis in the middle of a
-    /// thought.
-    static func firstClause(of sentence: String) -> String {
-        let comma = sentence.firstIndex(of: ",")
-        let head: String
-        if let comma {
-            head = String(sentence[sentence.startIndex..<comma])
-        } else {
-            return sentence
+    /// A lost mark is explained by what is missing, and models write those
+    /// sentences as an account of the good work first — "benefit and cost
+    /// limitation given, but no measure suggested". The clause after the "but"
+    /// is the reason; the part before it is praise the teacher does not need,
+    /// and worse, it is what a first-comma trim would keep.
+    static func noteHeadline(_ sentence: String, lost: Bool) -> String {
+        let text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard lost else {
+            // Full marks: the first clause is the headline of what earned it.
+            if let comma = text.firstIndex(of: ",") {
+                let head = String(text[text.startIndex..<comma])
+                if head.split(separator: " ").count >= 5 { return head }
+            }
+            return text
         }
-        let words = head.split(separator: " ").count
-        // Too short to stand alone ("Correct method") would lose the reason;
-        // let the caller's word cap handle it instead.
-        return words >= 5 ? head.trimmingCharacters(in: .whitespaces) : sentence
+        // Lost marks: lead with the gap.
+        for marker in [" but ", " however, ", "; however ", " with no ", " but no "] {
+            if let range = text.range(of: marker, options: .caseInsensitive) {
+                let tail = text[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                if tail.split(separator: " ").count >= 3 {
+                    return tail.prefix(1).uppercased() + tail.dropFirst()
+                }
+            }
+        }
+        return text
     }
 
     /// Whether a question earns a note at all.

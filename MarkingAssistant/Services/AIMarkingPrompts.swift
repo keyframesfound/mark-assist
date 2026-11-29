@@ -62,8 +62,10 @@ enum AIMarkingPrompts {
         just below the question's answer space. "feedback": ONE sentence of at most \
         twelve words, that justifies the mark you awarded. When awarded_mark equals \
         max_mark, name what the answer did that earned every mark — the specific points or \
-        reasoning the scheme asks for. When it is below max_mark, name the specific thing \
-        that is missing or wrong and cost the mark. Never restate the question, never \
+        reasoning the scheme asks for. When it is below max_mark, the feedback is ONLY \
+        the gap: say what is missing or wrong that cost the mark, and do not describe what \
+        the student did well — the teacher can see the good work, and praise in front of \
+        the reason buries it. Never restate the question, never \
         repeat the mark ("2 of 2"), never give generic praise, no markdown, no line \
         breaks, no lists. The teacher reads it on the paper beside the answer, so it has to \
         stand alone as the reason for that number. question_ref must be copied from the \

@@ -613,9 +613,13 @@ struct PageCompositeView: View {
             let height: Double? = pageRegions[result.questionRef]?.answerBox.h
             guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, regionHeight: height)
             else { continue }
-            let text = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty, texts[result.questionRef] == nil {
-                texts[result.questionRef] = text
+            let raw = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { continue }
+            let verdict = AnswerRegionVerdict.of(result)
+            let value = verdict == .undecided ? result.aiMark : result.finalMark
+            let lost = result.maxMark > 0 && value < result.maxMark - 0.001
+            if texts[result.questionRef] == nil {
+                texts[result.questionRef] = MarkLabelLayout.noteHeadline(raw, lost: lost)
             }
         }
         guard !texts.isEmpty else { return [:] }
