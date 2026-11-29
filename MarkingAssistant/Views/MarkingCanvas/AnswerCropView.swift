@@ -129,8 +129,13 @@ struct AnswerCropView: View {
     /// mark that will be awarded — the AI's proposal until the teacher settles
     /// it, their own number after.
     private var regionMarks: [AnswerRegionOverlay.Mark] {
-        visibleResults.compactMap { result in
-            guard let region = regions[result.questionRef],
+        let refined = Dictionary(
+            AnswerRegionRefiner.refine(Array(regions.values), ocrBlocks: pageBlocks)
+                .map { ($0.questionRef, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return visibleResults.compactMap { result in
+            guard let region = refined[result.questionRef],
                   region.answerBox.isPlausible
             else { return nil }
             let verdict = AnswerRegionVerdict.of(result)

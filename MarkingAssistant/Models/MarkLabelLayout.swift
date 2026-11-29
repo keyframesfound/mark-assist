@@ -344,7 +344,34 @@ enum MarkLabelLayout {
                 best = (candidate, score)
             }
         }
-        return best?.frame
+        if let best { return best.frame }
+        // Last resort: the strip immediately above the answer, then below it.
+        // A comment the teacher can read — and that draws itself solid over
+        // the question line — is worth more than a question that says nothing,
+        // which is what a dense paper produced once notes stopped covering
+        // print.
+        // The score boxes live in the margin; a fallback row stops before
+        // them rather than being rejected by their obstacle rectangle.
+        let marginLeft = obstacles.map { $0.minX }.min() ?? content.right
+        let width = min(size.width, max(marginLeft - content.left - 0.004, 0.2))
+        for y in [box.minY - size.height - 0.004, box.maxY + 0.004] {
+            let frame = CGRect(x: content.left, y: y, width: width, height: size.height)
+            guard frame.minY >= pageBounds.minY + 0.004,
+                  frame.maxY <= pageBounds.maxY - 0.004
+            else { continue }
+            guard !obstacles.contains(where: { $0.intersects(frame) }) else { continue }
+            guard !accepted.contains(where: { $0.intersects(frame) }) else { continue }
+            // The fallback may cover print, never the student's writing.
+            let inked = ink.ink(in: frame)
+            let onPrinted = printed.reduce(0) { total, rect in
+                let overlap = frame.intersection(rect)
+                guard !overlap.isNull, !overlap.isEmpty else { return total }
+                return total + ink.ink(in: overlap)
+            }
+            guard inked - min(onPrinted, inked) <= Self.freeInkTolerance else { continue }
+            return frame
+        }
+        return nil
     }
 
     /// The part of the model's sentence that answers "why that number?".

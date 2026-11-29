@@ -110,6 +110,11 @@ struct PageCompositeView: View {
                     Rectangle().fill(MAColor.surfaceContainer)
                 }
 
+                // The answer areas sit under their own score boxes and tick
+                // buttons: the outline is a wash on the paper, and the box's
+                // number, tick and tap target must stay on top of it.
+                regionLayer(width: width, height: height)
+
                 // The score boxes sit on the paper, under the ink: they read
                 // as part of the sheet, and a score written over one is still
                 // the topmost thing on the page.
@@ -411,14 +416,7 @@ struct PageCompositeView: View {
     }
 
     @ViewBuilder
-    private func annotationLayer(
-        labels: [String: MarkLabelLayout.Placement],
-        width: CGFloat,
-        height: CGFloat
-    ) -> some View {
-        // The detected answer area itself, outlined and labelled with the
-        // mark it earned. Above the paper and the score guides, under the ink:
-        // the teacher reads the student's writing inside its own box.
+    private func regionLayer(width: CGFloat, height: CGFloat) -> some View {
         if !regionMarks.isEmpty {
             AnswerRegionOverlay(
                 marks: regionMarks,
@@ -426,7 +424,14 @@ struct PageCompositeView: View {
                 pageHeight: height
             )
         }
+    }
 
+    @ViewBuilder
+    private func annotationLayer(
+        labels: [String: MarkLabelLayout.Placement],
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
         // The AI's note beside each box, above the paper and under the
         // highlights. Dropped rather than allowed to overlap print, ink-guides
         // or the page edge.
@@ -558,8 +563,16 @@ struct PageCompositeView: View {
     /// mark that will be awarded — the AI's proposal until the teacher settles
     /// it, their own number after.
     private var regionMarks: [AnswerRegionOverlay.Mark] {
-        visibleResults.compactMap { result in
-            guard let region = pageRegions[result.questionRef],
+        // Re-fit on draw as well as on cache read: the boxes are stored per
+        // page, and a page whose OCR arrived after the detection went out with
+        // an answer ending a line early.
+        let refined = Dictionary(
+            AnswerRegionRefiner.refine(Array(pageRegions.values), ocrBlocks: pageBlocks)
+                .map { ($0.questionRef, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return visibleResults.compactMap { result in
+            guard let region = refined[result.questionRef],
                   region.answerBox.isPlausible
             else { return nil }
             let verdict = AnswerRegionVerdict.of(result)
