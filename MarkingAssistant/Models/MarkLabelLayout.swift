@@ -262,11 +262,10 @@ enum MarkLabelLayout {
             let anchor = anchors[box.questionRef]
                 ?? CGPoint(x: box.rect.maxX, y: box.rect.midY)
 
-            // The note is one row and the whole first sentence: a comment
-            // that stops at "eye strain with…" is a comment the teacher has to
-            // go to the sidebar to finish. The row takes the page's width and
-            // the type gives way first, down to a floor that is still legible.
-            let text = shortened(raw)
+            // One row of about ten words, or two very short sentences when the
+            // pair still reads as a line. Two rows is the last resort, never
+            // the aim: the prompt asks for ten words so this rarely decides.
+            let text = shortened(twoSentences(of: raw))
             guard !text.isEmpty, !isRedundant(text) else { continue }
 
             let size = noteSize(text: text, aspect: aspect, content: content)
@@ -386,6 +385,39 @@ enum MarkLabelLayout {
             return frame
         }
         return nil
+    }
+
+    /// Up to two short sentences when the pair still reads as one line.
+    ///
+    /// Models answer "one sentence" with a list often enough that the second
+    /// sentence is usually the second half of the same thought — but past a
+    /// short pair it is a paragraph, and the note keeps only the first.
+    static func twoSentences(of text: String) -> String {
+        let collapsed = text
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+        let characters = Array(collapsed)
+        var sentences: [String] = []
+        var start = 0
+        for index in characters.indices where ".!?".contains(characters[index]) {
+            let endsHere = index == characters.count - 1
+                || characters[index + 1] == " "
+            guard endsHere else { continue }
+            let sentence = String(characters[start...index])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sentence.isEmpty { sentences.append(sentence) }
+            start = index + 1
+        }
+        if start < characters.count {
+            let tail = String(characters[start...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tail.isEmpty { sentences.append(tail) }
+        }
+        guard let first = sentences.first else { return collapsed }
+        guard sentences.count > 1 else { return first }
+        let second = sentences[1]
+        let words = first.split(separator: " ").count + second.split(separator: " ").count
+        return words <= 12 ? first + " " + second : first
     }
 
     /// The part of the model's sentence that answers "why that number?".

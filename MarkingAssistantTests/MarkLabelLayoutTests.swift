@@ -344,6 +344,25 @@ final class MarkLabelLayoutTests: XCTestCase {
         XCTAssertNotNil(labels["16(a)"], "With blank paper gone, print is the last resort")
     }
 
+    /// Two short sentences stay if they still read as one line; a second long
+    /// one is dropped, so the note never becomes a paragraph.
+    func testTwoShortSentencesStayTogether() {
+        XCTAssertEqual(
+            MarkLabelLayout.twoSentences(of: "Glare reduced by a filter. Wrist pain reduced by breaks."),
+            "Glare reduced by a filter. Wrist pain reduced by breaks."
+        )
+        XCTAssertEqual(
+            MarkLabelLayout.twoSentences(
+                of: "Glare reduced by a filter. Wrist pain reduced by breaks and mouse changes too."
+            ),
+            "Glare reduced by a filter."
+        )
+        XCTAssertEqual(
+            MarkLabelLayout.twoSentences(of: "Answer 2.5, units missing."),
+            "Answer 2.5, units missing."
+        )
+    }
+
     /// A lost mark's note is the reason, not praise with the reason attached.
     func testALostMarkLeadsWithTheGap() {
         XCTAssertEqual(

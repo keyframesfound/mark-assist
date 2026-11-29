@@ -774,6 +774,43 @@ final class LibraryFlowUITests: XCTestCase {
         }
     }
 
+    /// scratch: short comments on the current marked paper
+    func testZzShortNotes() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-allowRegions"]
+        app.launch()
+        settleLaunch(app)
+
+        openClass(app, named: "Unit E")
+        sleep(2)
+        let card = cardButton(app, "Unit E — Digital Learning")
+        guard card.waitForExistence(timeout: 10) else { throw XCTSkip("no Unit E") }
+        card.tap()
+        sleep(3)
+        let studentCard = app.staticTexts["submission-Eugene Leung"]
+        XCTAssertTrue(studentCard.waitForExistence(timeout: 15))
+        studentCard.tap()
+        sleep(20)
+        // Both overlays on for the shot.
+        let comments = app.buttons["commentsToggle"]
+        if comments.label.contains("hidden") {
+            comments.tap()
+            sleep(3)
+        }
+        let areas = app.buttons["areasToggle"]
+        if areas.label.contains("hidden") {
+            areas.tap()
+            sleep(3)
+        }
+        shot(app, "01-page1")
+        let nextPage = app.buttons["PageNext"]
+        if nextPage.waitForExistence(timeout: 4) {
+            nextPage.tap()
+            sleep(10)
+            shot(app, "02-page2")
+        }
+    }
+
     func testMockMarkingPipeline() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-mockMarking", "-uiTesting"]

@@ -75,7 +75,7 @@ struct MarkLabelOverlay: View {
                     labelText(ref: ref, text: placement.text)
                         .lineLimit(2)
                         .truncationMode(.tail)
-                        .minimumScaleFactor(0.70)
+                        .minimumScaleFactor(0.78)
                         .allowsTightening(true)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 4)
