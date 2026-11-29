@@ -82,7 +82,7 @@ enum ScoreBoxMerge {
             }
             groups.append(
                 ScoreBoxGroup(
-                    id: "\(QuestionRef.display(first.questionRef))–\(QuestionRef.display(last.questionRef))",
+                    id: rangeLabel(from: first.questionRef, to: last.questionRef),
                     refs: run.map(\.questionRef),
                     rect: union,
                     unitHeight: first.rect.height,
@@ -123,6 +123,20 @@ enum ScoreBoxMerge {
         }
         flush()
         return groups
+    }
+
+    /// "1–3" for plain numbers; otherwise the refs themselves. A plain-number
+    /// grid is the common case and a reader wants the numbers, not whatever
+    /// suffix the rubric happened to write.
+    private static func rangeLabel(from first: String, to last: String) -> String {
+        let leadingDigits: (String) -> String? = { ref in
+            let digits = QuestionRef.display(ref).prefix { $0.isNumber }
+            return digits.isEmpty ? nil : String(digits)
+        }
+        if let start = leadingDigits(first), let end = leadingDigits(last) {
+            return start == end ? start : "\(start)–\(end)"
+        }
+        return "\(QuestionRef.display(first))–\(QuestionRef.display(last))"
     }
 
     /// The leading letters of a ref: "B4" is B, "C3(e)" is C, "16(a)" is

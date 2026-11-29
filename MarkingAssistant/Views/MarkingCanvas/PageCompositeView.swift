@@ -672,7 +672,9 @@ struct PageCompositeView: View {
             // A one-mark answer is a written word or a ticked letter. When the
             // vision box is the size of a cell — tall, wide, or both — it is
             // framing the table rather than the writing, and the anchor box is
-            // closer to the truth.
+            // closer to the truth. Otherwise the detected box is used: at that
+            // size the pass is usually right, and the anchor box is a coarse
+            // rectangle that would be a step backwards.
             if detected.answerBox.h > 0.075 || detected.answerBox.w > 0.34 {
                 stored[ref] = fallback
             }

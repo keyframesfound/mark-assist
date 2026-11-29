@@ -80,6 +80,11 @@ enum DemoData {
             Task { @MainActor in await seedQuiz2C(in: container.mainContext) }
             return
         }
+        // TEMP-UNITE: screenshot hook, reverted after the run.
+        if ProcessInfo.processInfo.arguments.contains("-importUnitE") {
+            Task { @MainActor in await importUnitE(in: container.mainContext) }
+            return
+        }
         // The shipped demo is the same content, reachable without a launch
         // argument: App Review has no school account to sign in with.
         guard DemoMode.isActive
@@ -457,6 +462,67 @@ enum DemoData {
 
     /// Sample QuestionResults anchored to the sample question paper layout,
     /// so the marking canvas has content before the AI pipeline runs.
+    // MARK: - Unit E screenshot import (temporary)
+
+    /// TEMP-UNITE: builds a paper from PDFs in Documents/UnitE.
+    @MainActor
+    private static func importUnitE(in context: ModelContext) async {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("UnitE", isDirectory: true)
+        let blankURL = base.appendingPathComponent("blank.pdf")
+        let schemeURL = base.appendingPathComponent("scheme.pdf")
+        let studentURL = base.appendingPathComponent("student.pdf")
+        guard FileManager.default.fileExists(atPath: blankURL.path),
+              FileManager.default.fileExists(atPath: schemeURL.path),
+              FileManager.default.fileExists(atPath: studentURL.path)
+        else { return }
+
+        let folder = ClassFolder(name: "Unit E", colorHex: "6A4C93", sortOrder: 0)
+        context.insert(folder)
+        let assignment = Assignment(title: "Unit E — Digital Learning", maxTotal: 45)
+        assignment.classFolder = folder
+        assignment.schemeStatus = .draft
+        folder.assignments.append(assignment)
+        context.insert(assignment)
+
+        _ = try? await AssignmentDocumentLoader.importMasterDoc(from: blankURL, kind: .blankPaper, assignment: assignment)
+        _ = try? await AssignmentDocumentLoader.importMasterDoc(from: schemeURL, kind: .scheme, assignment: assignment)
+
+        let submission = Submission(
+            studentName: "Vicky Wong",
+            originalFilename: "student.pdf",
+            localPdfRelativePath: "",
+            status: .queued
+        )
+        submission.assignment = assignment
+        assignment.submissions.append(submission)
+        context.insert(submission)
+
+        let directory = FileStorageManager.shared.assignmentDirectory(assignment.id)
+            .appendingPathComponent("submissions/\(submission.id.uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent("original.pdf")
+        try? FileManager.default.copyItem(at: studentURL, to: destination)
+        submission.localPdfRelativePath = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/original.pdf"
+
+        let images = (try? PDFProcessingService.shared.rasterizePages(of: destination)) ?? []
+        for (index, image) in images.enumerated() {
+            let relative = "Assignments/\(assignment.id.uuidString)/submissions/\(submission.id.uuidString)/page_\(index).jpg"
+            try? PDFProcessingService.shared.saveJPEG(image, toRelative: relative)
+            let page = SubmissionPage(
+                pageIndex: index,
+                imageRelativePath: relative,
+                width: Double(image.size.width),
+                height: Double(image.size.height)
+            )
+            page.submission = submission
+            submission.pages.append(page)
+        }
+        let ocr = (try? await LocalOCRService.shared.recognizePages(images)) ?? []
+        try? LocalOCRService.shared.save(ocr, directory: directory)
+        try? context.save()
+    }
+
     /// The answer areas the sample paper's marks already imply.
     ///
     /// A seeded paper has no vision pass behind it, so without this the review
