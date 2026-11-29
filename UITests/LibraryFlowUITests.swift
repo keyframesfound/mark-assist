@@ -811,69 +811,6 @@ final class LibraryFlowUITests: XCTestCase {
         }
     }
 
-    /// scratch: Vicky Wong paper, local run
-    func testZzVicky() throws {
-        let app = XCUIApplication()
-        let key = ProcessInfo.processInfo.environment["MA_TEST_KEY"] ?? ""
-        app.launchArguments = ["-resetStore", "-importUnitE", "-allowRegions", "-uiTesting"]
-        app.launch()
-        settleLaunch(app)
-
-        app.buttons["sidebar-Settings"].tap()
-        sleep(2)
-        let addKey = app.buttons["Add API Key"].firstMatch
-        if addKey.waitForExistence(timeout: 6), !key.isEmpty {
-            addKey.tap()
-            let field = app.secureTextFields.firstMatch
-            if field.waitForExistence(timeout: 6) {
-                field.tap()
-                field.typeText(key)
-                app.buttons["Save Key"].firstMatch.tap()
-                sleep(2)
-            }
-        }
-        let review = app.buttons["Review"].firstMatch
-        if review.waitForExistence(timeout: 6) {
-            review.tap()
-            let agree = app.buttons["I understand — turn on marking"].firstMatch
-            if agree.waitForExistence(timeout: 6) { agree.tap() }
-            sleep(2)
-        }
-        if app.buttons["sidebar-Documents"].waitForExistence(timeout: 6) {
-            app.buttons["sidebar-Documents"].tap()
-        }
-        sleep(2)
-
-        openClass(app, named: "Unit E")
-        sleep(2)
-        let card = cardButton(app, "Unit E — Digital Learning")
-        guard card.waitForExistence(timeout: 10) else { throw XCTSkip("no Unit E") }
-        card.tap()
-        sleep(3)
-        for _ in 0..<3 {
-            let retry = app.buttons["retryRubric"].firstMatch
-            if retry.waitForExistence(timeout: 8) { retry.tap(); sleep(30) }
-            let mark = app.buttons["markingControl"]
-            if mark.waitForExistence(timeout: 8), mark.label.contains("Queued") {
-                mark.tap()
-                sleep(180)
-                break
-            }
-        }
-
-        let studentCard = app.staticTexts["submission-Vicky Wong"]
-        XCTAssertTrue(studentCard.waitForExistence(timeout: 15))
-        studentCard.tap()
-        sleep(45)
-        shot(app, "01-page1")
-        let nextPage = app.buttons["PageNext"]
-        if nextPage.waitForExistence(timeout: 4) {
-            nextPage.tap()
-            sleep(20)
-            shot(app, "02-page2")
-        }
-    }
-
     func testMockMarkingPipeline() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-skipDemoOCR", "-mockMarking", "-uiTesting"]

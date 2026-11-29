@@ -81,13 +81,20 @@ struct PageCompositeView: View {
             // re-places every box, and it used to run on each of the dozen
             // accesses below; the per-box result lookups used to be linear
             // scans of `pageResults`. Same boxes, same first-match semantics.
-            let boxes: [ScoreBox] = scoreBoxes(for: visibleResults)
+            // A merged run takes one slot in the column, not one per question:
+            // its members' hidden boxes were still reserving space, which pushed
+            // every box below them further from its own question.
+            let provisional = scoreBoxes(for: visibleResults)
             let mergedGroups = ScoreBoxMerge.groups(
                 results: visibleResults,
-                boxes: boxes,
+                boxes: provisional,
                 sectionHeadingYs: sectionHeadingYs
             )
             let mergedRefs = Set(mergedGroups.flatMap(\.refs))
+            let boxes = scoreBoxes(
+                for: visibleResults.filter { !mergedRefs.contains($0.questionRef) },
+                plus: mergedGroups
+            )
             // Settlement keeps a box for every result, including a filtered
             // one: hiding a mark must not make ink written where its box was
             // resolve to a neighbour and rewrite the wrong question.
@@ -406,15 +413,18 @@ struct PageCompositeView: View {
             // A merged group behaves like any other mark: the box shows the
             // total, the ✔ below it accepts the AI's marks for every question
             // in the run at once.
-            let mergedBox = ScoreBox(
-                questionRef: group.id,
-                rect: CGRect(
-                    x: group.rect.minX,
-                    y: group.anchorY - group.unitHeight / 2,
-                    width: group.rect.width,
-                    height: group.unitHeight
+            // The column placed this run as one slot; draw it there so it
+            // lines up with the boxes above and below it.
+            let mergedBox = boxes.first { $0.questionRef == group.id }
+                ?? ScoreBox(
+                    questionRef: group.id,
+                    rect: CGRect(
+                        x: group.rect.minX,
+                        y: group.anchorY - group.unitHeight / 2,
+                        width: group.rect.width,
+                        height: group.unitHeight
+                    )
                 )
-            )
             MergedScoreBoxGuide(
                 group: group,
                 pageWidth: width,
@@ -604,14 +614,21 @@ struct PageCompositeView: View {
     /// Filtered before allocation, never after: a hidden region's box used to
     /// still reserve its row, which left a gap in the margin where a mark had
     /// been hidden.
-    private func scoreBoxes(for results: [QuestionResult]) -> [ScoreBox] {
+    private func scoreBoxes(
+        for results: [QuestionResult],
+        plus groups: [ScoreBoxGroup] = []
+    ) -> [ScoreBox] {
         let size = ScoreBox.sizeForMargin(
             blocks: pageBlocks,
             margin: margin,
             pageAspect: page.height / max(page.width, 1)
         )
+        var entries = results.map { ($0.questionRef, $0.anchorY) }
+        // Each merged run is one row of the column, sitting at the first
+        // question it covers.
+        entries += groups.map { ($0.id, $0.anchorY) }
         return ScoreBox.placements(
-            for: results.map { ($0.questionRef, $0.anchorY) },
+            for: entries,
             margin: margin,
             size: size,
             // Room for the accept bar in the column's gap. It is a page
