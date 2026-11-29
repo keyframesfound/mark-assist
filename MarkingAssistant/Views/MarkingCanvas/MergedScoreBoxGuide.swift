@@ -9,12 +9,14 @@ struct MergedScoreBoxGuide: View {
     let pageHeight: CGFloat
     var isActive: Bool = false
 
+    /// One box the size of any other mark, at the top of the run it stands
+    /// for — not a column down the margin.
     private var frame: CGRect {
         CGRect(
             x: group.rect.minX * pageWidth,
             y: group.rect.minY * pageHeight,
             width: group.rect.width * pageWidth,
-            height: group.rect.height * pageHeight
+            height: group.unitHeight * pageHeight
         )
     }
 
@@ -23,7 +25,7 @@ struct MergedScoreBoxGuide: View {
     }
 
     private var labelFontSize: CGFloat {
-        min(max(frame.height * 0.11, 9), 14)
+        min(max(frame.height * 0.27, 10), 16)
     }
 
     var body: some View {
@@ -36,21 +38,13 @@ struct MergedScoreBoxGuide: View {
                         style: StrokeStyle(lineWidth: isActive ? 2 : 1.5, dash: [6, 4])
                     )
             }
-            .overlay(alignment: .topLeading) {
-                Text(group.id)
-                    .font(.system(size: labelFontSize, weight: .bold).monospacedDigit())
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .padding(3)
-            }
-            .overlay(alignment: .bottomLeading) {
+            .overlay {
                 Text("\(Format.mark(group.awarded))/\(Format.mark(group.total))")
-                    .font(.system(size: labelFontSize + 2, weight: .heavy).monospacedDigit())
+                    .font(.system(size: labelFontSize, weight: .heavy).monospacedDigit())
                     .foregroundStyle(ink)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .padding(3)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 2)
             }
             .frame(width: frame.width, height: frame.height)
             .position(x: frame.midX, y: frame.midY)

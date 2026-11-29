@@ -15,6 +15,9 @@ struct ScoreBoxGroup: Identifiable, Equatable {
     let refs: [String]
     /// Union of the member boxes, page-normalized.
     let rect: CGRect
+    /// The height of one member box — what the merged box is drawn at, so it
+    /// keeps the same footprint as any other mark in the margin.
+    let unitHeight: CGFloat
     let awarded: Double
     let total: Double
 }
@@ -68,6 +71,7 @@ enum ScoreBoxMerge {
                     id: "\(QuestionRef.display(first.questionRef))–\(QuestionRef.display(last.questionRef))",
                     refs: run.map(\.questionRef),
                     rect: union,
+                    unitHeight: first.rect.height,
                     awarded: awarded,
                     total: Double(run.count)
                 )
