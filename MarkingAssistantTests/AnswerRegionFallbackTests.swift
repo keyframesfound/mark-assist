@@ -6,10 +6,16 @@ import XCTest
 /// small box around that point keeps the feature working.
 final class AnswerRegionFallbackTests: XCTestCase {
     private func result(anchorX: Double, anchorY: Double) -> QuestionResult {
-        let result = QuestionResult(questionRef: "D1(a)", pageIndex: 2, maxMark: 1)
-        result.anchorX = anchorX
-        result.anchorY = anchorY
-        return result
+        QuestionResult(
+            questionRef: "D1(a)",
+            questionSpecId: nil,
+            pageIndex: 2,
+            anchorX: anchorX,
+            anchorY: anchorY,
+            aiMark: 1,
+            maxMark: 1,
+            aiFeedback: ""
+        )
     }
 
     /// The anchor points *at* the answer, not at its right edge, so the box is

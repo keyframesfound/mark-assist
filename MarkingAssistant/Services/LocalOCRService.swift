@@ -65,7 +65,9 @@ final class LocalOCRService {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let box = observation.boundingBox // bottom-left origin, normalized
             blocks.append(OCRTextBlock(
-                text: candidate.string,
+                // "1. C" is read as "1. (" and "А" is the Cyrillic one; the
+                // repair is cheap and every consumer of the text benefits.
+                text: OCRTextRepair.repair(candidate.string),
                 x: Double(box.minX),
                 y: Double(1 - box.maxY), // convert to top-left origin
                 width: Double(box.width),

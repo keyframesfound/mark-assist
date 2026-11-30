@@ -12,6 +12,7 @@ struct NormalizedBox: Codable, Equatable {
     var minY: Double { y }
     var maxX: Double { x + w }
     var maxY: Double { y + h }
+    var midX: Double { x + w / 2 }
     var midY: Double { y + h / 2 }
 
     /// A box the model can plausibly have found on a page. Anything outside

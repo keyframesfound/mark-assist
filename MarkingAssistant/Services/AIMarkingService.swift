@@ -282,12 +282,20 @@ struct PagePayload {
     let jpegBase64: String
     let ocrFullText: String
     let ocrBlocks: [OCRTextBlock]
+    /// A high-accuracy reading of the page, when one could be bought. Empty
+    /// for the paper/scheme alignment (print reads fine on-device) and for
+    /// installs where the recognition pass is unavailable.
+    var transcript: String = ""
 }
 
 // MARK: - Payload builders
 
 enum MarkingPayload {
-    static func pagePayloads(relativeDir: String, pageCount: Int?) -> [PagePayload] {
+    static func pagePayloads(
+        relativeDir: String,
+        pageCount: Int?,
+        transcripts: [Int: String] = [:]
+    ) -> [PagePayload] {
         let directory = FileStorageManager.shared.resolve(relativeDir).deletingLastPathComponent()
         var payloads: [PagePayload] = []
         var index = 0
@@ -300,7 +308,8 @@ enum MarkingPayload {
                 pageIndex: index,
                 jpegBase64: data.base64EncodedString(),
                 ocrFullText: ocr?.fullText ?? "",
-                ocrBlocks: ocr?.blocks ?? []
+                ocrBlocks: ocr?.blocks ?? [],
+                transcript: transcripts[index] ?? ""
             ))
             index += 1
             if let pageCount, index >= pageCount { break }
@@ -308,11 +317,64 @@ enum MarkingPayload {
         return payloads
     }
 
+    /// The page's recognised text, from the page's own cache when it has one.
+    ///
+    /// DeepSeek reads these pages far better than Vision does — fifteen of
+    /// fifteen multiple-choice letters against eleven, and handwriting as
+    /// English rather than as "eye sthain" — so the transcript is what the
+    /// marking prompt is told the student wrote. It is cached beside the
+    /// submission: a re-mark, a teacher edit or a second run of the same class
+    /// must not pay for the same page twice.
+    ///
+    /// One page at a time, and only while a key is configured. A page that
+    /// fails to recognise is simply absent from the result, which leaves the
+    /// on-device transcript in charge for that page.
+    static func transcripts(relativeDir: String) async -> [Int: String] {
+        guard DeepSeekOCRService.isAvailable else { return [:] }
+        let directory = FileStorageManager.shared.resolve(relativeDir).deletingLastPathComponent()
+        var collected: [Int: String] = [:]
+        for index in 0..<30 {
+            let imageURL = directory.appendingPathComponent("page_\(index).jpg")
+            guard let jpeg = try? Data(contentsOf: imageURL) else { break }
+            let cacheURL = directory.appendingPathComponent("ocr_text_page_\(index).txt")
+            if let cached = try? String(contentsOf: cacheURL, encoding: .utf8),
+               !cached.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                collected[index] = cached
+                continue
+            }
+            guard let text = await DeepSeekOCRService.shared
+                .transcript(forPageJPEG: jpeg, pageIndex: index)
+            else { continue }
+            collected[index] = text
+            try? text.write(to: cacheURL, atomically: true, encoding: .utf8)
+        }
+        return collected
+    }
+
+    /// The transcript block of the marking prompt.
+    ///
+    /// Pages without a transcript are named and skipped, so the model can tell
+    /// "this page said nothing" from "this page was not read".
+    static func transcriptSection(for pages: [PagePayload]) -> String {
+        let lines = pages.compactMap { page -> String? in
+            let text = page.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return "PAGE \(page.pageIndex):\n\(text)"
+        }
+        guard !lines.isEmpty else { return "(no transcript available — read the page images)" }
+        return lines.joined(separator: "\n\n")
+    }
+
     /// Compact OCR coordinate map — every block gets one line.
+    ///
+    /// Its text is repaired first: the recogniser answers isolated letters with
+    /// lookalike punctuation and Cyrillic capitals, and a prompt that says the
+    /// student ticked `А` has told the model something false.
     static func ocrMap(for pages: [PagePayload]) -> String {
         pages.map { page in
             let blocks = page.ocrBlocks.prefix(80).map { block in
-                String(format: "[%.2f,%.2f] %@", block.x, block.y, block.text)
+                let repaired = block.repaired
+                return String(format: "[%.2f,%.2f] %@", repaired.x, repaired.y, repaired.text)
             }
             return "PAGE \(page.pageIndex):\n" + blocks.joined(separator: "\n")
         }

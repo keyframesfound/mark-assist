@@ -151,7 +151,14 @@ actor MarkingQueueActor {
                 group.addTask {
                     // No page images means there is nothing to recognise or
                     // send — that is a missing paper, not a provider failure.
-                    let payloads = MarkingPayload.pagePayloads(relativeDir: pdfRelativePath, pageCount: nil)
+                    // A reading of each page that a small recogniser cannot
+                    // give: the MCQ letters and the handwriting itself.
+                    let transcripts = await MarkingPayload.transcripts(relativeDir: pdfRelativePath)
+                    let payloads = MarkingPayload.pagePayloads(
+                        relativeDir: pdfRelativePath,
+                        pageCount: nil,
+                        transcripts: transcripts
+                    )
                     let hasPages = !payloads.isEmpty
                     var output: MarkingOutput?
                     var failure: Error?

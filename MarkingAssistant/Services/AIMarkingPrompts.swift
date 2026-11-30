@@ -72,6 +72,13 @@ enum AIMarkingPrompts {
         breaks, no lists. The teacher reads it on the paper beside the answer, so it has to \
         stand alone as the reason for that number. question_ref must be copied from the \
         rubric exactly, as plain ASCII — never a symbol such as "©" in place of a letter. \
+        Each page arrives twice: a TRANSCRIPT, which is a high-accuracy reading of what \
+        is written there, and an OCR COORDINATE MAP from a small on-device recogniser. \
+        Take positions from the map and words, letters, digits and answers from the \
+        transcript or the image. The recogniser answers an isolated multiple-choice \
+        letter with lookalike punctuation ("1. (" for "1. C") and can lose a letter \
+        entirely, so a letter taken from the map alone is a guess — the transcript and \
+        the image are what the student actually wrote. \
         Feedback language: \(feedbackLanguage).
         """
 
@@ -87,7 +94,10 @@ enum AIMarkingPrompts {
         let user = """
         STUDENT: \(studentName)
         LAYOUT MODE: \(layoutMode) — \(layoutMode == "on_worksheet" ? "students wrote answers on the worksheet itself" : "students used separate answer sheets").
-        STUDENT PAGE OCR COORDINATE MAP:
+        STUDENT PAGE TRANSCRIPT:
+        \(MarkingPayload.transcriptSection(for: studentPages))
+
+        STUDENT PAGE OCR COORDINATE MAP (positions only):
         \(MarkingPayload.ocrMap(for: studentPages))
 
         Mark every rubric question against the student's work.
