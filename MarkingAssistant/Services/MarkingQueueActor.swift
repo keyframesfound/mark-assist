@@ -178,6 +178,16 @@ actor MarkingQueueActor {
                             // teacher, and only one of them is a setting.
                             failure = error
                         }
+                        // A multiple-choice answer is one letter, and the
+                        // scheme's key is one letter: comparing them is exact.
+                        // Written questions are left as the model marked them.
+                        if let marked = output {
+                            output = MultipleChoiceMarker.apply(
+                                to: marked,
+                                rubric: rubric,
+                                transcripts: Array(transcripts.values)
+                            )
+                        }
                     }
 
                     // OCR ground truth for anchor placement — off-main while
