@@ -28,7 +28,7 @@ struct MarkLabelOverlay: View {
     /// the full paper and in a zoomed card. 1.7% of the sheet is the 12 px the
     /// prototype settled on at 1149 px wide.
     private var fontSize: CGFloat {
-        min(max(pageWidth * 0.021, 12), 21)
+        min(max(pageWidth * MarkLabelLayout.noteFontFraction, 11), 19)
     }
 
     /// The note's text, with the question's ref in front when the caller
@@ -43,12 +43,14 @@ struct MarkLabelOverlay: View {
         // earned its marks, red when it did not — and sits in bold, so the
         // verdict is what the eye catches first on a busy sheet.
         let tint = tints[ref] ?? Color(red: 0.18, green: 0.18, blue: 0.16)
+        // Medium, not bold: the note is an annotation on someone's work, not a
+        // heading. A face that heavy shouted over the handwriting it explains.
         let body = Text(text)
-            .font(.system(size: fontSize, weight: .bold))
+            .font(.system(size: fontSize, weight: .medium))
             .foregroundColor(tint)
         if let title = titles[ref] {
             return Text(title)
-                .font(.system(size: fontSize, weight: .heavy))
+                .font(.system(size: fontSize, weight: .semibold))
                 .foregroundColor(tint)
                 + Text(" ")
                 + body
@@ -73,6 +75,10 @@ struct MarkLabelOverlay: View {
                     // words just enough to read them, without turning the note
                     // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
+                        // Slightly transparent so the ruling and the answer
+                        // still read through the comment; the pane behind it
+                        // is what keeps it legible, not the weight of the ink.
+                        .opacity(0.86)
                         .lineLimit(2)
                         .truncationMode(.tail)
                         .minimumScaleFactor(0.78)

@@ -476,6 +476,10 @@ enum MarkLabelLayout {
         return region.w > 0.28 || (region.w > 0.10 && region.h > 0.05)
     }
 
+    /// The note's height as a fraction of the page's width, shared by the
+    /// placement and the overlay that draws it.
+    static let noteFontFraction: CGFloat = 0.018
+
     /// How wide a note may be. Not the answer's column — the printed page is
     /// fair game for a note, and one row needs every point of it.
     private static func widestNoteWidth(content: (left: CGFloat, right: CGFloat)) -> CGFloat {
@@ -483,14 +487,18 @@ enum MarkLabelLayout {
     }
 
     /// A note's page-normalized box, sized the way it is drawn: one row of
-    /// about 1.7% of the page, as wide as its characters need. The caller
+    /// about 1.5% of the page, as wide as its characters need. The caller
     /// keeps the text on one line, so the width is the only thing to size.
+    ///
+    /// This must stay equal to `MarkLabelOverlay.fontSize` as a page
+    /// fraction: the placement measures the slot, the overlay draws into it,
+    /// and a mismatch wraps the sentence or shrinks it.
     private static func noteSize(
         text: String,
         aspect: CGFloat,
         content: (left: CGFloat, right: CGFloat)
     ) -> CGSize {
-        let font: CGFloat = 0.021
+        let font: CGFloat = noteFontFraction
         let padding: CGFloat = 0.008
         let perCharacter = font * 0.52
         // One tight line box. The old 1.35 left a full extra row of backing

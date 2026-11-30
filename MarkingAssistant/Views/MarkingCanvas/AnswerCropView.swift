@@ -97,18 +97,10 @@ struct AnswerCropView: View {
         scoreBoxesInteractive && isGeometrySettled && scribbleAvailableNow
     }
 
-    /// Right margin when the page's lines leave room for a box there, left
-    /// otherwise. The mark follows the same side so the two never collide.
-    private var margin: ScoreBox.Margin {
-        // Crop by crop, the right edge is the teacher's marking column.
-        ScoreBox.preferredMargin(
-            blocks: pageBlocks,
-            band: band,
-            preferRight: true,
-            anchorRange: scoreAnchorRange,
-            pageAspect: pageAspect
-        )
-    }
+    /// Always the left margin, the same side as the full paper: a mark that
+    /// changes side between the crop and the sheet is the same mark in two
+    /// places.
+    private var margin: ScoreBox.Margin { .left }
 
     /// The rows the answers and their boxes actually occupy. Headings and
     /// "(3 marks)" sit well above them and must not push the boxes left.
@@ -131,7 +123,7 @@ struct AnswerCropView: View {
     /// The answer areas to outline: a plausible detected box, drawn at the
     /// mark that will be awarded — the AI's proposal until the teacher settles
     /// it, their own number after.
-    private func regionMarks(marginLeft: CGFloat) -> [AnswerRegionOverlay.Mark] {
+    private func regionMarks(marginRight: CGFloat) -> [AnswerRegionOverlay.Mark] {
         let refined = Dictionary(
             AnswerRegionRefiner.refine(Array(regions.values), ocrBlocks: pageBlocks)
                 .map { ($0.questionRef, $0) },
@@ -144,9 +136,9 @@ struct AnswerCropView: View {
             let verdict = AnswerRegionVerdict.of(result)
             return AnswerRegionOverlay.Mark(
                 ref: result.questionRef,
-                box: AnswerRegionOverlay.clampedToMargin(
+                box: AnswerRegionOverlay.clampedOffLeft(
                     region.answerBox,
-                    marginLeft: marginLeft
+                    marginRight: marginRight
                 ),
                 verdict: verdict,
                 value: verdict == .undecided ? result.aiMark : result.finalMark,
@@ -348,7 +340,7 @@ struct AnswerCropView: View {
             // band's offset puts it on the same page coordinates the score
             // boxes use.
             let marks = showsAnswerAreas
-                ? regionMarks(marginLeft: scoreBoxes.map { $0.rect.minX }.min() ?? 0.94)
+                ? regionMarks(marginRight: scoreBoxes.map { $0.rect.maxX }.max() ?? 0.06)
                 : []
             if !marks.isEmpty {
                 AnswerRegionOverlay(

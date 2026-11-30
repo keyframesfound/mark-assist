@@ -32,6 +32,10 @@ enum AnswerRegionRefiner {
     /// printed question. OCR misses a line now and then; cutting at the last
     /// line it saw trimmed real writing short. A wider gap is a genuine end.
     private static let endTolerance: Double = 0.06
+    /// Writing that overruns the next printed line by less than this is
+    /// grazing it, and the box stops at the line. A deeper overrun is a long
+    /// answer written into the space below, and the writing keeps its box.
+    private static let grazeDepth: Double = 0.02
     /// Answers narrower than this are cells, not writing: a ticked box, a
     /// letter in a printed square, a word in a blank. The page's grid already
     /// frames them, and fitting them to a recognised line — which OCR reads
@@ -58,10 +62,11 @@ enum AnswerRegionRefiner {
                 : $0.questionBox.minY < $1.questionBox.minY
         }
         let questionTops = ordered.map(\.questionBox.minY)
+        let placed = fitTagRows(ordered, blocks: ocrBlocks)
 
         var refined: [QuestionRegion] = []
         refined.reserveCapacity(ordered.count)
-        for region in ordered {
+        for (index, region) in placed.enumerated() {
             var answer = region.answerBox
             guard answer.w >= tagWidth else {
                 refined.append(
@@ -73,6 +78,7 @@ enum AnswerRegionRefiner {
                 )
                 continue
             }
+            _ = index
             // The next question *below* this answer. A row-mate shares the
             // answer's own line and must not act as the floor: in a grid it
             // would sit above the answer and empty the band.
@@ -99,7 +105,14 @@ enum AnswerRegionRefiner {
                 //    here" from a small gap trims real writing,
                 //  - at the last stroke when there is a clear blank strip.
                 let bottom: Double
-                if strokeEnd > floor {
+                if let nextTop = below.min(), strokeEnd > nextTop,
+                   strokeEnd - nextTop <= grazeDepth {
+                    // The writing only reaches the printed line below it. A
+                    // box that crosses that line reads as if it framed the
+                    // next question too; stopping just above it costs the
+                    // descender of one letter and keeps the page legible.
+                    bottom = nextTop - 0.001
+                } else if strokeEnd > floor {
                     bottom = strokeEnd
                 } else if floor - strokeEnd <= endTolerance {
                     bottom = floor
@@ -122,6 +135,75 @@ enum AnswerRegionRefiner {
             )
         }
         return refined
+    }
+
+    /// Puts a row of grid cells onto the ink it holds.
+    ///
+    /// A ticked cell is recognised as "1. C" — the question number and the
+    /// answer in one line — so the cell's own rectangle cannot be fitted to it
+    /// without also widening the cell into its neighbour. What the line does
+    /// know is where the *writing* sits, and a grid is a row of equal cells:
+    /// the row moves onto the median of its recognised lines, and every cell
+    /// in the row moves with it. Unrecognised cells keep the row's geometry
+    /// instead of drifting, and a row with no recognised ink at all is left
+    /// alone.
+    private static func fitTagRows(
+        _ regions: [QuestionRegion],
+        blocks: [OCRTextBlock]
+    ) -> [QuestionRegion] {
+        var result = regions
+        var rows: [[Int]] = []
+        for index in regions.indices where regions[index].answerBox.w < tagWidth {
+            let y = regions[index].answerBox.minY
+            if let row = rows.firstIndex(where: {
+                abs(regions[$0[0]].answerBox.minY - y) < 0.012
+            }) {
+                rows[row].append(index)
+            } else {
+                rows.append([index])
+            }
+        }
+
+        for row in rows {
+            var tops: [Double] = []
+            var heights: [Double] = []
+            for index in row {
+                let box = regions[index].answerBox
+                // The line nearest this cell's own row: a grid's rows are a
+                // cell apart, and the row above is within a loose tolerance.
+                let line = blocks
+                    .filter { block in
+                        guard block.height > 0, abs(block.y - box.minY) < 0.02
+                        else { return false }
+                        let overlap = min(block.x + block.width, box.maxX)
+                            - max(block.x, box.minX)
+                        return overlap > 0.006
+                    }
+                    .min { abs($0.y - box.minY) < abs($1.y - box.minY) }
+                guard let line else { continue }
+                tops.append(line.y)
+                heights.append(line.height)
+            }
+            guard !tops.isEmpty else { continue }
+            let top = median(tops) - inkPadding
+            let height = median(heights) + inkPadding * 2
+            for index in row {
+                var box = regions[index].answerBox
+                box.y = max(top, 0)
+                box.h = min(height, 0.2)
+                result[index].answerBox = box.clamped()
+            }
+        }
+        return result
+    }
+
+    private static func median(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        guard !sorted.isEmpty else { return 0 }
+        let middle = sorted.count / 2
+        return sorted.count % 2 == 0
+            ? (sorted[middle - 1] + sorted[middle]) / 2
+            : sorted[middle]
     }
 
     /// The ink that belongs to this answer: the run of recognised lines that

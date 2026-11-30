@@ -516,8 +516,8 @@ struct PageCompositeView: View {
 
     @ViewBuilder
     private func regionLayer(width: CGFloat, height: CGFloat, boxes: [ScoreBox]) -> some View {
-        let marginLeft = boxes.map { $0.rect.minX }.min() ?? 0.94
-        let marks = showsAnswerAreas ? regionMarks(marginLeft: marginLeft) : []
+        let column = boxes.map { $0.rect.maxX }.max() ?? 0.06
+        let marks = showsAnswerAreas ? regionMarks(marginRight: column) : []
         if !marks.isEmpty {
             AnswerRegionOverlay(
                 marks: marks,
@@ -595,17 +595,11 @@ struct PageCompositeView: View {
 
     // MARK: Score boxes
 
-    /// Always the right margin. A teacher marks down the right edge, and a
-    /// box that jumps to the left because the printed lines run wide reads as
-    /// a different part of the screen; the box shrinks to the free strip
-    /// instead of moving.
-    private var margin: ScoreBox.Margin {
-        ScoreBox.preferredMargin(
-            blocks: pageBlocks,
-            preferRight: true,
-            pageAspect: page.height / max(page.width, 1)
-        )
-    }
+    /// Always the left margin. The marks are the first thing a teacher reads
+    /// down a page, and a column that swaps sides because the printed lines
+    /// run wide reads as a different part of the screen; the box shrinks to
+    /// the free strip instead of moving.
+    private var margin: ScoreBox.Margin { .left }
 
     /// One square box per mark, in the page's chosen margin. They are
     /// allocated together so neighbouring boxes never overlap, and sit as
@@ -673,7 +667,7 @@ struct PageCompositeView: View {
     /// The answer areas to outline: a plausible detected box, drawn at the
     /// mark that will be awarded — the AI's proposal until the teacher settles
     /// it, their own number after.
-    private func regionMarks(marginLeft: CGFloat) -> [AnswerRegionOverlay.Mark] {
+    private func regionMarks(marginRight: CGFloat) -> [AnswerRegionOverlay.Mark] {
         // Re-fit on draw as well as on cache read: the boxes are stored per
         // page, and a page whose OCR arrived after the detection went out with
         // an answer ending a line early.
@@ -711,9 +705,9 @@ struct PageCompositeView: View {
             let verdict = AnswerRegionVerdict.of(result)
             return AnswerRegionOverlay.Mark(
                 ref: result.questionRef,
-                box: AnswerRegionOverlay.clampedToMargin(
+                box: AnswerRegionOverlay.clampedOffLeft(
                     region.answerBox,
-                    marginLeft: marginLeft
+                    marginRight: marginRight
                 ),
                 verdict: verdict,
                 value: verdict == .undecided ? result.aiMark : result.finalMark,
@@ -807,7 +801,14 @@ struct PageCompositeView: View {
             texts: texts,
             ocrBlocks: pageBlocks,
             printedBlocks: printedBlocks(pageBlocks),
-            pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
+            // The score column sits on the left, so a note starts to the
+            // right of it: a comment under the marks reads as part of the
+            // margin.
+            pageMargins: {
+                let margins = MarkLabelLayout.pageMargins(for: pageBlocks)
+                let column = boxes.map(\.rect.maxX).max() ?? 0
+                return (left: max(margins.left, column + 0.008), right: margins.right)
+            }(),
             ink: inkMap,
             answerAnchors: anchors,
             obstacles: boxes.map(\.rect)
@@ -820,8 +821,22 @@ struct PageCompositeView: View {
     /// otherwise treat the student's own answer as printable space and land on
     /// top of it. A line that falls inside an answer region is writing; every
     /// other line is the sheet.
+    ///
+    /// The zone is the fitted box *plus a line below it*. A box stops at the
+    /// writing it recognised, and the next handwritten line is often the one
+    /// OCR merged with the printed question under it — reading only the box
+    /// left that line looking like print, and notes parked on the student's
+    /// last line.
     private func printedBlocks(_ blocks: [OCRTextBlock]) -> [OCRTextBlock] {
-        let answers = pageRegions.values.map { $0.answerBox.cgRect }
+        let answers = pageRegions.values.map { region in
+            let box = region.answerBox
+            return CGRect(
+                x: box.x,
+                y: box.y,
+                width: box.w,
+                height: box.h + 0.055
+            )
+        }
         return blocks.filter { block in
             let rect = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
             let area = max(rect.width * rect.height, 0.0001)

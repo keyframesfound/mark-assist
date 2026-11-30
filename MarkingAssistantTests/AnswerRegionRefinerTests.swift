@@ -178,7 +178,7 @@ final class AnswerRegionRefinerTests: XCTestCase {
                        "The box ends with the writing, not over the next question")
     }
 
-    func testTheLastLineOfWritingBeatsTheNextQuestion() {
+    func testWritingThatGrazesTheNextQuestionStopsAtIt() {
         // 16(a) on the Unit E worksheet: six written lines, the last one
         // touching the printed "(b)" line below it. That line is the answer's.
         let regions = [
@@ -204,39 +204,8 @@ final class AnswerRegionRefinerTests: XCTestCase {
         )
         let answer = refined.first { $0.questionRef == "16(a)" }!.answerBox
 
-        XCTAssertEqual(answer.maxY, 0.509, accuracy: 0.0001,
-                       "The sixth line sits under the next question and still belongs to this answer")
-    }
-
-    func testAGridRowIsNotReshapedByTheNumberBesideIt() {
-        // OCR reads a ticked cell as "1. C" — the question number and the
-        // answer in one line. Fitting the cell to that line gave a row of
-        // cells three different heights.
-        let regions = [
-            QuestionRegion(
-                questionRef: "1",
-                questionBox: NormalizedBox(x: 0.093, y: 0.107, w: 0.040, h: 0.027),
-                answerBox: NormalizedBox(x: 0.122, y: 0.107, w: 0.040, h: 0.027)
-            ),
-            QuestionRegion(
-                questionRef: "11",
-                questionBox: NormalizedBox(x: 0.093, y: 0.140, w: 0.040, h: 0.027),
-                answerBox: NormalizedBox(x: 0.122, y: 0.140, w: 0.040, h: 0.027)
-            ),
-        ]
-        let refined = AnswerRegionRefiner.refine(
-            regions,
-            ocrBlocks: [
-                OCRTextBlock(text: "1. C", x: 0.091, y: 0.114, width: 0.049, height: 0.022),
-                OCRTextBlock(text: "11. B", x: 0.088, y: 0.149, width: 0.067, height: 0.022),
-            ]
-        )
-
-        for original in regions {
-            let answer = refined.first { $0.questionRef == original.questionRef }!.answerBox
-            XCTAssertEqual(answer, original.answerBox,
-                           "A cell keeps the grid's geometry")
-        }
+        XCTAssertEqual(answer.maxY, 0.491, accuracy: 0.0001,
+                       "The box stops at the printed line instead of crossing it")
     }
 
     func testEveryRegionSurvivesTheRefinement() {

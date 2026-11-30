@@ -46,6 +46,29 @@ struct AnswerRegionOverlay: View {
     /// Keeps a region clear of the margin column, where the score boxes and
     /// their tick buttons live. A wash that touches a box reads as if the two
     /// were one control; a gap of a few points is enough to separate them.
+    /// Keeps an outline clear of a column on the left.
+    ///
+    /// The wash must not touch the score boxes, which is why a region stops
+    /// short of the column rather than running under it. It keeps a sliver of
+    /// room on the other side, though: a paper that starts its answers at the
+    /// left edge would otherwise have the first word of every answer cut off.
+    static func clampedOffLeft(
+        _ box: NormalizedBox,
+        marginRight: CGFloat,
+        gap: CGFloat = 0.006,
+        overflow: CGFloat = 0.02
+    ) -> NormalizedBox {
+        let limit = marginRight + gap - overflow
+        guard limit < box.maxX - 0.02 else { return box }
+        guard box.minX < limit else { return box }
+        return NormalizedBox(
+            x: limit,
+            y: box.y,
+            w: box.maxX - limit,
+            h: box.h
+        )
+    }
+
     static func clampedToMargin(
         _ box: NormalizedBox,
         marginLeft: CGFloat,
