@@ -10,21 +10,23 @@ import Foundation
 /// ends — its anchor sits just past the handwriting — so a conservative box
 /// around that anchor keeps the feature working while the detector is retried.
 enum AnswerRegionFallback {
-    /// How far left of the anchor the answer is assumed to run.
-    static let width: Double = 0.30
-    /// The handwriting's height around its own line.
-    static let height: Double = 0.055
+    /// How wide the answer is assumed to run. The anchor points *at* the
+    /// answer — sometimes at its first word, sometimes at its last — so the
+    /// box is centred on it rather than reaching out to one side. Reaching
+    /// left of an anchor that sits on a word's first letter is what put a box
+    /// over the printed question number on a paper written from the margin.
+    static let width: Double = 0.14
+    /// The handwriting's height around its own line. Kept to one line: the
+    /// refiner grows it to the rest of the writing when the page has any.
+    static let height: Double = 0.036
 
     static func region(for result: QuestionResult) -> QuestionRegion? {
         guard result.anchorX.isFinite, result.anchorY.isFinite,
               result.anchorX > 0, result.anchorY > 0
         else { return nil }
-        let box = NormalizedBox(
-            x: max(result.anchorX - width, 0.02),
-            y: max(result.anchorY - height / 2, 0.01),
-            w: min(width, result.anchorX - 0.01),
-            h: height
-        )
+        let left = min(max(result.anchorX - width / 2, 0.02), 0.98 - width)
+        let top = min(max(result.anchorY - height / 2, 0.01), 0.99 - height)
+        let box = NormalizedBox(x: left, y: top, w: width, h: height)
         guard box.isPlausible else { return nil }
         return QuestionRegion(questionRef: result.questionRef, questionBox: box, answerBox: box)
     }

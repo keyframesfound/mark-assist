@@ -101,12 +101,27 @@ final class AnswerRegionVerdictTests: XCTestCase {
 
     /// The outline stops short of the score-box column: a wash touching a box
     /// reads as part of the control rather than as the answer's area.
-    func testARegionStopsBeforeTheMarginColumn() {
+    ///
+    /// It keeps a sliver of room past that line, though. A paper that prints
+    /// its answers in the right margin — a True/False pair running to the edge
+    /// — ends a few points past the column, and cutting exactly at the column
+    /// chopped the last word off the answer the outline was meant to frame.
+    /// The score box is opaque and drawn above, so a sliver underneath is not
+    /// visible; a decapitated answer is.
+    func testARegionStopsAtTheMarginColumnButKeepsItsLastWord() {
         let box = NormalizedBox(x: 0.06, y: 0.30, w: 0.90, h: 0.08)
         let clamped = AnswerRegionOverlay.clampedToMargin(box, marginLeft: 0.918)
-        XCTAssertEqual(clamped.maxX, 0.912, accuracy: 0.0001)
+        XCTAssertEqual(clamped.maxX, 0.918 - 0.006 + 0.02, accuracy: 0.0001)
         XCTAssertEqual(clamped.minX, 0.06, accuracy: 0.0001)
         XCTAssertEqual(clamped.h, 0.08, accuracy: 0.0001)
+    }
+
+    /// A region that would run well under the column is still cut: the sliver
+    /// is for a word that ends at the edge, not for a box hidden by the boxes.
+    func testARegionRunningUnderTheColumnIsStillCut() {
+        let box = NormalizedBox(x: 0.06, y: 0.30, w: 0.94, h: 0.08)
+        let clamped = AnswerRegionOverlay.clampedToMargin(box, marginLeft: 0.918)
+        XCTAssertEqual(clamped.maxX, 0.918 - 0.006 + 0.02, accuracy: 0.0001)
     }
 
     func testARegionAlreadyClearOfTheMarginIsLeftAlone() {

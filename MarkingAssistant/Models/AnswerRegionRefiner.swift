@@ -1,32 +1,36 @@
 import Foundation
 
-/// Grows a detected answer box down to the work the page actually holds, and
-/// trims it when detection has run into the next question.
+/// Fits a detected answer box to the writing the page actually holds.
 ///
-/// The vision pass is reliable about where an answer starts and unreliable
-/// about where it stops. On the Unit E paper it left the last handwriting line
-/// outside the box for 16(d), and on 17(d) it swallowed the printed start of
-/// the next question. The page already knows both edges — the next question's
-/// number, and the OCR lines of the answer itself — so the boxes follow them
-/// instead of the model's guess.
+/// The vision pass is good at *where* an answer is and poor at its edges: on a
+/// wide paper it returns the whole option line for a ticked letter, and the
+/// answer box for a written answer runs to the printed margin instead of to
+/// the last stroke. The page already knows where the ink is — on-device OCR
+/// reads handwriting as text — so the box follows the recognised lines instead
+/// of the model's guess.
 ///
 /// Deterministic and free: no second vision pass, no network.
 enum AnswerRegionRefiner {
     /// Clear space kept between an answer and the next printed question.
     static let gap = 0.006
-    /// A trim never cuts an answer box below one line of handwriting.
-    private static let minimumAnswerHeight = 0.012
     /// Half a line of breathing room past the last recognised stroke.
     private static let inkPadding = 0.004
-    /// The gap between two lines of the same answer. Handwriting sits a
-    /// couple of points apart; a printed heading, a section title or the page
-    /// footer starts after a wider one.
-    private static let lineGap = 0.012
-    /// More empty paper than this under the last recognised line means the box
-    /// is not framing the answer: it was written by an earlier build, or the
-    /// model guessed a whole section. Trimming it back is safe above three
-    /// lines; below that the box is left alone.
-    private static let overshoot = 0.08
+    /// A trim never cuts an answer box below one line of handwriting.
+    private static let minimumAnswerHeight = 0.012
+    /// The widest gap that still counts as the next line of the same answer.
+    /// Handwriting sits a line apart; printed text further down starts after a
+    /// wider gap than this.
+    private static let lineGap = 0.018
+    /// A line this much further left than anything written so far, and this
+    /// wide, is the printed page rather than the student: it is the next
+    /// question or a heading, and the answer ended above it. A long answer
+    /// whose own lines all start at the page margin never trips this — its
+    /// lines share a left edge.
+    private static let printedLineWidth = 0.35
+    /// A box wider than this after fitting swallowed the page, not an answer.
+    static let widestPlausible: Double = 0.82
+    /// Nor can an answer be this tall and still be one answer.
+    static let tallestPlausible: Double = 0.30
 
     static func refine(
         _ regions: [QuestionRegion],
@@ -54,24 +58,27 @@ enum AnswerRegionRefiner {
 
             // Detection that reached into the next question's printed line is
             // wrong about the end; the floor is right.
-            // A row of multiple-choice ticks starts level with its question,
-            // so its floor sits above the answer itself: those are not
-            // answers running long, they are a grid, and they stay put.
             if nextQuestionTop < 0.999, floor >= answer.minY, answer.maxY > floor {
                 let trimmed = max(floor, answer.minY + minimumAnswerHeight)
                 answer.h = max(trimmed - answer.y, 0.001)
             }
 
-            if let run = inkRunBottom(below: answer, floor: floor, blocks: ocrBlocks) {
-                // The writing wins. A student who writes into the margin beside
-                // the next question still wrote the answer there, and a box that
-                // stops at that question's top leaves the last line outside —
-                // which is exactly the complaint this fixes.
-                let target = run > floor ? run + inkPadding : min(run + inkPadding, floor)
-                if target > answer.maxY {
-                    answer.h = target - answer.y
-                } else if answer.maxY - target > overshoot {
-                    answer.h = max(target - answer.y, minimumAnswerHeight)
+            if let run = inkRun(below: answer, floor: floor, blocks: ocrBlocks) {
+                // The writing wins on both axes. The box's own top and left
+                // are kept where ink already fills them — the model is good
+                // at where an answer starts — and only the edges the page
+                // disagrees with are replaced.
+                let left = max(run.minX - inkPadding, answer.minX - 0.02)
+                let right = min(run.maxX + inkPadding, answer.maxX + 0.03)
+                if right - left > 0.04 {
+                    answer.x = left
+                    answer.w = right - left
+                }
+                let bottom = max(min(run.maxY + inkPadding, floor), answer.minY + minimumAnswerHeight)
+                // Grow to the last stroke, or cut back to it when detection
+                // ran on into the printed page.
+                if abs(bottom - answer.maxY) > 0.001 {
+                    answer.h = bottom - answer.minY
                 }
             }
 
@@ -86,38 +93,49 @@ enum AnswerRegionRefiner {
         return refined
     }
 
-    /// The lowest line in the run of writing that starts at this answer.
+    /// The ink that belongs to this answer: the run of recognised lines that
+    /// starts inside the box and continues at handwriting spacing.
     ///
-    /// OCR sees handwriting as text, so its line boxes are the only free
-    /// measure of where the student stopped writing. But OCR also reads the
-    /// printed page: the section heading and the next question below a
-    /// multiple-choice tick, or the footer under the last answer, are not part
-    /// of the answer. Following only the *contiguous* run — each line starting
-    /// where the previous one ended, within a line's gap — keeps the box on the
-    /// student's work and off everything printed below it.
-    private static func inkRunBottom(
+    /// OCR also reads the printed page, so a run stops when the next line is
+    /// further away than a line of writing, or when it is a full-width line
+    /// starting at the page's own text margin — that is the next printed
+    /// question, and the answer is over.
+    private static func inkRun(
         below answer: NormalizedBox,
         floor: Double,
         blocks: [OCRTextBlock]
-    ) -> Double? {
-        let start = answer.minY - inkPadding
+    ) -> (minX: Double, maxX: Double, maxY: Double)? {
         let lines = blocks
-            .filter { $0.y >= start && $0.y <= floor && $0.height > 0 }
-            .sorted { $0.y < $1.y }
+            .filter { block in
+                guard block.height > 0, block.y < floor else { return false }
+                guard block.y >= answer.minY - 0.010 else { return false }
+                let overlap = min(block.x + block.width, answer.maxX)
+                    - max(block.x, answer.minX)
+                return overlap > 0.02
+            }
+            .sorted { $0.y == $1.y ? $0.x < $1.x : $0.y < $1.y }
 
-        // The run has to begin at this answer. If the first recognised line is
-        // already a gap below the box, OCR did not see the student's ink and
-        // anything further down belongs to the page, not the answer.
-        guard let first = lines.first, first.y <= answer.maxY + lineGap else {
-            return nil
-        }
-        var runBottom = min(first.y + first.height, floor)
+        // The run has to *begin* at this answer. A first recognised line
+        // already a gap below the box means OCR did not see the student's ink,
+        // and whatever it read further down belongs to the page.
+        guard let first = lines.first, first.y <= answer.maxY + lineGap else { return nil }
+        var minX = first.x
+        var maxX = first.x + first.width
+        var runBottom = min(first.y + first.height, max(floor, first.y))
+        var previousHeight = first.height
+
         for line in lines.dropFirst() {
-            // A break here means white space wider than a line gap: the run
-            // has ended, whatever OCR read further down.
-            guard line.y <= runBottom + lineGap else { break }
-            runBottom = max(runBottom, min(line.y + line.height, floor))
+            let reach = max(lineGap, previousHeight * 0.75)
+            guard line.y <= runBottom + reach else { break }
+            guard line.y < floor else { break }
+            // A wide line that starts left of everything written so far is
+            // the printed page, not the student's next line.
+            if line.x < minX - 0.01, line.width > printedLineWidth { break }
+            minX = min(minX, line.x)
+            maxX = max(maxX, line.x + line.width)
+            runBottom = max(runBottom, min(line.y + line.height, max(floor, line.y)))
+            previousHeight = line.height
         }
-        return runBottom
+        return (minX, maxX, runBottom)
     }
 }

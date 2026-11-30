@@ -774,6 +774,33 @@ final class LibraryFlowUITests: XCTestCase {
         }
     }
 
+    /// scratch: areas + notes on the imported Vicky Wong paper
+    func testZzAreas() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-allowRegions"]
+        app.launch()
+        settleLaunch(app)
+
+        openClass(app, named: "Unit E")
+        sleep(2)
+        let card = cardButton(app, "Unit E — Digital Learning")
+        guard card.waitForExistence(timeout: 10) else { throw XCTSkip("no Unit E") }
+        card.tap()
+        sleep(3)
+        let studentCard = app.staticTexts["submission-Vicky Wong"]
+        XCTAssertTrue(studentCard.waitForExistence(timeout: 15))
+        studentCard.tap()
+        sleep(30)
+        shot(app, "01-page1")
+        let nextPage = app.buttons["PageNext"]
+        for index in 2...4 where nextPage.waitForExistence(timeout: 4) {
+            nextPage.tap()
+            sleep(30)
+            shot(app, String(format: "%02d-page%d", index, index))
+            if !nextPage.isHittable { break }
+        }
+    }
+
     /// scratch: short comments on the current marked paper
     func testZzShortNotes() throws {
         let app = XCUIApplication()

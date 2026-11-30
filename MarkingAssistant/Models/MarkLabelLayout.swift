@@ -456,15 +456,24 @@ enum MarkLabelLayout {
 
     /// Whether a question earns a note at all.
     ///
-    /// A one-mark question is an option to circle or a number to write; the
-    /// score box beside it already says what happened, and a note that repeats
-    /// the option just crowds the grid. The same goes for a single-line answer
-    /// area, which is the "really short" case: there is nothing to explain
-    /// that the mark does not.
-    static func wantsNote(maxMark: Double, regionHeight: Double?) -> Bool {
-        guard maxMark > 1 else { return false }
-        if let regionHeight, regionHeight <= 0.035 { return false }
-        return true
+    /// What decides it is the *answer*, not the mark. A one-mark question can
+    /// be a circled option — where the score box already says everything and a
+    /// note only crowds the grid — or a written sentence that fully explains
+    /// why the mark was lost. Gating on the mark alone hid every note on a
+    /// paper whose whole second half is one-mark written answers, so the gate
+    /// reads the answer's shape instead: a strip of paper (a ticked option, a
+    /// word in a blank) gets no note, anything with a line of writing in it
+    /// does.
+    ///
+    /// Without a detected region there is nothing to measure, and the old rule
+    /// stands.
+    static func wantsNote(maxMark: Double, region: NormalizedBox?) -> Bool {
+        guard let region else { return maxMark > 1 }
+        // A written answer spends width on the page. A ticked option or a word
+        // in a blank is tall-ish but narrow, and a multi-line answer in a
+        // narrow column is the one case the width test misses — both need to
+        // be wider than a letter box before the height means anything.
+        return region.w > 0.28 || (region.w > 0.10 && region.h > 0.05)
     }
 
     /// How wide a note may be. Not the answer's column — the printed page is

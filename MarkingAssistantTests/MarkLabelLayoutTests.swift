@@ -390,14 +390,51 @@ final class MarkLabelLayoutTests: XCTestCase {
         )
     }
 
-    /// Options and one-line answers do not get a note: a mark's own box says
+    /// Options and one-word blanks never get a note: a mark's own box says
     /// everything, and a comment there only crowds the grid.
-    func testOnlyLongerAnswersEarnANote() {
-        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 1, regionHeight: 0.12))
-        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 1, regionHeight: nil))
-        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 2, regionHeight: 0.03))
-        XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 2, regionHeight: 0.12))
-        XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 3, regionHeight: nil))
+    func testAStripOfAnswerEarnsNoNote() {
+        // A ticked True/False, a circle round an option, a word in a blank.
+        XCTAssertFalse(MarkLabelLayout.wantsNote(
+            maxMark: 1,
+            region: NormalizedBox(x: 0.77, y: 0.18, w: 0.13, h: 0.02)
+        ))
+        XCTAssertFalse(MarkLabelLayout.wantsNote(
+            maxMark: 1,
+            region: NormalizedBox(x: 0.89, y: 0.65, w: 0.06, h: 0.01)
+        ))
+    }
+
+    /// A written answer earns one whatever it is worth. The mark is not what
+    /// decides: a one-mark question whose answer is a sentence has just as
+    /// much to explain as a two-mark one, and gating on the mark hid every
+    /// note on the written half of a paper made of one-mark questions.
+    func testAWrittenAnswerEarnsANoteAtAnyMark() {
+        XCTAssertTrue(MarkLabelLayout.wantsNote(
+            maxMark: 1,
+            region: NormalizedBox(x: 0.18, y: 0.33, w: 0.72, h: 0.07)
+        ))
+        XCTAssertTrue(MarkLabelLayout.wantsNote(
+            maxMark: 1,
+            region: NormalizedBox(x: 0.22, y: 0.82, w: 0.55, h: 0.03)
+        ))
+        // Two lines in a narrow column: wide enough is not the only test.
+        XCTAssertTrue(MarkLabelLayout.wantsNote(
+            maxMark: 1,
+            region: NormalizedBox(x: 0.2, y: 0.5, w: 0.2, h: 0.06)
+        ))
+        // A tall, narrow box is the printed answer square a tick was put in,
+        // not a written answer.
+        XCTAssertFalse(MarkLabelLayout.wantsNote(
+            maxMark: 1,
+            region: NormalizedBox(x: 0.864, y: 0.592, w: 0.045, h: 0.058)
+        ))
+    }
+
+    /// Without a region there is nothing to measure, so the old rule stands.
+    func testWithoutARegionTheMarkDecides() {
+        XCTAssertFalse(MarkLabelLayout.wantsNote(maxMark: 1, region: nil))
+        XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 2, region: nil))
+        XCTAssertTrue(MarkLabelLayout.wantsNote(maxMark: 3, region: nil))
     }
 
     /// A long note keeps its whole sentence: the row runs wider first, and

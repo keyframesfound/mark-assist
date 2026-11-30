@@ -475,8 +475,8 @@ struct AnswerCropView: View {
         guard !results.isEmpty else { return [:] }
         var texts: [String: String] = [:]
         for result in results {
-            let height: Double? = regions[result.questionRef]?.answerBox.h
-            guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, regionHeight: height)
+            let region = regions[result.questionRef]?.answerBox
+            guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, region: region)
             else { continue }
             let raw = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !raw.isEmpty else { continue }

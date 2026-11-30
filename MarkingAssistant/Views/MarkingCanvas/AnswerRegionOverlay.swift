@@ -49,9 +49,14 @@ struct AnswerRegionOverlay: View {
     static func clampedToMargin(
         _ box: NormalizedBox,
         marginLeft: CGFloat,
-        gap: CGFloat = 0.006
+        gap: CGFloat = 0.006,
+        /// How far an answer may reach into the column before it is cut. The
+        /// score box is drawn opaque on top, so a sliver underneath is
+        /// invisible; cutting there instead chopped the last word off an
+        /// answer printed in the paper's right margin.
+        overflow: CGFloat = 0.02
     ) -> NormalizedBox {
-        let limit = marginLeft - gap
+        let limit = marginLeft - gap + overflow
         guard limit > box.minX + 0.02 else { return box }
         guard box.maxX > limit else { return box }
         return NormalizedBox(

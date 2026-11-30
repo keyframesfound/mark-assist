@@ -684,16 +684,17 @@ struct PageCompositeView: View {
         let fallbacks = AnswerRegionFallback.regions(for: visibleResults)
         for (ref, fallback) in fallbacks {
             guard let detected = stored[ref] else {
+                // The pass skipped this question entirely: the anchor is the
+                // only hint the page has left.
                 stored[ref] = fallback
                 continue
             }
-            // A one-mark answer is a written word or a ticked letter. When the
-            // vision box is the size of a cell — tall, wide, or both — it is
-            // framing the table rather than the writing, and the anchor box is
-            // closer to the truth. Otherwise the detected box is used: at that
-            // size the pass is usually right, and the anchor box is a coarse
-            // rectangle that would be a step backwards.
-            if detected.answerBox.h > 0.075 || detected.answerBox.w > 0.34 {
+            // Detection is kept whenever it found *something*, however coarse:
+            // the refiner fits every box to the ink below, and a detected box
+            // that merely runs wide becomes tight there. Only a box that
+            // swallowed the page is worth discarding outright.
+            if detected.answerBox.w > AnswerRegionRefiner.widestPlausible
+                || detected.answerBox.h > AnswerRegionRefiner.tallestPlausible {
                 stored[ref] = fallback
             }
         }
@@ -757,8 +758,8 @@ struct PageCompositeView: View {
         for result in results {
             // Options and one-line answers get no note: the score box is the
             // whole message there.
-            let height: Double? = pageRegions[result.questionRef]?.answerBox.h
-            guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, regionHeight: height)
+            let region = pageRegions[result.questionRef]?.answerBox
+            guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, region: region)
             else { continue }
             let raw = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !raw.isEmpty else { continue }

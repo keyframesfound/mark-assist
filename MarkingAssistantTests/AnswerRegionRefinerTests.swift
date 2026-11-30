@@ -131,6 +131,53 @@ final class AnswerRegionRefinerTests: XCTestCase {
                        "The box must end with the writing, not the footer")
     }
 
+    func testAWideBoxIsTrimmedToTheWrittenWords() {
+        // The report this fixes: on a paper indented from the left margin the
+        // pass framed the whole line — from the paper's edge to the printed
+        // margin — for a two-word answer. Only the writing should be framed.
+        let refined = AnswerRegionRefiner.refine(
+            [
+                QuestionRegion(
+                    questionRef: "D1(a)",
+                    questionBox: NormalizedBox(x: 0.145, y: 0.064, w: 0.70, h: 0.024),
+                    answerBox: NormalizedBox(x: 0.17, y: 0.092, w: 0.68, h: 0.026)
+                )
+            ],
+            ocrBlocks: [
+                OCRTextBlock(text: "validictates leat", x: 0.182, y: 0.099, width: 0.128, height: 0.015)
+            ]
+        )
+
+        let answer = refined[0].answerBox
+        XCTAssertEqual(answer.minX, 0.178, accuracy: 0.0001,
+                       "The box starts at the first stroke")
+        XCTAssertEqual(answer.maxX, 0.314, accuracy: 0.0001,
+                       "and ends at the last one, not at the printed margin")
+    }
+
+    func testAQuestionLineBelowALongAnswerDoesNotExtendTheBox() {
+        // D1(b)(iii) runs to two written lines; the next printed question
+        // starts just under them and must not be swallowed. Its line begins
+        // further left than anything the student wrote.
+        let refined = AnswerRegionRefiner.refine(
+            [
+                QuestionRegion(
+                    questionRef: "D1(b)(iii)",
+                    questionBox: NormalizedBox(x: 0.145, y: 0.292, w: 0.66, h: 0.025),
+                    answerBox: NormalizedBox(x: 0.17, y: 0.33, w: 0.70, h: 0.105)
+                )
+            ],
+            ocrBlocks: [
+                OCRTextBlock(text: "It's important", x: 0.185, y: 0.338, width: 0.244, height: 0.021),
+                OCRTextBlock(text: "prove that", x: 0.185, y: 0.371, width: 0.094, height: 0.015),
+                OCRTextBlock(text: "(c) Leaf A is removed", x: 0.146, y: 0.399, width: 0.708, height: 0.018)
+            ]
+        )
+
+        XCTAssertEqual(refined[0].answerBox.maxY, 0.390, accuracy: 0.0001,
+                       "The box ends with the writing, not over the next question")
+    }
+
     func testEveryRegionSurvivesTheRefinement() {
         let regions = (0..<5).map { index in
             region("\(index)", questionY: 0.1 * Double(index), answerY: 0.1 * Double(index) + 0.04)
