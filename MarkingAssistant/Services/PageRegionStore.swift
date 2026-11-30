@@ -32,7 +32,9 @@ actor PageRegionStore {
             return existing
         }
 
-        let signature = QuestionRegionSet.signature(for: refs)
+        let asked = Set(refs.map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        })
         let imageURL = FileStorageManager.shared.resolve(imageRelativePath)
         let directory = imageURL.deletingLastPathComponent()
         let fileURL = directory.appendingPathComponent("regions_page_\(pageIndex).json")
@@ -40,7 +42,7 @@ actor PageRegionStore {
         if let data = try? Data(contentsOf: fileURL),
            var stored = try? JSONDecoder().decode(QuestionRegionSet.self, from: data),
            stored.version == QuestionRegionSet.currentVersion,
-           stored.refsSignature == signature {
+           stored.regions.contains(where: { asked.contains($0.questionRef) }) {
             // Boxes written before the refiner existed end where the model
             // guessed. Re-fit them on read, from the page's own OCR lines, so
             // a cache hit gets the same geometry a fresh detection would.
@@ -139,14 +141,26 @@ actor PageRegionStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? encoded.write(to: fileURL, options: .atomic)
     }
+    /// Cache hit: a stored set of the current shape that answers at least one
+    /// of the questions being asked about.
+    ///
+    /// It used to demand an exact match on the whole requested ref list, and
+    /// that list changes as the rubric loads — the page outlines itself while
+    /// the specs are still arriving, so the detection was made for one list
+    /// and the canvas then asked with another. Every mismatch threw away a
+    /// good detection and started a fresh vision pass, and a page drawn
+    /// mid-pass fell back to anchor rectangles. A stored set for this page is
+    /// this page's geometry: the refs that are there are used, and a question
+    /// the pass never answered is backfilled as before.
     private func dictionary(
         from set: QuestionRegionSet?,
         refs: [String]
     ) -> [String: QuestionRegion]? {
         guard let set,
-              set.version == QuestionRegionSet.currentVersion,
-              set.refsSignature == QuestionRegionSet.signature(for: refs)
+              set.version == QuestionRegionSet.currentVersion
         else { return nil }
+        let asked = Set(refs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        guard set.regions.contains(where: { asked.contains($0.questionRef) }) else { return nil }
         return Dictionary(
             set.regions.map { ($0.questionRef, $0) },
             uniquingKeysWith: { first, _ in first }

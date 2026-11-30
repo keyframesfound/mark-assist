@@ -374,6 +374,7 @@ struct PageCompositeView: View {
                    ) {
                     pageRegions = fresh
                 }
+
             }
         }
         .aspectRatio(page.width / max(page.height, 1), contentMode: .fit)
