@@ -25,23 +25,25 @@ struct MarkLabelOverlay: View {
     var solidRefs: Set<String> = []
 
     /// The note's type size, tied to the page width so it reads the same on
-    /// the full paper and in a zoomed card. 1.7% of the sheet is the 12 px the
-    /// prototype settled on at 1149 px wide.
+    /// the full paper and in a zoomed card. 1.5% of the sheet: a note is an
+    /// annotation on the student's work, so it stays a size below the print it
+    /// sits beside.
     private var fontSize: CGFloat {
         min(max(pageWidth * MarkLabelLayout.noteFontFraction, 11), 19)
     }
 
     /// The note's text, with the question's ref in front when the caller
-    /// asked for one. Bold and tinted like the mark's own verdict, so the
-    /// ribbon on the paper matches the score box beside it.
+    /// asked for one. Tinted like the mark's own verdict, so the ribbon on the
+    /// paper matches the score box beside it.
     private func labelText(ref: String, text: String) -> Text {
         // The prototype's ink: near-black body, verdict-tinted ref. The ref
         // carries the colour so a glance down the page finds the marks that
         // lost something, while the sentence itself stays plain enough to read
         // over ruling.
         // The whole note takes the mark's colour — green when the question
-        // earned its marks, red when it did not — and sits in bold, so the
-        // verdict is what the eye catches first on a busy sheet.
+        // earned its marks, red when it did not — so the verdict is what the
+        // eye catches first on a busy sheet. The ref is a touch heavier than
+        // the sentence; the sentence stays light.
         let tint = tints[ref] ?? Color(red: 0.18, green: 0.18, blue: 0.16)
         // Medium, not bold: the note is an annotation on someone's work, not a
         // heading. A face that heavy shouted over the handwriting it explains.
