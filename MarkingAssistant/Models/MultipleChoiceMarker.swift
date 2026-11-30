@@ -113,12 +113,26 @@ enum MultipleChoiceMarker {
 
     // MARK: - Small pieces
 
+    /// The letter a scheme's model answer commits to, if it commits to one.
+    ///
+    /// Schemes write the key two ways on the same paper: a bare `B`, and
+    /// `B - Neutral wrists and breaks reduce strain…`. The explanation is
+    /// useful, but it is not a written answer — the key is still one letter.
+    /// What separates the two is punctuation right after the letter: `B —`,
+    /// `B.`, `B)`, `B:` are keys, while `A computer needs a mouse` is a
+    /// sentence that happens to start with an option letter.
     private static func singleLetter(_ text: String) -> Character? {
-        let stripped = trimmed(text).uppercased()
-            .trimmingCharacters(in: .punctuationCharacters)
-        guard stripped.count == 1, let letter = stripped.first, "ABCDE".contains(letter)
-        else { return nil }
-        return letter
+        var stripped = trimmed(text).uppercased()
+        while let first = stripped.first, !first.isLetter, !first.isNumber {
+            stripped.removeFirst()
+        }
+        guard let letter = stripped.first, "ABCDE".contains(letter) else { return nil }
+        // Spaces are not the signal: "B - reason" has one before the dash,
+        // "A computer needs…" has one before a word. The punctuation after
+        // the letter is.
+        let rest = stripped.dropFirst().drop(while: { $0 == " " })
+        guard let next = rest.first else { return letter }
+        return "-–—:.,)".contains(next) ? letter : nil
     }
 
     private static func trimmed(_ text: String) -> String {

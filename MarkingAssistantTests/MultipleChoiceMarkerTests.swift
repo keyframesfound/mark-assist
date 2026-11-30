@@ -47,7 +47,7 @@ final class MultipleChoiceMarkerTests: XCTestCase {
     func testOnlyOneLetterKeysCount() {
         let rubric = [
             question("1", modelAnswer: "B"),
-            // A written answer wearing a letter is not a key.
+            // A key with its reason is still a key.
             question("2", modelAnswer: "B — because the licence forbids redistribution"),
             // Two marks is not a multiple-choice question.
             question("3", modelAnswer: "D", maxMark: 2),
@@ -55,7 +55,7 @@ final class MultipleChoiceMarkerTests: XCTestCase {
             question("4", modelAnswer: "(c)"),
         ]
         let keys = MultipleChoiceMarker.key(from: rubric)
-        XCTAssertEqual(keys, ["1": "B", "4": "C"])
+        XCTAssertEqual(keys, ["1": "B", "2": "B", "4": "C"])
     }
 
     // MARK: - The answer
@@ -110,6 +110,27 @@ final class MultipleChoiceMarkerTests: XCTestCase {
         XCTAssertEqual(result.questions[1].feedback, "Chose D — the key answer, full mark.")
         XCTAssertEqual(result.questions[1].confidence, "high")
         XCTAssertEqual(result.overallComment, "Good.")
+    }
+
+    func testAKeyWithItsReasonIsStillAKey() {
+        // The same scheme on two runs: once "B", once "B - Neutral wrists and
+        // breaks reduce strain from repeated movements." Both commit to B.
+        let rubric = [
+            question("1", modelAnswer: "B"),
+            question("2", modelAnswer: "B - Neutral wrists and breaks reduce strain"),
+            question("3", modelAnswer: "D — Consistency and readable text"),
+            question("4", modelAnswer: "C) Accessible text for assistive technology"),
+        ]
+        XCTAssertEqual(
+            MultipleChoiceMarker.key(from: rubric),
+            ["1": "B", "2": "B", "3": "D", "4": "C"]
+        )
+    }
+
+    func testASentenceStartingWithAnOptionLetterIsNotAKey() {
+        // "A computer needs a mouse." is a written one-mark answer.
+        let rubric = [question("5", modelAnswer: "A computer needs a mouse and a screen")]
+        XCTAssertTrue(MultipleChoiceMarker.key(from: rubric).isEmpty)
     }
 
     func testAModelRefIsMatchedInAnySpelling() {
