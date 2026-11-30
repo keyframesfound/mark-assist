@@ -204,8 +204,38 @@ final class AnswerRegionRefinerTests: XCTestCase {
         )
         let answer = refined.first { $0.questionRef == "16(a)" }!.answerBox
 
-        XCTAssertEqual(answer.maxY, 0.491, accuracy: 0.0001,
+        XCTAssertEqual(answer.maxY, 0.489, accuracy: 0.0001,
                        "The box stops at the printed line instead of crossing it")
+    }
+
+    func testWritingThatRunsIntoTheNextQuestionStopsAtItsLine() {
+        // 17(a) on the worksheet: the student's third line is written across
+        // the printed "(b) State ONE benefit ..." line. The outline must stop
+        // above that question, not enclose it.
+        let regions = [
+            QuestionRegion(
+                questionRef: "17(a)",
+                questionBox: NormalizedBox(x: 0.075, y: 0.198, w: 0.82, h: 0.031),
+                answerBox: NormalizedBox(x: 0.089, y: 0.237, w: 0.794, h: 0.075)
+            ),
+            QuestionRegion(
+                questionRef: "17(b)",
+                questionBox: NormalizedBox(x: 0.075, y: 0.318, w: 0.82, h: 0.034),
+                answerBox: NormalizedBox(x: 0.075, y: 0.349, w: 0.684, h: 0.079)
+            ),
+        ]
+        let refined = AnswerRegionRefiner.refine(
+            regions,
+            ocrBlocks: [
+                line(0.248, height: 0.026), line(0.268, height: 0.037),
+                // The overflow line: it starts above the (b) line and runs past it.
+                line(0.289, height: 0.041),
+            ]
+        )
+        let answer = refined.first { $0.questionRef == "17(a)" }!.answerBox
+
+        XCTAssertEqual(answer.maxY, 0.315, accuracy: 0.0001,
+                       "The outline stops above '(b) State ONE benefit'")
     }
 
     func testEveryRegionSurvivesTheRefinement() {

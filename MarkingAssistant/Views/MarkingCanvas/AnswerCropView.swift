@@ -97,10 +97,10 @@ struct AnswerCropView: View {
         scoreBoxesInteractive && isGeometrySettled && scribbleAvailableNow
     }
 
-    /// Always the left margin, the same side as the full paper: a mark that
+    /// Always the right margin, the same side as the full paper: a mark that
     /// changes side between the crop and the sheet is the same mark in two
     /// places.
-    private var margin: ScoreBox.Margin { .left }
+    private var margin: ScoreBox.Margin { .right }
 
     /// The rows the answers and their boxes actually occupy. Headings and
     /// "(3 marks)" sit well above them and must not push the boxes left.
@@ -123,7 +123,7 @@ struct AnswerCropView: View {
     /// The answer areas to outline: a plausible detected box, drawn at the
     /// mark that will be awarded — the AI's proposal until the teacher settles
     /// it, their own number after.
-    private func regionMarks(marginRight: CGFloat) -> [AnswerRegionOverlay.Mark] {
+    private func regionMarks(marginLeft: CGFloat) -> [AnswerRegionOverlay.Mark] {
         let refined = Dictionary(
             AnswerRegionRefiner.refine(Array(regions.values), ocrBlocks: pageBlocks)
                 .map { ($0.questionRef, $0) },
@@ -136,9 +136,9 @@ struct AnswerCropView: View {
             let verdict = AnswerRegionVerdict.of(result)
             return AnswerRegionOverlay.Mark(
                 ref: result.questionRef,
-                box: AnswerRegionOverlay.clampedOffLeft(
+                box: AnswerRegionOverlay.clampedToMargin(
                     region.answerBox,
-                    marginRight: marginRight
+                    marginLeft: marginLeft
                 ),
                 verdict: verdict,
                 value: verdict == .undecided ? result.aiMark : result.finalMark,
@@ -340,7 +340,7 @@ struct AnswerCropView: View {
             // band's offset puts it on the same page coordinates the score
             // boxes use.
             let marks = showsAnswerAreas
-                ? regionMarks(marginRight: scoreBoxes.map { $0.rect.maxX }.max() ?? 0.06)
+                ? regionMarks(marginLeft: scoreBoxes.map { $0.rect.minX }.min() ?? 0.94)
                 : []
             if !marks.isEmpty {
                 AnswerRegionOverlay(

@@ -32,10 +32,10 @@ enum AnswerRegionRefiner {
     /// printed question. OCR misses a line now and then; cutting at the last
     /// line it saw trimmed real writing short. A wider gap is a genuine end.
     private static let endTolerance: Double = 0.06
-    /// Writing that overruns the next printed line by less than this is
-    /// grazing it, and the box stops at the line. A deeper overrun is a long
-    /// answer written into the space below, and the writing keeps its box.
-    private static let grazeDepth: Double = 0.02
+    /// Clear paper kept above the next question's printed line. The line's
+    /// own OCR box starts a little above its glyphs, so this is the gap that
+    /// puts the border just clear of them rather than through their tops.
+    private static let printClearance: Double = 0.003
     /// Answers narrower than this are cells, not writing: a ticked box, a
     /// letter in a printed square, a word in a blank. The page's grid already
     /// frames them, and fitting them to a recognised line — which OCR reads
@@ -105,13 +105,14 @@ enum AnswerRegionRefiner {
                 //    here" from a small gap trims real writing,
                 //  - at the last stroke when there is a clear blank strip.
                 let bottom: Double
-                if let nextTop = below.min(), strokeEnd > nextTop,
-                   strokeEnd - nextTop <= grazeDepth {
-                    // The writing only reaches the printed line below it. A
-                    // box that crosses that line reads as if it framed the
-                    // next question too; stopping just above it costs the
-                    // descender of one letter and keeps the page legible.
-                    bottom = nextTop - 0.001
+                if let nextTop = below.min(), strokeEnd > nextTop - printClearance {
+                    // The box never crosses the next question's printed line,
+                    // however far the writing runs into it. A border drawn
+                    // through the question below reads as if the answer area
+                    // were both questions at once — the one complaint that
+                    // survived every other fix. The student's overflow line is
+                    // left outside the outline; the ink still shows it.
+                    bottom = nextTop - printClearance
                 } else if strokeEnd > floor {
                     bottom = strokeEnd
                 } else if floor - strokeEnd <= endTolerance {

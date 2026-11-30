@@ -97,7 +97,7 @@ enum ExportService {
     /// The teacher's boxes are a pure function of the answers' anchors, the
     /// margin and the box size, so the export can ask the same question and
     /// get the same squares. The page's OCR blocks are empty on the canvas
-    /// too, which is why both come out left-margin.
+    /// too, which is why both come out right-margin.
     private static func scoreBoxes(
         for page: SubmissionPage,
         in submission: Submission
@@ -105,10 +105,10 @@ enum ExportService {
         let onPage = submission.results.filter { $0.pageIndex == page.pageIndex }
         guard !onPage.isEmpty else { return [] }
         let aspect = page.height / max(page.width, 1)
-        let size = ScoreBox.sizeForMargin(blocks: [], margin: .left, pageAspect: aspect)
+        let size = ScoreBox.sizeForMargin(blocks: [], margin: .right, pageAspect: aspect)
         let placements = ScoreBox.placements(
             for: onPage.map { ($0.questionRef, $0.anchorY) },
-            margin: .left,
+            margin: .right,
             size: size,
             minimumGap: ScoreBox.tickRowFraction,
             bottomReserve: ScoreBox.tickRowFraction
