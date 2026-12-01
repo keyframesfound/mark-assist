@@ -46,7 +46,12 @@ enum HighlightLayoutEngine {
     ) -> [ResolvedHighlight] {
         var requests: [Request] = []
         for question in questions {
-            if !question.evidenceBlockIDs.isEmpty {
+            // Per-answer highlights and a question-level verdict describe the
+            // same writing. Emitting both stacked a "partial" box on top of
+            // its own green and red boxes. The per-answer detail wins; the
+            // question-level evidence is the fallback for a response that
+            // carries no breakdown.
+            if question.highlights.isEmpty, !question.evidenceBlockIDs.isEmpty {
                 requests.append(
                     Request(
                         questionID: question.questionID,

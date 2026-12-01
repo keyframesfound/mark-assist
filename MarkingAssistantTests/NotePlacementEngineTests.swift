@@ -125,7 +125,11 @@ final class NotePlacementEngineTests: XCTestCase {
         )
 
         XCTAssertEqual(notes.count, 1)
-        let moved = notes[0].rect.distance(to: target) > NotePlacementEngine.leaderThreshold
+        // "Moved" is measured by the empty space between the two boxes, not by
+        // their centres: a wide note parked beside a wide answer has distant
+        // centres and nothing to bridge.
+        let moved = NotePlacementEngine.gapDistance(notes[0].rect, target)
+            > NotePlacementEngine.leaderThreshold
         XCTAssertEqual(notes[0].leaderStart != nil, moved)
         XCTAssertEqual(notes[0].leaderEnd != nil, moved)
     }

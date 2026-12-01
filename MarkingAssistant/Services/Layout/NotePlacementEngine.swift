@@ -139,17 +139,40 @@ enum NotePlacementEngine {
 
     // MARK: - Candidates
 
-    /// Right of the target, below it, left of it, above it — in the order the
-    /// eye looks for a margin note.
+    /// The score-box gutter. A note that reaches past this is drawn underneath
+    /// the marks column, so no candidate may end here.
+    static let gutterLimit: CGFloat = 0.865
+
+    /// Vertical offsets searched beside the answer. Four slots were too few:
+    /// on a dense worksheet the answer fills the column and every one of them
+    /// lands on ink. Scoring is four array reads per candidate, so the search
+    /// can afford a ring.
+    static let verticalOffsets: [CGFloat] = [0, -0.03, 0.03, -0.06, 0.06, -0.10, 0.10, -0.15, 0.15]
+    /// Horizontal offsets searched above and below the answer.
+    private static let horizontalOffsets: [CGFloat] = [0, -0.5, 0.5, -1.0, 1.0]
+
+    /// Around the target, in the order the eye looks for a margin note:
+    /// beside it, then below, then above.
     static func candidateRects(for target: NormalizedRect, size: CGSize) -> [NormalizedRect] {
         let width = min(size.width, 1)
         let height = min(size.height, 1)
-        return [
-            place(x: target.maxX + gap, y: target.minY, width: width, height: height),
-            place(x: target.minX, y: target.maxY + gap, width: width, height: height),
-            place(x: target.minX - gap - width, y: target.minY, width: width, height: height),
-            place(x: target.minX, y: target.minY - gap - height, width: width, height: height),
-        ]
+        var rects: [NormalizedRect] = []
+        rects.reserveCapacity(28)
+
+        // Beside the answer. Each side is searched down the page so a note can
+        // step past the line it belongs to and land in the gap beyond it.
+        for offset in verticalOffsets {
+            rects.append(place(x: target.maxX + gap, y: target.minY + offset, width: width, height: height))
+            rects.append(place(x: target.minX - gap - width, y: target.minY + offset, width: width, height: height))
+        }
+        // Below, then above, sliding sideways when the column under the answer
+        // is occupied.
+        for offset in horizontalOffsets {
+            let shift = offset * width
+            rects.append(place(x: target.minX + shift, y: target.maxY + gap, width: width, height: height))
+            rects.append(place(x: target.minX + shift, y: target.minY - gap - height, width: width, height: height))
+        }
+        return rects
     }
 
     private static func place(
@@ -158,7 +181,8 @@ enum NotePlacementEngine {
         width: CGFloat,
         height: CGFloat
     ) -> NormalizedRect {
-        let maxX = max(1 - width, 0)
+        // The page edge is not the limit on the right: the marks column is.
+        let maxX = max(min(1 - width, gutterLimit - width), 0)
         let maxY = max(1 - height, 0)
         return NormalizedRect(
             x: min(max(x, 0), maxX),
@@ -193,10 +217,23 @@ enum NotePlacementEngine {
         target: NormalizedRect,
         note: NormalizedRect
     ) -> (start: CGPoint, end: CGPoint)? {
-        guard note.distance(to: target) > leaderThreshold else { return nil }
-        let start = clampedPoint(target.center, to: target)
+        // Edge to edge, not centre to centre: a wide note parked just beside
+        // a wide answer has distant centres but no gap to bridge, and drawing
+        // a leader there is noise.
+        guard gapDistance(note, target) > leaderThreshold else { return nil }
+        // Each end sits on the edge facing the other box. Anchoring the start
+        // to the target's own centre put a line through the middle of the
+        // student's writing — the one place it must never be drawn.
+        let start = clampedPoint(note.center, to: target)
         let end = clampedPoint(target.center, to: note)
         return (start, end)
+    }
+
+    /// The empty space between two rects; zero when they touch or overlap.
+    static func gapDistance(_ a: NormalizedRect, _ b: NormalizedRect) -> CGFloat {
+        let dx = max(max(b.minX - a.maxX, a.minX - b.maxX), 0)
+        let dy = max(max(b.minY - a.maxY, a.minY - b.maxY), 0)
+        return hypot(dx, dy)
     }
 
     private static func clampedPoint(_ point: CGPoint, to rect: NormalizedRect) -> CGPoint {
