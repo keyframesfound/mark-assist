@@ -207,8 +207,11 @@ actor MarkingQueueActor {
                                 : "No pages were found in this paper. Refresh from Drive, or upload the PDF again."
                             return
                         }
+                        // The rubric has the final say on which rows exist
+                        // and what each is out of — not the model.
+                        let graded = Self.validated(output.questions, rubric: rubric)
                         let placements = AnchorPlacementService.place(
-                            questions: output.questions,
+                            questions: graded,
                             rubric: rubric,
                             ocrPages: ocrPages,
                             pageCount: pageCount,
@@ -216,7 +219,7 @@ actor MarkingQueueActor {
                         )
                         target.results = []
                         let rubricRefs = rubric.map(\.questionRef)
-                        for (marked, placement) in zip(output.questions, placements) {
+                        for (marked, placement) in zip(graded, placements) {
                             let result = QuestionResult(
                                 questionRef: QuestionRef.resolve(marked.questionRef, among: rubricRefs),
                                 questionSpecId: nil,
@@ -233,7 +236,7 @@ actor MarkingQueueActor {
                             target.results.append(result)
                         }
                         target.overallComment = output.overallComment
-                        target.totalAIMark = output.questions.map(\.awardedMark).reduce(0, +)
+                        target.totalAIMark = graded.map(\.awardedMark).reduce(0, +)
                         target.status = .needsReview
                         // A question the model skipped needs a row of its own:
                         // otherwise it cannot be reviewed and cannot stop the
@@ -283,6 +286,46 @@ actor MarkingQueueActor {
         // still queued, now that this run has released the queue.
         if restart {
             Task { await processQueued(assignment: assignment, in: context, progress: progress) }
+        }
+    }
+
+    // MARK: Grading output validation
+
+    /// The model's rows after the rubric has had the final say.
+    ///
+    /// A ref the model invented is dropped: persisted, it becomes a result row
+    /// with no question behind it — unmarkable, unreviewable, and missing from
+    /// the scheme it claims to answer. An awarded mark is clamped into
+    /// `0...maxMark` from the *rubric*, because a model that answers "7 out of
+    /// 5" must not lift a paper above the question's ceiling. A missing rubric
+    /// question is still the backfill pass's job, not this one's; a paper whose
+    /// assignment has no rubric yet has nothing to validate against, so it
+    /// passes through untouched.
+    static func validated(
+        _ questions: [MarkedQuestion],
+        rubric: [ExtractedQuestion]
+    ) -> [MarkedQuestion] {
+        guard !rubric.isEmpty else { return questions }
+        let refs = rubric.map(\.questionRef)
+        return questions.compactMap { marked in
+            let resolved = QuestionRef.resolve(marked.questionRef, among: refs)
+            guard let spec = rubric.first(where: { $0.questionRef == resolved }) else {
+                return nil
+            }
+            let ceiling = max(spec.maxMark, 0)
+            let awarded = marked.awardedMark.isFinite
+                ? min(max(marked.awardedMark, 0), ceiling)
+                : 0
+            return MarkedQuestion(
+                questionRef: resolved,
+                pageIndex: marked.pageIndex,
+                anchorX: marked.anchorX,
+                anchorY: marked.anchorY,
+                awardedMark: awarded,
+                maxMark: spec.maxMark,
+                feedback: marked.feedback,
+                confidence: marked.confidence
+            )
         }
     }
 

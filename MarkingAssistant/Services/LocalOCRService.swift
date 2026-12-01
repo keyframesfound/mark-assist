@@ -63,13 +63,17 @@ final class LocalOCRService {
         var confidences: [Float] = []
         for observation in observations {
             guard let candidate = observation.topCandidates(1).first else { continue }
-            let box = observation.boundingBox // bottom-left origin, normalized
+            // Vision hands back a bottom-left rect; every consumer of these
+            // blocks (placement, bands, notes, export) works in top-left page
+            // fractions. One mapper, one flip — an inline "1 - y" here is how
+            // the paper and the exported PDF drift apart.
+            let box = PageCoordinateMapper.fromVision(observation.boundingBox)
             blocks.append(OCRTextBlock(
                 // "1. C" is read as "1. (" and "А" is the Cyrillic one; the
                 // repair is cheap and every consumer of the text benefits.
                 text: OCRTextRepair.repair(candidate.string),
-                x: Double(box.minX),
-                y: Double(1 - box.maxY), // convert to top-left origin
+                x: Double(box.x),
+                y: Double(box.y),
                 width: Double(box.width),
                 height: Double(box.height)
             ))

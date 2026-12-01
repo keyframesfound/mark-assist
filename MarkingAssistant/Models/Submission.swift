@@ -22,6 +22,10 @@ final class Submission {
     /// Drive file id of this student's flattened marked PDF in `Marked/` —
     /// re-exports replace that file instead of piling up duplicates.
     var driveMarkedFileId: String?
+    /// SHA-256 of the PDF bytes last uploaded for this paper. A render with the
+    /// same hash is the file Drive already has, so the sync skips the upload.
+    /// Additive and optional: existing stores migrate lightly with it nil.
+    var lastUploadedPDFHash: String?
     var localPdfRelativePath: String
     var statusRaw: String
     var errorMessage: String?

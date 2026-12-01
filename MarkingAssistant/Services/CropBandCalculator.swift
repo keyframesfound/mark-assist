@@ -195,16 +195,50 @@ enum CropBandCalculator {
     }
 
     /// Printed question refs, including ones the rubric never extracted:
-    /// `"3(b)"`, `"4."`, `"2:"`, or a bare `"5"` on its own line. Mirrors
-    /// `AnchorPlacementService`, so both agree on where a question begins.
-    private static let genericRefPattern = try? NSRegularExpression(
-        pattern: "^(\\d{1,2}\\([a-z]{1,2}\\)|\\d{1,2}[.:](?!\\d)|\\d{1,2}$)"
+    /// `"3(b)"`, `"4."`, `"2:"`, or a bare `"5"` on its own line.
+    ///
+    /// **Mirrors `AnchorPlacementService` line for line — deliberate
+    /// duplication, so change both together.** The two must agree on where a
+    /// question begins, or a crop and a mark disagree about the same page.
+    ///
+    /// Numbered working opens exactly like a numbering line. The old pattern
+    /// accepted the number and its full stop alone, so `"2. Multiply both
+    /// sides"` read as the next question: it capped the answer zone and
+    /// collapsed the crop to a single line. A real ref is a short token, so
+    /// the rest of the line is measured around it — at most four words after
+    /// `(a)`, at most two after `.`/`:` (a sentence carries more), and 40
+    /// characters either way. A bare number alone on its line always matches.
+    /// A rubric ref never goes through here: `matches` handles it and always
+    /// bounds.
+    private static let genericRefHead = try? NSRegularExpression(
+        pattern: "^(\\d{1,2})(\\([a-z]{1,2}\\)|[.:](?!\\d))?"
     )
 
     static func looksLikePrintedRef(_ text: String) -> Bool {
-        guard let genericRefPattern else { return false }
-        let normalized = normalized(text)
-        let range = NSRange(normalized.startIndex..., in: normalized)
-        return genericRefPattern.firstMatch(in: normalized, range: range) != nil
+        let line = foldedLine(text)
+        guard !line.isEmpty, let genericRefHead else { return false }
+        let range = NSRange(line.startIndex..., in: line)
+        guard let match = genericRefHead.firstMatch(in: line, range: range),
+              let tokenRange = Range(match.range, in: line)
+        else { return false }
+        let token = line[tokenRange]
+        let tail = line[tokenRange.upperBound...]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // "4." / "2" — a number that stands alone on its line is a heading.
+        if tail.isEmpty { return true }
+        guard tail.count <= 40 else { return false }
+        let words = tail.split(whereSeparator: \.isWhitespace).count
+        // "(a)" is a rubric sub-ref and can carry its question's opening
+        // words; a full stop can only carry a heading's stub.
+        return token.contains("(") ? words <= 4 : words <= 2
+    }
+
+    /// Case- and compatibility-folded text that keeps its spaces, so a line's
+    /// length and word count can still be measured around the ref token.
+    /// `normalized` drops spaces and is the wrong tool for that.
+    private static func foldedLine(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping
+            .lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

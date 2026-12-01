@@ -399,7 +399,8 @@ enum AIProviderError: LocalizedError {
         switch self {
         case .badURL: "The AI provider URL is invalid."
         case .badResponse: "The AI provider returned an invalid response."
-        case .imageRejected: "The model rejected image input."
+        case .imageRejected:
+            "The selected model does not accept page images. Switch to a vision-capable DeepSeek or Gemini model in Settings → AI Provider, then mark this paper again."
         case .http(let status, let detail):
             switch status {
             case 401, 403:
@@ -425,7 +426,8 @@ typealias ProviderError = AIProviderError
 
 /// Direct URLSession client for any OpenAI-compatible chat endpoint
 /// (DeepSeek, OpenRouter, a self-hosted gateway). Sends page images plus the
-/// Apple Vision OCR map; retries text-only if the model rejects image blocks.
+/// Apple Vision OCR map. A model that cannot read images is a setup problem
+/// the teacher has to fix, so it fails loudly instead of retrying text-only.
 struct OpenAICompatibleProvider: AIMarkingProvider {
     /// Kept as a member so call sites and tests can keep writing
     /// `OpenAICompatibleProvider.ProviderError` for the shared error type.
@@ -482,7 +484,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         // Thinking models occasionally exceed the token budget and truncate
         // the JSON; a fresh request reasons differently, so retry once.
         do {
-            let content = try await chat(
+            let content = try await perform(
                 system: prompt.system,
                 user: prompt.user,
                 images: images,
@@ -495,7 +497,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             )
             return try AIMarkingJSON.decode(SchemeExtraction.self, from: content)
         } catch ProviderError.badJSON {
-            let content = try await chat(
+            let content = try await perform(
                 system: prompt.system,
                 user: prompt.user,
                 images: images,
@@ -525,7 +527,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
 
         let content: String
         do {
-            content = try await chat(
+            content = try await perform(
                 system: prompt.system,
                 cachedPrefix: prompt.cachedPrefix,
                 user: prompt.user,
@@ -534,7 +536,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             )
             return try AIMarkingJSON.decode(MarkingOutput.self, from: content)
         } catch ProviderError.badJSON {
-            let retry = try await chat(
+            let retry = try await perform(
                 system: prompt.system,
                 cachedPrefix: prompt.cachedPrefix,
                 user: prompt.user,
@@ -587,14 +589,14 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
 
         let content: String
         do {
-            content = try await chat(
+            content = try await perform(
                 system: prompt.system,
                 user: prompt.user,
                 images: [page],
                 maxTokens: 8192
             )
         } catch ProviderError.badJSON {
-            content = try await chat(
+            content = try await perform(
                 system: prompt.system,
                 user: prompt.user,
                 images: [page],
@@ -607,7 +609,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             decoded = try AIMarkingJSON.decode(RegionResponse.self, from: content)
         } catch ProviderError.badJSON {
             // One clean retry: truncation is usually a sampling accident.
-            let retry = try await chat(
+            let retry = try await perform(
                 system: prompt.system,
                 user: prompt.user,
                 images: [page],
@@ -680,39 +682,9 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
 
     // MARK: Chat plumbing
 
-    private func chat(
-        system: String,
-        cachedPrefix: String = "",
-        user: String,
-        images: [PagePayload],
-        maxTokens: Int,
-        attempts: Int = ProviderRetryPolicy.maxAttempts
-    ) async throws -> String {
-        do {
-            return try await perform(
-                system: system,
-                cachedPrefix: cachedPrefix,
-                user: user,
-                images: images,
-                maxTokens: maxTokens,
-                attempts: attempts
-            )
-        } catch ProviderError.imageRejected {
-            // Text-only retry: same payload without images (plan §5.2).
-            return try await perform(
-                system: system,
-                cachedPrefix: cachedPrefix,
-                user: user,
-                images: [],
-                maxTokens: maxTokens,
-                attempts: attempts
-            )
-        }
-    }
-
     private func perform(
         system: String,
-        cachedPrefix: String,
+        cachedPrefix: String = "",
         user: String,
         images: [PagePayload],
         maxTokens: Int,
@@ -772,7 +744,11 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         ImportLog.write("AI request: provider \(config.provider.rawValue), model \(config.modelName), \(images.count) image(s), maxTokens \(maxTokens)")
         let data: Data
         do {
-            data = try await send(request, attempts: attempts)
+            data = try await send(
+                request,
+                attempts: attempts,
+                carriesImages: !images.isEmpty
+            )
             ImportLog.write("AI response in \(Int(Date().timeIntervalSince(started)))s, \(data.count) bytes")
         } catch {
             ImportLog.write("AI failed after \(Int(Date().timeIntervalSince(started)))s: \(error)")
@@ -793,21 +769,43 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
         return content
     }
 
+    /// True when a 400 body names an image or vision problem.
+    ///
+    /// Providers report a model that cannot read images as 400 — but so do a
+    /// wrong model name and a malformed body. Only the image case is a vision
+    /// rejection; the rest must fail with what the provider actually said.
+    /// Pure and internal so the rule is testable without a request.
+    static func isVisionRejection(status: Int, body: String) -> Bool {
+        guard status == 400 else { return false }
+        let lowered = body.lowercased()
+        return ["image", "vision", "media", "content type", "multimodal"]
+            .contains { lowered.contains($0) }
+    }
+
     /// POSTs the request, waiting out the errors that are worth waiting out.
     ///
     /// Without this, a burst of papers that trips a rate limit marks every one
     /// of them failed permanently. Image-heavy requests also time out on a
     /// slow link, which is equally temporary.
-    private func send(_ request: URLRequest, attempts: Int) async throws -> Data {
+    private func send(
+        _ request: URLRequest,
+        attempts: Int,
+        carriesImages: Bool
+    ) async throws -> Data {
         var attempt = 1
         while true {
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { throw ProviderError.badResponse }
                 if (200..<300).contains(http.statusCode) { return data }
-                if http.statusCode == 400 { throw ProviderError.imageRejected }
-                let detail = String(data: data, encoding: .utf8)?.prefix(300) ?? ""
-                throw ProviderError.http(status: http.statusCode, detail: String(detail))
+                // A rejection of the page images must reach the teacher: a
+                // silent retry without them grades handwriting from the OCR
+                // text alone and the marks quietly collapse.
+                let body = String(data: data, encoding: .utf8) ?? ""
+                if carriesImages, Self.isVisionRejection(status: http.statusCode, body: body) {
+                    throw ProviderError.imageRejected
+                }
+                throw ProviderError.http(status: http.statusCode, detail: String(body.prefix(300)))
             } catch {
                 guard shouldRetry(error, attempt: attempt, maxAttempts: attempts) else { throw error }
                 let pause = ProviderRetryPolicy.delay(

@@ -757,26 +757,39 @@ struct QuestionFeedView: View {
         onlyCached: Bool
     ) async -> [String: [String: QuestionRegion]] {
         var result: [String: [String: QuestionRegion]] = [:]
-        var pending: [(key: String, pageID: UUID, pageIndex: Int, image: String)] = []
+        var pending: [(key: String, pageID: UUID, pageIndex: Int, image: String, refs: [String])] = []
 
         // One page per ref, not every page of every paper: the section on
-        // screen needs the pages its questions are printed on and nothing else.
-        var seen = Set<String>()
+        // screen needs the pages its questions are printed on and nothing
+        // else. The rubric decides which page that is, and a page is only
+        // asked about the refs it prints — the model answers about a question
+        // from another page all too readily when it is given the chance.
+        var refsByPage: [String: [String]] = [:]
+        var pagesByKey: [String: SubmissionPage] = [:]
+        var order: [String] = []
         for student in students {
             for ref in refs {
                 guard let spec = specs.first(where: { $0.questionRef == ref }),
-                      let page = page(for: student, spec: spec)
+                      let page = student.pages.first(where: { $0.pageIndex == spec.blankPageIndex })
                 else { continue }
                 let key = pageKey(student, page.pageIndex)
-                guard seen.insert(key).inserted else { continue }
-                if let regions = await PageRegionStore.shared.cachedRegions(
-                    pageID: page.id,
-                    refs: refs
-                ) {
-                    result[key] = regions
-                } else if !onlyCached {
-                    pending.append((key, page.id, page.pageIndex, page.imageRelativePath))
+                if pagesByKey[key] == nil {
+                    pagesByKey[key] = page
+                    order.append(key)
                 }
+                refsByPage[key, default: []].append(ref)
+            }
+        }
+
+        for key in order {
+            guard let page = pagesByKey[key], let pageRefs = refsByPage[key] else { continue }
+            if let regions = await PageRegionStore.shared.cachedRegions(
+                pageID: page.id,
+                refs: pageRefs
+            ) {
+                result[key] = regions
+            } else if !onlyCached {
+                pending.append((key, page.id, page.pageIndex, page.imageRelativePath, pageRefs))
             }
         }
 
@@ -795,7 +808,7 @@ struct QuestionFeedView: View {
                             pageID: item.pageID,
                             pageIndex: item.pageIndex,
                             imageRelativePath: item.image,
-                            refs: refs
+                            refs: item.refs
                         )
                         return (item.key, regions)
                     }

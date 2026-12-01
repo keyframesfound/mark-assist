@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 
 /// A rectangle in page-normalized coordinates (0…1, top-left origin).
@@ -49,14 +50,50 @@ struct QuestionRegion: Codable, Equatable, Identifiable {
 }
 
 /// Cached detection for one page. `refsSignature` invalidates the cache when
-/// the rubric's question list changes.
+/// the rubric's question list changes; `imageFingerprint` invalidates it when
+/// the page's pixels do.
 struct QuestionRegionSet: Codable, Equatable {
     var version: Int
     var pageIndex: Int
     var refsSignature: String
     var regions: [QuestionRegion]
+    /// Hex SHA-256 of the page JPEG this detection was made from.
+    ///
+    /// Version and refs alone left a re-scanned page serving the previous
+    /// scan's boxes: same page id, new image, and a mark framed in the wrong
+    /// column. Optional so a file written before this field existed decodes
+    /// (to nil) and is read as a miss instead of crashing the open.
+    var imageFingerprint: String?
 
     static let currentVersion = 2
+
+    init(
+        version: Int,
+        pageIndex: Int,
+        refsSignature: String,
+        regions: [QuestionRegion],
+        imageFingerprint: String? = nil
+    ) {
+        self.version = version
+        self.pageIndex = pageIndex
+        self.refsSignature = refsSignature
+        self.regions = regions
+        self.imageFingerprint = imageFingerprint
+    }
+
+    /// SHA-256 of the page's JPEG bytes.
+    static func fingerprint(of imageData: Data) -> String {
+        SHA256.hash(data: imageData)
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
+    /// True only when this set was detected from the same pixels. A set with
+    /// no fingerprint — a file older than the field — never matches.
+    func isCurrent(for fingerprint: String?) -> Bool {
+        guard let fingerprint, let imageFingerprint else { return false }
+        return imageFingerprint == fingerprint
+    }
 
     static func signature(for refs: [String]) -> String {
         // Order-insensitive: the whole-paper view, the feed and the anchor

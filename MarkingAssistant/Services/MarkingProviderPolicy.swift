@@ -86,7 +86,10 @@ enum MarkingFailure {
         case .http(let status, let detail):
             return "AI provider error \(status). \(detail.prefix(120))"
         case .imageRejected:
-            return "The AI provider wouldn't accept this paper's page images."
+            // Actionable on purpose: the failure is almost always a text-only
+            // model selected in Settings, and a teacher cannot fix what the
+            // message doesn't name.
+            return "This model doesn't accept page images, so the handwriting can't be read. Switch to a vision-capable DeepSeek or Gemini model in Settings → AI Provider, then mark the paper again."
         case .badURL:
             return "The AI provider address is invalid. Check Settings."
         case .badResponse:

@@ -20,6 +20,26 @@ struct MarkedPDFJob: Sendable {
         let rect: CGRect
         let label: String
         let score: Double?
+        /// A merged one-mark run: the marks awarded across the run and how many
+        /// questions it stands for. Both are nil on an ordinary box, and both
+        /// stay nil on a merged run that is not fully confirmed — the PDF only
+        /// ever prints approved marks.
+        let mergedAwarded: Double?
+        let mergedTotal: Double?
+
+        init(
+            rect: CGRect,
+            label: String,
+            score: Double?,
+            mergedAwarded: Double? = nil,
+            mergedTotal: Double? = nil
+        ) {
+            self.rect = rect
+            self.label = label
+            self.score = score
+            self.mergedAwarded = mergedAwarded
+            self.mergedTotal = mergedTotal
+        }
     }
 
     struct Mark: Sendable {
@@ -80,7 +100,11 @@ enum ExportService {
                 imagePath: page.imageRelativePath,
                 drawingData: page.pkDrawingData,
                 results: marks,
-                boxes: scoreBoxes(for: page, in: submission),
+                boxes: scoreBoxes(
+                    for: page,
+                    in: submission,
+                    blocks: ocrBlocks(for: page, in: submission)
+                ),
                 isTitlePage: page.pageIndex == 0
             )
         }
@@ -92,29 +116,88 @@ enum ExportService {
         )
     }
 
+    /// The page's printed OCR lines, read from the same file the canvas reads.
+    ///
+    /// Left-margin placement is driven by where the printed text stops, so a
+    /// box without these lines is a box the teacher never wrote in. The canvas
+    /// gets them from `PageOCRStore`, an actor keyed on a `SubmissionPage`
+    /// model; the snapshot pass is synchronous and off that path, so it reads
+    /// the identical `ocr_page_<n>.json` the pipeline wrote beside the paper.
+    ///
+    /// A page imported before OCR was persisted has no file — the canvas
+    /// recognises it lazily the first time it draws, and the export uses the
+    /// ideal square until that page has been opened once.
+    private static func ocrBlocks(
+        for page: SubmissionPage,
+        in submission: Submission
+    ) -> [OCRTextBlock] {
+        let directory = FileStorageManager.shared
+            .resolve(submission.localPdfRelativePath)
+            .deletingLastPathComponent()
+        return LocalOCRService.shared
+            .loadPage(directory: directory, pageIndex: page.pageIndex)?
+            .blocks ?? []
+    }
+
     /// The page's score boxes, placed exactly as the canvas places them.
     ///
     /// The teacher's boxes are a pure function of the answers' anchors, the
-    /// margin and the box size, so the export can ask the same question and
-    /// get the same squares. The page's OCR blocks are empty on the canvas
-    /// too, which is why both come out right-margin.
+    /// page's printed lines, the margin and the box size, and crowded one-mark
+    /// runs are merged into a single box. The canvas answers those questions
+    /// from the page's OCR; the export used to answer them with no blocks and
+    /// no merge, which is the "screen and export don't match" bug.
     private static func scoreBoxes(
         for page: SubmissionPage,
-        in submission: Submission
+        in submission: Submission,
+        blocks: [OCRTextBlock]
     ) -> [MarkedPDFJob.Box] {
         let onPage = submission.results.filter { $0.pageIndex == page.pageIndex }
-        guard !onPage.isEmpty else { return [] }
-        let aspect = page.height / max(page.width, 1)
-        let size = ScoreBox.sizeForMargin(blocks: [], margin: .right, pageAspect: aspect)
-        let placements = ScoreBox.placements(
-            for: onPage.map { ($0.questionRef, $0.anchorY) },
-            margin: .right,
-            size: size,
-            minimumGap: ScoreBox.tickRowFraction,
-            bottomReserve: ScoreBox.tickRowFraction
+        return scoreBoxesForExport(
+            results: onPage,
+            blocks: blocks,
+            pageAspect: page.height / max(page.width, 1)
         )
-        return placements.map { box in
-            let result = onPage.first { $0.questionRef == box.questionRef }
+    }
+
+    /// The boxes a page exports, from the same inputs the canvas has. Pure and
+    /// internal so the parity test can compare it with the canvas's sequence
+    /// without a rendered PDF.
+    static func scoreBoxesForExport(
+        results: [QuestionResult],
+        blocks: [OCRTextBlock],
+        pageAspect: CGFloat
+    ) -> [MarkedPDFJob.Box] {
+        guard !results.isEmpty else { return [] }
+        let layout = MarkedPDFScoreBoxLayout.layout(
+            results: results,
+            blocks: blocks,
+            pageAspect: pageAspect
+        )
+        let byRef = Dictionary(
+            results.map { ($0.questionRef, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let groupsByID = Dictionary(
+            layout.groups.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return layout.boxes.map { box in
+            if let group = groupsByID[box.questionRef] {
+                let members = group.refs.compactMap { byRef[$0] }
+                // A run only prints a number when every question in it is
+                // confirmed; a partly decided run shows its range and nothing
+                // else, so the PDF still carries no unapproved mark.
+                let settled = members.count == group.refs.count
+                    && members.allSatisfy { $0.state == .confirmed }
+                return MarkedPDFJob.Box(
+                    rect: box.rect,
+                    label: group.id,
+                    score: nil,
+                    mergedAwarded: settled ? members.reduce(0) { $0 + $1.finalMark } : nil,
+                    mergedTotal: settled ? Double(group.refs.count) : nil
+                )
+            }
+            let result = byRef[box.questionRef]
             return MarkedPDFJob.Box(
                 rect: box.rect,
                 label: QuestionRef.display(box.questionRef),
@@ -240,20 +323,39 @@ enum ExportService {
         )
         guard rect.width > 4, rect.height > 4 else { return }
 
-        // The same dashed square the teacher sees on screen.
-        let path = UIBezierPath(roundedRect: rect, cornerRadius: 7)
+        let merged = box.mergedAwarded != nil && box.mergedTotal != nil
+        // The same dashed square the teacher sees on screen: a merged run uses
+        // MergedScoreBoxGuide's slightly rounder corner.
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: merged ? 8 : 7)
         pen.withAlphaComponent(0.45).setStroke()
         path.lineWidth = 1.5
         path.setLineDash([6, 4], count: 2, phase: 0)
         path.stroke()
 
-        // The question label, inside the box's top-left corner.
+        // The question label, inside the box's top-left corner — the ref range
+        // for a merged run, exactly as the guide prints it.
         let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.27, 16), 10), weight: .bold)
         let label = box.label as NSString
         label.draw(
             at: CGPoint(x: rect.minX + 2, y: rect.minY + 2),
             withAttributes: [.font: labelFont, .foregroundColor: pen]
         )
+
+        if let awarded = box.mergedAwarded, let total = box.mergedTotal {
+            // A merged run fills its box with "4/4", the same reading the
+            // canvas gives it: range top-left, total in the middle.
+            let fraction = "(\(Format.mark(awarded)))/\(Format.mark(total))" as NSString
+            let font = UIFont.systemFont(ofSize: max(min(rect.height * 0.27, 16), 10), weight: .heavy)
+            let size = fraction.size(withAttributes: [.font: font])
+            fraction.draw(
+                at: CGPoint(
+                    x: rect.midX - size.width / 2,
+                    y: rect.midY - size.height / 2 + font.pointSize * 0.3
+                ),
+                withAttributes: [.font: font, .foregroundColor: pen]
+            )
+            return
+        }
 
         guard let score = box.score else { return }
         let scoreText = Format.mark(score) as NSString
@@ -395,6 +497,94 @@ enum ExportService {
         try ZipWriter.write(files: files, to: zipURL)
         return BundleOutcome(pdfCount: exported.count, exportedIDs: exported)
     }
+}
 
+/// The canvas's score-box geometry, in one place, so the export cannot drift
+/// away from it again.
+///
+/// PageCompositeView derives a page's boxes in three steps: size the square
+/// from the page's printed lines, place one provisional box per result, then
+/// merge crowded one-mark runs and re-place the survivors with each merged run
+/// taking one row (PageCompositeView.swift:87-97). The export asked the same
+/// ScoreBox questions but with no OCR blocks and no merge, so a page with a
+/// busy right margin drew bigger boxes — and one box per result — in the PDF
+/// than on screen. This is that same sequence driven by plain inputs, so the
+/// snapshot pass can run it and a test can compare it with the canvas's calls.
+///
+/// The canvas's merge also receives pageRegions indirectly through its note
+/// placement, but regions never move a score box: scoreBoxes reads only the
+/// OCR lines, the anchors and the page aspect. Export therefore needs nothing
+/// from PageRegionStore, and uses the same defaults the canvas uses when
+/// detection has not landed.
+enum MarkedPDFScoreBoxLayout {
+    struct Layout {
+        let boxes: [ScoreBox]
+        let groups: [ScoreBoxGroup]
+    }
 
+    static func layout(
+        results: [QuestionResult],
+        blocks: [OCRTextBlock],
+        pageAspect: CGFloat
+    ) -> Layout {
+        // Provisional: one box per result, sized from the margin the printed
+        // lines leave free.
+        let provisional = place(
+            results: results,
+            groups: [],
+            blocks: blocks,
+            pageAspect: pageAspect
+        )
+        let groups = ScoreBoxMerge.groups(
+            results: results,
+            boxes: provisional,
+            sectionHeadingYs: sectionHeadingYs(blocks)
+        )
+        let merged = Set(groups.flatMap(\.refs))
+        // A merged run is one row of the column, at the first question it
+        // covers; its members no longer reserve rows of their own.
+        let boxes = place(
+            results: results.filter { !merged.contains($0.questionRef) },
+            groups: groups,
+            blocks: blocks,
+            pageAspect: pageAspect
+        )
+        return Layout(boxes: boxes, groups: groups)
+    }
+
+    /// Mirrors PageCompositeView.scoreBoxes(for:plus:). Always the right
+    /// margin: the canvas never moves a box to the left because the print runs
+    /// wide, it shrinks the square instead.
+    private static func place(
+        results: [QuestionResult],
+        groups: [ScoreBoxGroup],
+        blocks: [OCRTextBlock],
+        pageAspect: CGFloat
+    ) -> [ScoreBox] {
+        let size = ScoreBox.sizeForMargin(
+            blocks: blocks,
+            margin: .right,
+            pageAspect: pageAspect
+        )
+        var entries = results.map { ($0.questionRef, $0.anchorY) }
+        entries += groups.map { ($0.id, $0.anchorY) }
+        return ScoreBox.placements(
+            for: entries,
+            margin: .right,
+            size: size,
+            minimumGap: ScoreBox.tickRowFraction,
+            bottomReserve: ScoreBox.tickRowFraction
+        )
+    }
+
+    /// Mirrors PageCompositeView.sectionHeadingYs: a run never merges across a
+    /// printed "Section"/"Part" heading.
+    private static func sectionHeadingYs(_ blocks: [OCRTextBlock]) -> [Double] {
+        blocks
+            .filter {
+                let text = $0.text.lowercased().trimmingCharacters(in: .whitespaces)
+                return text.hasPrefix("section") || text.hasPrefix("part")
+            }
+            .map(\.y)
+    }
 }

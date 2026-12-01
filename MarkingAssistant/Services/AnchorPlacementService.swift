@@ -75,7 +75,7 @@ enum AnchorPlacementService {
 
             // The printed question line this mark belongs to.
             guard let refIndex = firstUnclaimedRefLine(in: blocks, page: page, ref: ref, claimed: claimed) else {
-                placements[index] = clamped(fallback)
+                placements[index] = clamped(snapToColumn(fallback, blocks: blocks))
                 continue
             }
             claimed.insert("\(page):\(refIndex)")
@@ -232,15 +232,83 @@ enum AnchorPlacementService {
     /// Printed question refs the rubric may have missed — "3(b)", "4." or a
     /// standalone "4" — still bound an answer zone, so a mark can never bleed
     /// into the next question when the extraction came back incomplete.
-    private static let genericRefPattern = try? NSRegularExpression(
-        pattern: "^(\\d{1,2}\\([a-z]{1,2}\\)|\\d{1,2}[.:](?!\\d)|\\d{1,2}$)"
+    ///
+    /// **Mirrors `CropBandCalculator` line for line — deliberate duplication,
+    /// so change both together.** Numbered working opens exactly like a
+    /// numbering line: the old pattern accepted the number and its full stop
+    /// alone, so "2. Multiply both sides" ended the answer zone and collapsed
+    /// the crop to one line. A real ref is a short token — at most four words
+    /// after `(a)`, at most two after `.`/`:`, 40 characters either way —
+    /// while a bare number alone on its line always matches. A rubric ref
+    /// never reaches this path: `matchesRef` handles it and always bounds.
+    private static let genericRefHead = try? NSRegularExpression(
+        pattern: "^(\\d{1,2})(\\([a-z]{1,2}\\)|[.:](?!\\d))?"
     )
 
-    private static func looksLikePrintedRef(_ blockText: String) -> Bool {
-        guard let genericRefPattern else { return false }
-        let text = normalized(blockText)
-        let range = NSRange(text.startIndex..., in: text)
-        return genericRefPattern.firstMatch(in: text, range: range) != nil
+    static func looksLikePrintedRef(_ text: String) -> Bool {
+        let line = foldedLine(text)
+        guard !line.isEmpty, let genericRefHead else { return false }
+        let range = NSRange(line.startIndex..., in: line)
+        guard let match = genericRefHead.firstMatch(in: line, range: range),
+              let tokenRange = Range(match.range, in: line)
+        else { return false }
+        let token = line[tokenRange]
+        let tail = line[tokenRange.upperBound...]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // "4." / "2" — a number that stands alone on its line is a heading.
+        if tail.isEmpty { return true }
+        guard tail.count <= 40 else { return false }
+        let words = tail.split(whereSeparator: \.isWhitespace).count
+        // "(a)" is a rubric sub-ref and can carry its question's opening
+        // words; a full stop can only carry a heading's stub.
+        return token.contains("(") ? words <= 4 : words <= 2
+    }
+
+    /// Case- and compatibility-folded text that keeps its spaces, so a line's
+    /// length and word count can still be measured around the ref token.
+    /// `normalized` drops spaces and is the wrong tool for that.
+    private static func foldedLine(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping
+            .lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Fallback snapping
+
+    /// How far a fallback anchor may be pulled to reach a line of text.
+    private static let maxSnapDistance = 0.25
+    /// Room for the tick drawn just past an answer's last glyph.
+    private static let markSlack = 0.03
+    /// Half a column: a line whose centre is this close is the same column.
+    private static let sameColumnCentre = 0.12
+
+    /// No printed ref line was found for this question, so the model's raw
+    /// anchor is all there is. On a dense two-column paper that anchor can sit
+    /// over the neighbouring column's answer, so snap it to the nearest line
+    /// of text in its own column. Nothing in that column — or nothing within
+    /// reach — keeps the clamped guess: a mark that jumps half a page is worse
+    /// than one that stays where the model put it.
+    private static func snapToColumn(_ placement: Placement, blocks: [OCRTextBlock]) -> Placement {
+        guard let nearest = blocks
+            .filter({ sameColumn($0, anchorX: placement.anchorX) })
+            .min(by: { abs($0.midY - placement.anchorY) < abs($1.midY - placement.anchorY) }),
+              abs(nearest.midY - placement.anchorY) <= maxSnapDistance
+        else { return placement }
+        return Placement(
+            pageIndex: placement.pageIndex,
+            anchorX: min(nearest.x + nearest.width + 0.022, 0.93),
+            anchorY: nearest.midY
+        )
+    }
+
+    /// A mark is a point, so "horizontal overlap of the narrower width" can
+    /// only be all or nothing: the column is the one the anchor falls in, with
+    /// a mark's width to spare for the tick drawn past the last glyph. The
+    /// centre test catches a mark parked mid-column, away from any line.
+    private static func sameColumn(_ block: OCRTextBlock, anchorX: Double) -> Bool {
+        let spans = anchorX >= block.x - markSlack
+            && anchorX <= block.x + block.width + markSlack
+        return spans || abs(block.midX - anchorX) <= sameColumnCentre
     }
 
     private static func clampPage(_ page: Int, _ pageCount: Int) -> Int {
@@ -258,5 +326,6 @@ enum AnchorPlacementService {
 }
 
 private extension OCRTextBlock {
+    var midX: Double { x + width / 2 }
     var midY: Double { y + height / 2 }
 }

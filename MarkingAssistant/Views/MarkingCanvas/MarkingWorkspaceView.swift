@@ -936,13 +936,27 @@ struct MarkingWorkspaceView: View {
     /// moves any mark that the model's answer box says is in the wrong place.
     private func refineAnchorsWithRegions(for submission: Submission, refs: [String]) async {
         guard !refs.isEmpty, !submission.results.isEmpty else { return }
+        // Ask each page only about the questions the rubric prints on it.
+        // Handing the whole paper's refs to every page is how the model came
+        // back with a plausible box for a question from another page, and how
+        // that box then pulled a mark into it.
+        let pageIndexByRef = Dictionary(
+            sortedSpecs.map { ($0.questionRef, $0.blankPageIndex) },
+            uniquingKeysWith: { first, _ in first }
+        )
         var byPage: [Int: [String: QuestionRegion]] = [:]
         for page in submission.pages {
+            let pageRefs = PageRegionScope.refs(
+                refs,
+                on: page.pageIndex,
+                pageIndexByRef: pageIndexByRef
+            )
+            guard !pageRefs.isEmpty else { continue }
             if let regions = await PageRegionStore.shared.regions(
                 pageID: page.id,
                 pageIndex: page.pageIndex,
                 imageRelativePath: page.imageRelativePath,
-                refs: refs
+                refs: pageRefs
             ) {
                 byPage[page.pageIndex] = regions
             }
