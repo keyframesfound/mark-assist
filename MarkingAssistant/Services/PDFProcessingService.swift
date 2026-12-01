@@ -54,13 +54,18 @@ final class PDFProcessingService {
         }
         var images: [UIImage] = []
         for pageIndex in 0..<document.pageCount {
-            guard let page = document.page(at: pageIndex) else { continue }
-            let bounds = page.bounds(for: .mediaBox)
-            let scale: CGFloat = bounds.width >= bounds.height
-                ? maxLongEdge / bounds.width
-                : maxLongEdge / bounds.height
-            let target = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-            images.append(page.thumbnail(of: target, for: .mediaBox))
+            // Thumbnailing allocates a page-sized bitmap plus PDFKit scratch.
+            // Without a pool per page, a 12-page paper holds all of it until
+            // the calling thread drains — the jetsam kill on a 3 GB iPad.
+            autoreleasepool {
+                guard let page = document.page(at: pageIndex) else { return }
+                let bounds = page.bounds(for: .mediaBox)
+                let scale: CGFloat = bounds.width >= bounds.height
+                    ? maxLongEdge / bounds.width
+                    : maxLongEdge / bounds.height
+                let target = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+                images.append(page.thumbnail(of: target, for: .mediaBox))
+            }
         }
         return images
     }

@@ -127,16 +127,25 @@ final class LocalOCRService {
         var results: [OCRPageResult] = []
         for index in 0..<pageCount {
             let started = CFAbsoluteTimeGetCurrent()
-            guard let page = PDFProcessingService.shared.rasterizePage(
-                in: document,
-                index: index,
-                longEdge: ocrLongEdge
-            ) else { continue }
+            // The raster is 2000 px on a 3 GB iPad. PDFKit allocates scratch
+            // around every thumbnail; the pool releases it as this page is
+            // rasterised rather than when the whole paper is done. OCR itself
+            // cannot sit in the pool — it awaits — so only the synchronous
+            // bitmap work is wrapped.
+            guard let page = autoreleasepool(invoking: {
+                PDFProcessingService.shared.rasterizePage(
+                    in: document,
+                    index: index,
+                    longEdge: ocrLongEdge
+                )
+            }) else { continue }
 
             let ocr = try await recognizeText(in: page, pageIndex: index)
             if let handlePage {
-                let stored = PDFProcessingService.shared.downscaled(page, longEdge: storedLongEdge)
-                try handlePage(index, stored, ocr)
+                try autoreleasepool {
+                    let stored = PDFProcessingService.shared.downscaled(page, longEdge: storedLongEdge)
+                    try handlePage(index, stored, ocr)
+                }
             }
             results.append(ocr)
 
