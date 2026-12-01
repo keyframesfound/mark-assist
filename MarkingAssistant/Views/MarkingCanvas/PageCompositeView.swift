@@ -392,12 +392,7 @@ struct PageCompositeView: View {
     /// Printed section headings on this page ("Section A Multiple Choice").
     /// A run never merges across one.
     private var sectionHeadingYs: [Double] {
-        pageBlocks
-            .filter {
-                let text = $0.text.lowercased().trimmingCharacters(in: .whitespaces)
-                return text.hasPrefix("section") || text.hasPrefix("part")
-            }
-            .map(\.y)
+        ScoreBoxColumn.sectionHeadingYs(pageBlocks)
     }
 
     /// Runs of one-mark answers whose margin box is merged into one. Marks
@@ -614,24 +609,14 @@ struct PageCompositeView: View {
         for results: [QuestionResult],
         plus groups: [ScoreBoxGroup] = []
     ) -> [ScoreBox] {
-        let size = ScoreBox.sizeForMargin(
+        // The exporter calls this same function with the same inputs: one
+        // implementation, so the PDF's column cannot drift from the screen's.
+        ScoreBoxColumn.place(
+            results: results,
+            groups: groups,
             blocks: pageBlocks,
-            margin: margin,
-            pageAspect: page.height / max(page.width, 1)
-        )
-        var entries = results.map { ($0.questionRef, $0.anchorY) }
-        // Each merged run is one row of the column, sitting at the first
-        // question it covers.
-        entries += groups.map { ($0.id, $0.anchorY) }
-        return ScoreBox.placements(
-            for: entries,
-            margin: margin,
-            size: size,
-            // Room for the accept bar in the column's gap. It is a page
-            // fraction, not a point height, so the PDF export can ask for the
-            // same gap and land on the same square.
-            minimumGap: ScoreBox.tickRowFraction,
-            bottomReserve: ScoreBox.tickRowFraction
+            pageAspect: page.height / max(page.width, 1),
+            margin: margin
         )
     }
 

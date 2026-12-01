@@ -527,64 +527,16 @@ enum MarkedPDFScoreBoxLayout {
         blocks: [OCRTextBlock],
         pageAspect: CGFloat
     ) -> Layout {
-        // Provisional: one box per result, sized from the margin the printed
-        // lines leave free.
-        let provisional = place(
+        // The canvas calls the same function with the same inputs. This used
+        // to be a hand-copied twin of it, and the copy passed no OCR lines and
+        // no merge — the drift the teacher saw as a differently sized column
+        // in Drive.
+        let layout = ScoreBoxColumn.layout(
             results: results,
-            groups: [],
             blocks: blocks,
-            pageAspect: pageAspect
+            pageAspect: pageAspect,
+            margin: .right
         )
-        let groups = ScoreBoxMerge.groups(
-            results: results,
-            boxes: provisional,
-            sectionHeadingYs: sectionHeadingYs(blocks)
-        )
-        let merged = Set(groups.flatMap(\.refs))
-        // A merged run is one row of the column, at the first question it
-        // covers; its members no longer reserve rows of their own.
-        let boxes = place(
-            results: results.filter { !merged.contains($0.questionRef) },
-            groups: groups,
-            blocks: blocks,
-            pageAspect: pageAspect
-        )
-        return Layout(boxes: boxes, groups: groups)
-    }
-
-    /// Mirrors PageCompositeView.scoreBoxes(for:plus:). Always the right
-    /// margin: the canvas never moves a box to the left because the print runs
-    /// wide, it shrinks the square instead.
-    private static func place(
-        results: [QuestionResult],
-        groups: [ScoreBoxGroup],
-        blocks: [OCRTextBlock],
-        pageAspect: CGFloat
-    ) -> [ScoreBox] {
-        let size = ScoreBox.sizeForMargin(
-            blocks: blocks,
-            margin: .right,
-            pageAspect: pageAspect
-        )
-        var entries = results.map { ($0.questionRef, $0.anchorY) }
-        entries += groups.map { ($0.id, $0.anchorY) }
-        return ScoreBox.placements(
-            for: entries,
-            margin: .right,
-            size: size,
-            minimumGap: ScoreBox.tickRowFraction,
-            bottomReserve: ScoreBox.tickRowFraction
-        )
-    }
-
-    /// Mirrors PageCompositeView.sectionHeadingYs: a run never merges across a
-    /// printed "Section"/"Part" heading.
-    private static func sectionHeadingYs(_ blocks: [OCRTextBlock]) -> [Double] {
-        blocks
-            .filter {
-                let text = $0.text.lowercased().trimmingCharacters(in: .whitespaces)
-                return text.hasPrefix("section") || text.hasPrefix("part")
-            }
-            .map(\.y)
+        return Layout(boxes: layout.boxes, groups: layout.groups)
     }
 }
