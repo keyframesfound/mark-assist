@@ -85,10 +85,17 @@ struct PageCompositeView: View {
             // its members' hidden boxes were still reserving space, which pushed
             // every box below them further from its own question.
             let provisional = scoreBoxes(for: visibleResults)
+            // Only a multiple-choice grid is ever collapsed into one margin
+            // box, and only when it does not fit. A column of cramped written
+            // one-mark answers keeps its own boxes — the teacher needs to see
+            // each mark.
             let mergedGroups = ScoreBoxMerge.groups(
                 results: visibleResults,
                 boxes: provisional,
-                sectionHeadingYs: sectionHeadingYs
+                sectionHeadingYs: sectionHeadingYs,
+                multipleChoiceRefs: MultipleChoiceMarker.multipleChoiceRefs(
+                    in: page.submission?.assignment?.questionSpecs ?? []
+                )
             )
             let mergedRefs = Set(mergedGroups.flatMap(\.refs))
             let boxes = scoreBoxes(

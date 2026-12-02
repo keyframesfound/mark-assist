@@ -6,6 +6,12 @@ import XCTest
 /// two functions meant to agree; this pins the single shared one.
 final class ScoreBoxColumnTests: XCTestCase {
 
+    /// The fixtures here are one-mark grid questions, so the column may merge
+    /// them when it runs out of room.
+    private func allMCQ(_ results: [QuestionResult]) -> Set<String> {
+        Set(results.map { QuestionRef.key($0.questionRef) })
+    }
+
     private func result(_ ref: String, anchorY: Double, mark: Double = 1) -> QuestionResult {
         QuestionResult(
             questionRef: ref,
@@ -28,7 +34,8 @@ final class ScoreBoxColumnTests: XCTestCase {
         let layout = ScoreBoxColumn.layout(
             results: [result("3", anchorY: 0.30), result("1", anchorY: 0.10), result("2", anchorY: 0.50)],
             blocks: [],
-            pageAspect: 1.4142
+            pageAspect: 1.4142,
+            multipleChoiceRefs: allMCQ([result("1", anchorY: 0), result("2", anchorY: 0), result("3", anchorY: 0)])
         )
 
         let ys = layout.boxes.map(\.rect.minY).sorted()
@@ -47,8 +54,9 @@ final class ScoreBoxColumnTests: XCTestCase {
         let blocks = [OCRTextBlock(text: "Working out 2x + 5 = 13", x: 0.04, y: 0.4, width: 0.92, height: 0.02)]
         let results = [result("1", anchorY: 0.4)]
 
-        let canvas = ScoreBoxColumn.layout(results: results, blocks: blocks, pageAspect: 1.4142)
-        let exporter = MarkedPDFScoreBoxLayout.layout(results: results, blocks: blocks, pageAspect: 1.4142)
+        let refs = allMCQ(results)
+        let canvas = ScoreBoxColumn.layout(results: results, blocks: blocks, pageAspect: 1.4142, multipleChoiceRefs: refs)
+        let exporter = MarkedPDFScoreBoxLayout.layout(results: results, blocks: blocks, pageAspect: 1.4142, multipleChoiceRefs: refs)
 
         XCTAssertEqual(canvas.boxes.count, exporter.boxes.count)
         for (a, b) in zip(canvas.boxes, exporter.boxes) {
@@ -64,7 +72,7 @@ final class ScoreBoxColumnTests: XCTestCase {
     func testACrowdedRunMergesIntoOneRow() {
         let results = (1...6).map { result("\($0)", anchorY: 0.20 + Double($0) * 0.012) }
 
-        let layout = ScoreBoxColumn.layout(results: results, blocks: [], pageAspect: 1.4142)
+        let layout = ScoreBoxColumn.layout(results: results, blocks: [], pageAspect: 1.4142, multipleChoiceRefs: allMCQ(results))
 
         XCTAssertFalse(layout.groups.isEmpty)
         XCTAssertLessThan(layout.boxes.count, results.count)

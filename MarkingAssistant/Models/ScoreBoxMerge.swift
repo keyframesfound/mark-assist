@@ -47,9 +47,16 @@ enum ScoreBoxMerge {
         results: [QuestionResult],
         boxes: [ScoreBox],
         sectionHeadingYs: [Double] = [],
-        minimumRun: Int = minimumRun
+        minimumRun: Int = minimumRun,
+        /// Only these refs may join a run. Callers pass the paper's multiple
+        /// choice questions: a cramped column of written one-mark answers is
+        /// not a grid, and collapsing it into one box hides marks the teacher
+        /// needs to see individually.
+        multipleChoiceRefs: Set<String>
     ) -> [ScoreBoxGroup] {
-        let oneMark = results.filter { $0.maxMark == 1 }
+        let oneMark = results.filter {
+            $0.maxMark == 1 && multipleChoiceRefs.contains(QuestionRef.key($0.questionRef))
+        }
         guard oneMark.count >= minimumRun else { return [] }
         let byRef = Dictionary(oneMark.map { ($0.questionRef, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = boxes.sorted { $0.rect.minY < $1.rect.minY }

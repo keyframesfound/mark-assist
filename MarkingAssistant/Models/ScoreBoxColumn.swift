@@ -25,7 +25,8 @@ enum ScoreBoxColumn {
         results: [QuestionResult],
         blocks: [OCRTextBlock],
         pageAspect: CGFloat,
-        margin: ScoreBox.Margin = .right
+        margin: ScoreBox.Margin = .right,
+        multipleChoiceRefs: Set<String>
     ) -> Layout {
         let provisional = place(
             results: results,
@@ -37,7 +38,8 @@ enum ScoreBoxColumn {
         let groups = ScoreBoxMerge.groups(
             results: results,
             boxes: provisional,
-            sectionHeadingYs: sectionHeadingYs(blocks)
+            sectionHeadingYs: sectionHeadingYs(blocks),
+            multipleChoiceRefs: multipleChoiceRefs
         )
         let merged = Set(groups.flatMap(\.refs))
         let boxes = place(

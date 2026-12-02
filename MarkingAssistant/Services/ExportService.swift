@@ -155,7 +155,10 @@ enum ExportService {
         return scoreBoxesForExport(
             results: onPage,
             blocks: blocks,
-            pageAspect: page.height / max(page.width, 1)
+            pageAspect: page.height / max(page.width, 1),
+            multipleChoiceRefs: MultipleChoiceMarker.multipleChoiceRefs(
+                in: submission.assignment?.questionSpecs ?? []
+            )
         )
     }
 
@@ -165,13 +168,15 @@ enum ExportService {
     static func scoreBoxesForExport(
         results: [QuestionResult],
         blocks: [OCRTextBlock],
-        pageAspect: CGFloat
+        pageAspect: CGFloat,
+        multipleChoiceRefs: Set<String>
     ) -> [MarkedPDFJob.Box] {
         guard !results.isEmpty else { return [] }
         let layout = MarkedPDFScoreBoxLayout.layout(
             results: results,
             blocks: blocks,
-            pageAspect: pageAspect
+            pageAspect: pageAspect,
+            multipleChoiceRefs: multipleChoiceRefs
         )
         let byRef = Dictionary(
             results.map { ($0.questionRef, $0) },
@@ -525,7 +530,8 @@ enum MarkedPDFScoreBoxLayout {
     static func layout(
         results: [QuestionResult],
         blocks: [OCRTextBlock],
-        pageAspect: CGFloat
+        pageAspect: CGFloat,
+        multipleChoiceRefs: Set<String>
     ) -> Layout {
         // The canvas calls the same function with the same inputs. This used
         // to be a hand-copied twin of it, and the copy passed no OCR lines and
@@ -535,7 +541,8 @@ enum MarkedPDFScoreBoxLayout {
             results: results,
             blocks: blocks,
             pageAspect: pageAspect,
-            margin: .right
+            margin: .right,
+            multipleChoiceRefs: multipleChoiceRefs
         )
         return Layout(boxes: layout.boxes, groups: layout.groups)
     }

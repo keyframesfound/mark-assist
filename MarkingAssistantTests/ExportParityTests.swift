@@ -79,7 +79,8 @@ final class ExportParityTests: XCTestCase {
         let groups = ScoreBoxMerge.groups(
             results: results,
             boxes: provisional,
-            sectionHeadingYs: headings
+            sectionHeadingYs: headings,
+            multipleChoiceRefs: Set(results.map { QuestionRef.key($0.questionRef) })
         )
         let merged = Set(groups.flatMap(\.refs))
         return place(results.filter { !merged.contains($0.questionRef) }, plus: groups)
@@ -93,7 +94,8 @@ final class ExportParityTests: XCTestCase {
         let exported = ExportService.scoreBoxesForExport(
             results: results,
             blocks: blocks,
-            pageAspect: pageAspect
+            pageAspect: pageAspect,
+            multipleChoiceRefs: Set(results.map { QuestionRef.key($0.questionRef) })
         )
 
         XCTAssertEqual(exported.count, canvas.count, "Screen and PDF draw the same number of boxes")
@@ -115,7 +117,8 @@ final class ExportParityTests: XCTestCase {
         let exported = ExportService.scoreBoxesForExport(
             results: results,
             blocks: blocks,
-            pageAspect: pageAspect
+            pageAspect: pageAspect,
+            multipleChoiceRefs: Set(results.map { QuestionRef.key($0.questionRef) })
         )
 
         XCTAssertEqual(canvas.count, 1, "Four crowded one-mark answers merge on the canvas")
@@ -137,7 +140,8 @@ final class ExportParityTests: XCTestCase {
         let exported = ExportService.scoreBoxesForExport(
             results: results,
             blocks: blocks,
-            pageAspect: pageAspect
+            pageAspect: pageAspect,
+            multipleChoiceRefs: Set(results.map { QuestionRef.key($0.questionRef) })
         )
         let ideal = ScoreBox.sizeForMargin(blocks: [], margin: .right, pageAspect: pageAspect)
 

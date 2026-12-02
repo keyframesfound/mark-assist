@@ -121,6 +121,23 @@ enum MultipleChoiceMarker {
     /// What separates the two is punctuation right after the letter: `B —`,
     /// `B.`, `B)`, `B:` are keys, while `A computer needs a mouse` is a
     /// sentence that happens to start with an option letter.
+    /// True when this question is multiple choice by the app's own rule: one
+    /// mark, and the scheme's answer is a single letter. The margin groups a
+    /// run only when every member answers this test — a column of one-mark
+    /// written answers is left alone however cramped it looks.
+    static func isMultipleChoice(modelAnswer: String, maxMark: Double) -> Bool {
+        maxMark <= 1.001 && singleLetter(modelAnswer) != nil
+    }
+
+    /// The MCQ refs in a rubric, keyed the way results key them.
+    static func multipleChoiceRefs(in specs: [QuestionSpec]) -> Set<String> {
+        Set(specs.compactMap { spec in
+            isMultipleChoice(modelAnswer: spec.modelAnswer, maxMark: spec.maxMark)
+                ? QuestionRef.key(spec.questionRef)
+                : nil
+        })
+    }
+
     private static func singleLetter(_ text: String) -> Character? {
         var stripped = trimmed(text).uppercased()
         while let first = stripped.first, !first.isLetter, !first.isNumber {
