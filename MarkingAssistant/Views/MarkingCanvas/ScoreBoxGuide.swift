@@ -34,7 +34,7 @@ struct ScoreBoxGuide: View {
     }
 
     private var stroke: Color {
-        ink.opacity(isActive ? 0.7 : 0.45)
+        ink.opacity(isActive ? 0.85 : 0.6)
     }
 
     /// The label tracks the box: large on the paper, still legible in a small
@@ -45,7 +45,7 @@ struct ScoreBoxGuide: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(ink.opacity(isActive ? 0.07 : 0.035))
+            .fill(ink.opacity(isActive ? 0.10 : 0.06))
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(

@@ -265,6 +265,13 @@ final class PageScrollContainerVC: UIViewController {
         // a structural swap the hosted tree cannot observe on its own.
         hasher.combine(content.bookmarkMode)
         hasher.combine(content.bookmarkEpoch)
+        // The display switches add/remove the mark-label and answer-area
+        // overlays. That is also a structural re-host the hosted tree cannot
+        // observe by itself, but it stays a re-host of this scroll view's
+        // rootView rather than a view-identity change upstream — a new id
+        // would rebuild the scroll view and drop the teacher back to the top.
+        hasher.combine(content.showsComments)
+        hasher.combine(content.showsAnswerAreas)
         let controllerID = ObjectIdentifier(content.controller).hashValue
         hasher.combine(controllerID)
         return "\(hasher.finalize())|\(controllerID)"

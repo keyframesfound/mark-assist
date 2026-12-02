@@ -3,8 +3,9 @@ import SwiftUI
 /// The AI's one-line note beside each score box, drawn over the paper.
 ///
 /// Display only — the layer never takes a touch, so the Pencil keeps writing
-/// and a finger keeps paging exactly as before. The text is small and slightly
-/// transparent: it is a reminder of what the AI saw, not a card to read.
+/// and a finger keeps paging exactly as before. The text is small and set at
+/// 0.88 over a half-strength pane: solid enough to read on the ruled scan
+/// without pretending the note is a card.
 struct MarkLabelOverlay: View {
     /// Accepted frames, keyed by question ref, in page-normalized coordinates.
     let labels: [String: MarkLabelLayout.Placement]
@@ -72,10 +73,10 @@ struct MarkLabelOverlay: View {
                     // words just enough to read them, without turning the note
                     // into a card sitting on the paper.
                     labelText(ref: ref, text: placement.text)
-                        // Slightly transparent so the ruling and the answer
-                        // still read through the comment; the pane behind it
-                        // is what keeps it legible, not the weight of the ink.
-                        .opacity(0.60)
+                        // Near-opaque ink over a half-strength pane: the note
+                        // reads on a grey scan, while the ruling and the answer
+                        // still show at the margins of the words.
+                        .opacity(0.88)
                         .lineLimit(2)
                         .truncationMode(.tail)
                         .minimumScaleFactor(0.78)
@@ -89,7 +90,7 @@ struct MarkLabelOverlay: View {
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .fill(.ultraThinMaterial)
-                                .opacity(0.30)
+                                .opacity(0.5)
                         )
                         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                         .position(x: frame.midX, y: frame.midY)

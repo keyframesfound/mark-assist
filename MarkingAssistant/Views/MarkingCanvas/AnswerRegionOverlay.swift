@@ -96,14 +96,14 @@ struct AnswerRegionOverlay: View {
         )
         .insetBy(dx: -1, dy: -1)
         return ZStack(alignment: .topLeading) {
-            // The prototype's own weights: a 7% wash you can read the writing
-            // through and a crisp 1.7-point edge, so the outline frames the
-            // answer instead of tinting it.
+            // Heavy enough to read on a ruled or grey scan: a 16% wash and a
+            // 1.9-point edge stand off the paper while the student's writing
+            // still shows through the tint.
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(tint.opacity(0.07))
+                .fill(tint.opacity(0.16))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(tint.opacity(0.75), lineWidth: 1.7)
+                        .stroke(tint.opacity(0.9), lineWidth: 1.9)
                 }
                 .frame(width: region.width, height: region.height)
                 .position(x: region.midX, y: region.midY)

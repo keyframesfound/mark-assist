@@ -29,11 +29,11 @@ struct MergedScoreBoxGuide: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(ink.opacity(isActive ? 0.06 : 0.03))
+            .fill(ink.opacity(isActive ? 0.10 : 0.06))
             .overlay {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        ink.opacity(isActive ? 0.7 : 0.45),
+                        ink.opacity(isActive ? 0.85 : 0.6),
                         style: StrokeStyle(lineWidth: isActive ? 2 : 1.5, dash: [6, 4])
                     )
             }

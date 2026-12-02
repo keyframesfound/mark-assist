@@ -180,7 +180,7 @@ struct MarkInkView: View {
     private var compactScoreColor: Color {
         // Red is the AI's proposal; green is the teacher's own score. The
         // box outline uses the same pair, so the two always agree.
-        result.markedByNumber ? MAInk.full : MAInk.pen.opacity(0.8)
+        result.markedByNumber ? MAInk.full : MAInk.pen.opacity(0.92)
     }
 
     private var suggestedInk: some View {
@@ -189,7 +189,7 @@ struct MarkInkView: View {
             .monospacedDigit()
             // The AI's proposal wears the score's own colour, faint — the
             // ghost weight is what says "not decided yet".
-            .foregroundStyle(MAInk.score(result.aiMark, of: result.maxMark).opacity(0.72))
+            .foregroundStyle(MAInk.score(result.aiMark, of: result.maxMark).opacity(0.9))
             .rotationEffect(.degrees(compact ? 0 : -2))
             .accessibilityLabel(
                 "AI suggests \(QuestionRef.display(result.questionRef)), \(Format.mark(result.aiMark)) of \(Format.mark(result.maxMark))"
@@ -230,7 +230,7 @@ struct MarkInkView: View {
                         ? MAColor.outline
                         : MAInk.score(result.finalMark, of: result.maxMark)
                 )
-                .opacity(confirmed ? 1 : 0.8)
+                .opacity(confirmed ? 1 : 0.92)
                 .rotationEffect(.degrees(confirmed && !compact ? -2 : 0))
 
             if let conflict {

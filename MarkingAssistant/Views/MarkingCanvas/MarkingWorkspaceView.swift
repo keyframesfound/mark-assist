@@ -675,10 +675,14 @@ struct MarkingWorkspaceView: View {
                     onZoomChange: { viewport.zoomPercent = $0 }
                 )
                 .ignoresSafeArea(edges: .bottom)
-                // The page canvases live inside a hosted UIKit scroll view,
-                // so a display switch has to re-host the stack: changing the
-                // identity is what makes the overlays redraw.
-                .id("\(current.id.uuidString)|\(assignment.showsMarkLabels)|\(assignment.showsAnswerAreas)")
+                // Re-host only when the student changes — that is a genuine
+                // fresh document, and it should start at the top of page one.
+                // Display switches (mark labels, answer areas) must NOT go
+                // through this id: a new id destroys the scroll container's
+                // UIScrollView and drops the teacher back to page one. They
+                // re-host the hosted tree inside the same scroll view instead
+                // (see PageScrollContainerVC.contentSignature).
+                .id(current.id.uuidString)
                 .transition(
                     reduceMotion ? .opacity :
                         .asymmetric(
