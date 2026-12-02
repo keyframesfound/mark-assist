@@ -303,8 +303,7 @@ struct AnswerCropView: View {
                             // box's — no guessing from where the ink ended up.
                             onScore: { value in
                                 onWrittenMark(box.questionRef, value)
-                            },
-                            onTap: { onShowReasoning(owner) }
+                            }
                         )
                     }
                 }
@@ -361,8 +360,7 @@ struct AnswerCropView: View {
                     pageHeight: pageHeight,
                     pageOffsetY: -CGFloat(band.top) * pageHeight,
                     titles: noteTitles,
-                    tints: noteTints,
-                    solidRefs: noteRefsOverPrint(labels)
+                    tints: noteTints
                 )
             }
 
@@ -515,16 +513,6 @@ struct AnswerCropView: View {
             band: CGFloat(band.top)...CGFloat(band.bottom),
             obstacles: boxes.map(\.rect)
         )
-    }
-
-    /// The notes that ended up on printed text, which draw more solidly.
-    private func noteRefsOverPrint(
-        _ labels: [String: MarkLabelLayout.Placement]
-    ) -> Set<String> {
-        guard let inkMap else { return [] }
-        return Set(labels.compactMap { ref, placement in
-            inkMap.ink(in: placement.frame) > 0 ? ref : nil
-        })
     }
 
     /// The ink Scribble consumed stays on the page.

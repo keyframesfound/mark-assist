@@ -19,11 +19,6 @@ struct MarkLabelOverlay: View {
     /// The heading's colour per ref — the mark's verdict, so the note reads
     /// green, red or AI-grey at a glance.
     var tints: [String: Color] = [:]
-    /// Notes that ended up on top of printed text. They draw more solidly:
-    /// at 40% the question line and the comment would otherwise be legible
-    /// through each other.
-    var solidRefs: Set<String> = []
-
     /// The note's type size, tied to the page width so it reads the same on
     /// the full paper and in a zoomed card. 1.5% of the sheet: a note is an
     /// annotation on the student's work, so it stays a size below the print it
@@ -80,19 +75,23 @@ struct MarkLabelOverlay: View {
                         // Slightly transparent so the ruling and the answer
                         // still read through the comment; the pane behind it
                         // is what keeps it legible, not the weight of the ink.
-                        .opacity(0.86)
+                        .opacity(0.60)
                         .lineLimit(2)
                         .truncationMode(.tail)
                         .minimumScaleFactor(0.78)
                         .allowsTightening(true)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 4)
-                        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+                        // The pane is attached to the words, then the slot
+                        // frame only positions it: attaching the background
+                        // after the frame stretched it to the measured slot,
+                        // which ran past the end of short notes.
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .fill(.ultraThinMaterial)
-                                .opacity(solidRefs.contains(ref) ? 0.64 : 0.34)
+                                .opacity(0.30)
                         )
+                        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                         .position(x: frame.midX, y: frame.midY)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(

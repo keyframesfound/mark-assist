@@ -118,7 +118,12 @@ final class DeepSeekOCRTests: XCTestCase {
             studentName: "Test"
         )
         XCTAssertTrue(prompt.user.contains("STUDENT PAGE TRANSCRIPT:\nPAGE 0:\n1. C"))
-        XCTAssertTrue(prompt.user.contains("positions only"))
-        XCTAssertTrue(prompt.system.contains("transcript or the image"))
+        // The on-device coordinate map is no longer sent for handwriting: it
+        // is unreliable there, and handing it over invited the model to spend
+        // its budget reasoning about positions instead of the answer.
+        XCTAssertFalse(prompt.user.contains("OCR COORDINATE MAP"))
+        XCTAssertFalse(prompt.user.contains("[0.09"))
+        XCTAssertTrue(prompt.system.contains("Positions are not your job"))
+        XCTAssertTrue(prompt.system.contains("must never be inferred from"))
     }
 }

@@ -72,13 +72,15 @@ enum AIMarkingPrompts {
         breaks, no lists. The teacher reads it on the paper beside the answer, so it has to \
         stand alone as the reason for that number. question_ref must be copied from the \
         rubric exactly, as plain ASCII — never a symbol such as "©" in place of a letter. \
-        Each page arrives twice: a TRANSCRIPT, which is a high-accuracy reading of what \
-        is written there, and an OCR COORDINATE MAP from a small on-device recogniser. \
-        Take positions from the map and words, letters, digits and answers from the \
-        transcript or the image. The recogniser answers an isolated multiple-choice \
-        letter with lookalike punctuation ("1. (" for "1. C") and can lose a letter \
-        entirely, so a letter taken from the map alone is a guess — the transcript and \
-        the image are what the student actually wrote. \
+        Each page arrives as an image plus a TRANSCRIPT, a high-accuracy reading of what \
+        is written on it. Words, letters, digits, working and answers come from those two \
+        and nothing else. A small on-device recogniser also runs on the page, but its text \
+        is unreliable on handwriting — it writes an isolated multiple-choice letter with \
+        lookalike punctuation ("1. (" for "1. C") and can lose a letter entirely — so it \
+        is never shown to you and must never be inferred from. \
+        Positions are not your job: the app finds each answer on the page from the writing \
+        itself. anchor_x/anchor_y are a coarse hint at which part of the page the answer is \
+        on, nothing more, and a wrong hint is corrected — so do not spend effort on them. \
         Feedback language: \(feedbackLanguage).
         """
 
@@ -96,9 +98,6 @@ enum AIMarkingPrompts {
         LAYOUT MODE: \(layoutMode) — \(layoutMode == "on_worksheet" ? "students wrote answers on the worksheet itself" : "students used separate answer sheets").
         STUDENT PAGE TRANSCRIPT:
         \(MarkingPayload.transcriptSection(for: studentPages))
-
-        STUDENT PAGE OCR COORDINATE MAP (positions only):
-        \(MarkingPayload.ocrMap(for: studentPages))
 
         Mark every rubric question against the student's work.
         """

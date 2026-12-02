@@ -223,8 +223,7 @@ struct PageCompositeView: View {
                                 pageHeight: height,
                                 onScore: { value in
                                     applyWrittenMark(value, to: box.questionRef)
-                                },
-                                onTap: { onShowReasoning(owner) }
+                                }
                             )
                         }
                     }
@@ -538,24 +537,9 @@ struct PageCompositeView: View {
                 pageWidth: width,
                 pageHeight: height,
                 titles: noteTitles,
-                tints: noteTints,
-                solidRefs: noteRefsOverPrint(labels)
+                tints: noteTints
             )
         }
-    }
-
-    /// The notes whose frame sits on printed text, measured against the same
-    /// OCR lines the placer was given.
-    private func noteRefsOverPrint(
-        _ labels: [String: MarkLabelLayout.Placement]
-    ) -> Set<String> {
-        // Ink, not OCR: a note that ended up on the question line has to be
-        // solid even when the OCR has not landed yet, which is exactly when a
-        // first render happens. OCR blocks and printed glyphs both register.
-        guard let inkMap else { return [] }
-        return Set(labels.compactMap { ref, placement in
-            inkMap.ink(in: placement.frame) > 0 ? ref : nil
-        })
     }
 
     private func notifyStateChange() {

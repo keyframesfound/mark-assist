@@ -77,8 +77,6 @@ struct ScoreScribbleBox: View {
     let pageWidth: CGFloat
     let pageHeight: CGFloat
     let onScore: (Double) -> Void
-    /// A tap (not a stroke) asks the workspace to show this mark's reasoning.
-    var onTap: () -> Void = {}
     /// The pencil path, in page-normalized coordinates, as the teacher drew it.
     /// Scribble consumes the strokes it reads, so the ink is captured beside it
     /// and committed to the page — the score is typed *and* the working stays
@@ -124,7 +122,6 @@ struct ScoreScribbleBox: View {
                 boxRef: box.questionRef,
                 hitSlop: hitSlop,
                 onScore: onScore,
-                onTap: onTap,
                 onStroke: { lines in onStroke(normalized(lines)) }
             )
                 .frame(width: frame.width, height: frame.height)
@@ -156,7 +153,6 @@ private struct ScoreScribbleField: UIViewRepresentable {
     let boxRef: String
     let hitSlop: UIEdgeInsets
     let onScore: (Double) -> Void
-    let onTap: () -> Void
     let onStroke: ([[CGPoint]]) -> Void
 
     func makeUIView(context: Context) -> ScribbleTextField {
@@ -166,7 +162,6 @@ private struct ScoreScribbleField: UIViewRepresentable {
         field.hitSlop = hitSlop
         field.session = session
         field.onScore = onScore
-        field.onTap = onTap
         field.onStroke = onStroke
         return field
     }
@@ -177,18 +172,15 @@ private struct ScoreScribbleField: UIViewRepresentable {
         field.hitSlop = hitSlop
         field.session = session
         field.onScore = onScore
-        field.onTap = onTap
         field.onStroke = onStroke
     }
 }
 
 /// A text field that exists only to host Scribble: no text, no caret, no
 /// keyboard, no visible chrome.
-final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
+final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate {
     var maxMark: Double = 0
     var onScore: (Double) -> Void = { _ in }
-    /// A tap on the box, distinct from a handwriting stroke.
-    var onTap: () -> Void = {}
     /// The recognised number, drawn back into the box as ink after Scribble
     /// commits its text. Scribble replaces the glyph it drew with the text;
     /// this is how the number stays on the paper.
@@ -228,17 +220,6 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
         textContentType = .none
         addInteraction(UIScribbleInteraction(delegate: self))
         addTarget(self, action: #selector(textChanged), for: .editingChanged)
-        // Tapping opens the reasoning sidebar — with a FINGER. The Pencil is
-        // here to write, and a Pencil tap on the box must not slide the
-        // sidebar open mid-answer. The recogniser must not cancel the field's
-        // own handling or Scribble's handwriting session.
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
-        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        tap.cancelsTouchesInView = false
-        tap.delaysTouchesBegan = false
-        tap.delaysTouchesEnded = false
-        tap.delegate = self
-        addGestureRecognizer(tap)
     }
 
     required init?(coder: NSCoder) {
@@ -255,8 +236,37 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
                height: bounds.height + hitSlop.top + hitSlop.bottom)
     }
 
+    /// The Pencil is the only thing allowed to land on this field.
+    ///
+    /// It is a UITextField, so a finger tap focuses it and iOS puts the
+    /// text-editing menu ("Select All", "Insert Space") over the paper — the
+    /// box then looks broken exactly where a written score turns it green.
+    /// The field exists only to host Scribble, which writes with a Pencil; a
+    /// finger belongs to the canvas underneath, whose own tap opens the
+    /// question's reasoning. So direct touches are handed straight down.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        hitBounds.contains(point)
+        guard hitBounds.contains(point) else { return false }
+        if let touches = event?.allTouches, touches.contains(where: { $0.type == .direct }) {
+            return false
+        }
+        return true
+    }
+
+    /// Nothing this field can do belongs in an edit menu: it has no text to
+    /// select, cut, copy or paste, and a menu over the paper is the bug this
+    /// class exists to avoid. Scribble's insertion does not route through
+    /// here, so disabling every action costs the recogniser nothing.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        false
+    }
+
+    /// No caret, no selection handles — the field draws nothing of its own.
+    override func caretRect(for position: UITextPosition) -> CGRect {
+        .null
+    }
+
+    override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        []
     }
 
     // MARK: Scribble
@@ -298,17 +308,6 @@ final class ScribbleTextField: UITextField, UIScribbleInteractionDelegate, UIGes
         settle()
         if session?.active === self { session?.active = nil }
         scribbleLog.notice("finish box=\(self.boxRef, privacy: .public)")
-    }
-
-    @objc private func handleTap() {
-        onTap()
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool {
-        true
     }
 
     // MARK: Reading
