@@ -107,6 +107,10 @@ struct ScoreTickButton: View {
     var pageOffsetY: CGFloat = 0
     let placement: Placement
     let onTap: () -> Void
+    /// The Pencil may only press the bar while no drawing tool is active —
+    /// otherwise a stroke meant for the box next door would settle the mark.
+    /// A finger can always press it: nothing else on this bar uses one.
+    var allowsPencilTap: Bool = true
 
     /// Same height as before; only the shape changed from a circle to a bar
     /// as wide as the box it belongs to.
@@ -141,24 +145,36 @@ struct ScoreTickButton: View {
         placement: Placement
     ) -> CGPoint {
         let frame = box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
+        let raw: CGPoint
         switch placement {
         case .below:
-            return CGPoint(
+            raw = CGPoint(
                 x: frame.midX,
                 y: frame.maxY + gap + height / 2 + pageOffsetY
             )
         case .above:
-            return CGPoint(
+            raw = CGPoint(
                 x: frame.midX,
                 y: frame.minY - gap - height / 2 + pageOffsetY
             )
         }
+        // The page overlay is clipped to the page, so a bar pushed past its
+        // edge is drawn nowhere and taps it nothing. The last question on a
+        // page is exactly where that happens: it sits low, and its bar goes
+        // under the edge. Keep the bar whole and let it sit over the box's
+        // bottom border instead — visible and pressable beats tidy.
+        let half = height / 2
+        return CGPoint(
+            x: min(max(raw.x, 0), pageWidth),
+            y: min(max(raw.y, half), max(pageHeight - half, half))
+        )
     }
 
     var body: some View {
         TickBar(
             label: "Use the AI's score for \(QuestionRef.display(box.questionRef))",
             identifier: "scoreTick-\(QuestionRef.display(box.questionRef))",
+            allowsPencilTap: allowsPencilTap,
             onTap: onTap
         )
         .frame(width: frame.width, height: Self.height)
@@ -205,6 +221,7 @@ struct ScoreTickButton: View {
 private struct TickBar: UIViewRepresentable {
     let label: String
     let identifier: String
+    var allowsPencilTap: Bool = true
     let onTap: () -> Void
 
     func makeUIView(context: Context) -> TickView {
@@ -212,6 +229,7 @@ private struct TickBar: UIViewRepresentable {
         view.onTap = onTap
         view.accessibilityLabel = label
         view.accessibilityIdentifier = identifier
+        view.allowsPencilTap = allowsPencilTap
         return view
     }
 
@@ -219,13 +237,20 @@ private struct TickBar: UIViewRepresentable {
         view.onTap = onTap
         view.accessibilityLabel = label
         view.accessibilityIdentifier = identifier
+        view.allowsPencilTap = allowsPencilTap
     }
 
     final class TickView: UIView, UIGestureRecognizerDelegate {
         var onTap: (() -> Void)?
+        /// False while a drawing tool is active: the Pencil must be able to
+        /// start a stroke beside the box without settling a mark.
+        var allowsPencilTap: Bool = true {
+            didSet { applyTouchTypes() }
+        }
 
         private let fill = CAShapeLayer()
         private let mark = UIImageView()
+        private var tapRecognizer: UITapGestureRecognizer?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -244,22 +269,30 @@ private struct TickBar: UIViewRepresentable {
             addSubview(mark)
 
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
-            // Either hand accepts a mark. The Pencil writes in the box next
-            // door, and that stays true: a stroke that starts in the box never
-            // reaches this view, so only a deliberate tap on the bar counts.
-            tap.allowedTouchTypes = [
-                NSNumber(value: UITouch.TouchType.direct.rawValue),
-                NSNumber(value: UITouch.TouchType.pencil.rawValue),
-            ]
+            // A finger always accepts a mark. The Pencil is added only while no
+            // drawing tool is active, so a stroke meant for the box next door
+            // cannot settle the mark — and the bar never simply vanishes
+            // because the teacher picked up the eraser.
             tap.cancelsTouchesInView = false
             tap.delegate = self
             addGestureRecognizer(tap)
+            tapRecognizer = tap
+            applyTouchTypes()
 
             isAccessibilityElement = true
             accessibilityTraits = .button
         }
 
         required init?(coder: NSCoder) { fatalError("not supported") }
+
+        private func applyTouchTypes() {
+            tapRecognizer?.allowedTouchTypes = allowsPencilTap
+                ? [
+                    NSNumber(value: UITouch.TouchType.direct.rawValue),
+                    NSNumber(value: UITouch.TouchType.pencil.rawValue),
+                ]
+                : [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        }
 
         /// A finger target bigger than the bar: taps were landing just outside
         /// and needing a second press.

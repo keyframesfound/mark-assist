@@ -235,26 +235,28 @@ struct PageCompositeView: View {
                 // moment a number is written — the box is the source of
                 // truth, not a decision. The ✓ printed beside a mark in the
                 // PDF is gone; this is the control, not that glyph.
-                if scoreBoxesInteractive {
-                    ForEach(boxes.indices, id: \.self) { index in
-                        let box = boxes[index]
-                        if let owner = resultsByRef[box.questionRef], !owner.markedByNumber,
-                           !mergedRefs.contains(box.questionRef) {
-                            ScoreTickButton(
-                                box: box,
+                // Always drawn: hiding it whenever the eraser or the highlight
+                // tool was picked up left the teacher with no way to accept a
+                // mark and no hint why. Only the Pencil is gated on the tool.
+                ForEach(boxes.indices, id: \.self) { index in
+                    let box = boxes[index]
+                    if let owner = resultsByRef[box.questionRef], !owner.markedByNumber,
+                       !mergedRefs.contains(box.questionRef) {
+                        ScoreTickButton(
+                            box: box,
+                            pageWidth: width,
+                            pageHeight: height,
+                            placement: ScoreTickButton.placement(
+                                for: box,
+                                among: boxes,
                                 pageWidth: width,
-                                pageHeight: height,
-                                placement: ScoreTickButton.placement(
-                                    for: box,
-                                    among: boxes,
-                                    pageWidth: width,
-                                    pageHeight: height
-                                ),
-                                onTap: {
-                                    applyWrittenMark(owner.aiMark, to: box.questionRef)
-                                }
-                            )
-                        }
+                                pageHeight: height
+                            ),
+                            onTap: {
+                                applyWrittenMark(owner.aiMark, to: box.questionRef)
+                            },
+                            allowsPencilTap: scoreBoxesInteractive
+                        )
                     }
                 }
 
@@ -428,20 +430,19 @@ struct PageCompositeView: View {
                 pageHeight: height,
                 isActive: active
             )
-            if scoreBoxesInteractive {
-                ScoreTickButton(
-                    box: mergedBox,
+            ScoreTickButton(
+                box: mergedBox,
+                pageWidth: width,
+                pageHeight: height,
+                placement: ScoreTickButton.placement(
+                    for: mergedBox,
+                    among: boxes,
                     pageWidth: width,
-                    pageHeight: height,
-                    placement: ScoreTickButton.placement(
-                        for: mergedBox,
-                        among: boxes,
-                        pageWidth: width,
-                        pageHeight: height
-                    ),
-                    onTap: { acceptGroup(group) }
-                )
-            }
+                    pageHeight: height
+                ),
+                onTap: { acceptGroup(group) },
+                allowsPencilTap: scoreBoxesInteractive
+            )
         }
     }
 
