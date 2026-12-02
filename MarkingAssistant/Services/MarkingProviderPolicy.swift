@@ -94,6 +94,8 @@ enum MarkingFailure {
             return "The AI provider address is invalid. Check Settings."
         case .badResponse:
             return "The AI provider sent a response the app couldn't read."
+        case .outputTruncated:
+            return "The model spent its whole reply on reasoning and returned no marking. Pick a non-reasoning model (deepseek-chat) in Settings → AI Provider, then mark the paper again."
         case .emptyResponse:
             return "The AI provider returned nothing for this paper."
         case .badJSON:

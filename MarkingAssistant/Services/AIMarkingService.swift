@@ -391,6 +391,8 @@ enum AIProviderError: LocalizedError {
     case badResponse
     case imageRejected
     case http(status: Int, detail: String)
+    /// The model spent its whole output budget thinking and returned no answer.
+    case outputTruncated(model: String)
     case emptyResponse
     case badJSON(underlying: String)
     case missingAPIKey
@@ -410,6 +412,8 @@ enum AIProviderError: LocalizedError {
             default:
                 "AI provider error \(status): \(detail)"
             }
+        case .outputTruncated(let model):
+            "The model (\(model)) used its whole reply budget reasoning and returned no marking. Pick a non-reasoning model such as deepseek-chat in Settings → AI Provider."
         case .emptyResponse: "The AI provider returned no content."
         case .badJSON(let underlying): "The AI response was not valid JSON: \(underlying)"
         case .missingAPIKey:
@@ -593,14 +597,14 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 system: prompt.system,
                 user: prompt.user,
                 images: [page],
-                maxTokens: 8192
+                maxTokens: 32768
             )
         } catch ProviderError.badJSON {
             content = try await perform(
                 system: prompt.system,
                 user: prompt.user,
                 images: [page],
-                maxTokens: 8192
+                maxTokens: 32768
             )
         }
 
@@ -613,7 +617,7 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
                 system: prompt.system,
                 user: prompt.user,
                 images: [page],
-                maxTokens: 8192
+                maxTokens: 32768
             )
             decoded = try AIMarkingJSON.decode(RegionResponse.self, from: retry)
         }
@@ -755,18 +759,107 @@ struct OpenAICompatibleProvider: AIMarkingProvider {
             throw error
         }
 
+        return try Self.answer(in: data, model: config.modelName)
+    }
+
+    /// Pulls the model's answer out of a completion, or says why there isn't one.
+    ///
+    /// Reasoning models (deepseek-flash among them) put their working in
+    /// `reasoning_content` and may return an EMPTY `content` when the output
+    /// budget runs out mid-thought. The old decode saw a present-but-empty
+    /// string, skipped the nil check, and failed as "unreadable JSON" — a
+    /// retry spent the same budget and the paper failed for good. Pure and
+    /// internal so the rule is testable without a request.
+    static func answer(in data: Data, model: String) throws -> String {
         struct Completion: Decodable {
             struct Choice: Decodable {
-                struct Message: Decodable { let content: String? }
+                struct Message: Decodable {
+                    let content: String?
+                    let reasoningContent: String?
+                    enum CodingKeys: String, CodingKey {
+                        case content
+                        case reasoningContent = "reasoning_content"
+                    }
+                }
                 let message: Message
+                let finishReason: String?
+                enum CodingKeys: String, CodingKey {
+                    case message
+                    case finishReason = "finish_reason"
+                }
             }
             let choices: [Choice]
         }
+
         let completion = try JSONDecoder().decode(Completion.self, from: data)
-        guard let content = completion.choices.first?.message.content else {
-            throw ProviderError.emptyResponse
+        guard let choice = completion.choices.first else { throw ProviderError.emptyResponse }
+
+        let content = (choice.message.content ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !content.isEmpty { return content }
+
+        // A budget that ran out can still leave a complete object in the
+        // reasoning; salvage it rather than throwing away a usable answer.
+        if let rescued = trailingJSONObject(in: choice.message.reasoningContent) {
+            return rescued
         }
-        return content
+        if choice.finishReason == "length" {
+            throw ProviderError.outputTruncated(model: model)
+        }
+        throw ProviderError.emptyResponse
+    }
+
+    /// The last complete `{...}` in a block of text, if it is well-formed JSON.
+    ///
+    /// The object is cut at its matching brace, not at the end of the string:
+    /// reasoning usually carries on after the JSON ("Done."), and a tail that
+    /// includes that prose is not parseable.
+    static func trailingJSONObject(in text: String?) -> String? {
+        guard let text else { return nil }
+        var starts: [String.Index] = []
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            if text[cursor] == "{" { starts.append(cursor) }
+            cursor = text.index(after: cursor)
+        }
+        // Nested objects parse on their own too (`{"x":0.15,"y":0.07,…}`), so
+        // the answer is the LARGEST valid object, not the first or last one.
+        var best: String?
+        for start in starts {
+            guard let end = matchingBrace(in: text, from: start) else { continue }
+            let slice = String(text[start...end])
+            guard let data = slice.data(using: .utf8),
+                  (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] != nil
+            else { continue }
+            if slice.count > (best?.count ?? 0) { best = slice }
+        }
+        return best
+    }
+
+    /// The closing brace that balances the one at `start`, ignoring braces
+    /// inside JSON strings.
+    private static func matchingBrace(in text: String, from start: String.Index) -> String.Index? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var cursor = start
+        while cursor < text.endIndex {
+            let character = text[cursor]
+            if inString {
+                if escaped { escaped = false }
+                else if character == "\\" { escaped = true }
+                else if character == "\"" { inString = false }
+            } else if character == "\"" {
+                inString = true
+            } else if character == "{" {
+                depth += 1
+            } else if character == "}" {
+                depth -= 1
+                if depth == 0 { return cursor }
+            }
+            cursor = text.index(after: cursor)
+        }
+        return nil
     }
 
     /// True when a 400 body names an image or vision problem.

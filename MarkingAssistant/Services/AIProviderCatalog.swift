@@ -43,8 +43,13 @@ enum AIProviderCatalog {
         case .deepseek:
             AIProviderDescriptor(
                 id: provider,
-                models: ["deepseek-flash", "deepseek-chat", "deepseek-reasoner"],
-                defaultModel: "deepseek-flash",
+                models: ["deepseek-chat", "deepseek-flash", "deepseek-reasoner"],
+                // deepseek-flash is a reasoning model: on a real F.2 paper it
+                // spent 7,200 reasoning tokens before printing a single page's
+                // answer boxes, and overran an 8K budget with an EMPTY reply.
+                // Chat answers the same prompt in ~400 tokens, so it is the
+                // default for marking; flash stays available to opt into.
+                defaultModel: "deepseek-chat",
                 defaultBaseURL: "https://api.deepseek.com",
                 keyPlaceholder: "sk-…",
                 keyPrefix: "sk-",

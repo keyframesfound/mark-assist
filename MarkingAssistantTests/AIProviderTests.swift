@@ -20,7 +20,9 @@ final class AIProviderTests: XCTestCase {
         resetProviderSettings()
 
         XCTAssertEqual(AIProviderSettings.activeProvider, .deepseek, "Existing installs must keep marking")
-        XCTAssertEqual(AIProviderSettings.resolvedModel, "deepseek-flash")
+        // deepseek-flash is a reasoning model that overran an 8K budget with an
+        // empty reply on a real paper; chat answers the same prompt directly.
+        XCTAssertEqual(AIProviderSettings.resolvedModel, "deepseek-chat")
         XCTAssertEqual(AIProviderSettings.resolvedBaseURL, "https://api.deepseek.com")
 
         AIProviderSettings.activeProvider = .gemini
