@@ -61,7 +61,8 @@ actor PageRegionStore {
                 OCRPageResult.self,
                 from: (try? Data(contentsOf: ocrURL)) ?? Data()
             ))?.blocks ?? []
-            let refined = AnswerRegionRefiner.refine(stored.regions, ocrBlocks: blocks)
+            let corrected = QuestionRegionCorrection.apply(stored.regions, ocrBlocks: blocks)
+            let refined = AnswerRegionRefiner.refine(corrected, ocrBlocks: blocks)
             if refined != stored.regions {
                 stored.regions = refined
                 if let encoded = try? JSONEncoder().encode(stored) {
@@ -123,6 +124,10 @@ actor PageRegionStore {
         // would then crash every later open of this page.
         var seen = Set<String>()
         detected.regions = detected.regions.filter { seen.insert($0.questionRef).inserted }
+        // Anchor each question to its printed label first: the refiner's
+        // answer floor is the next question's top, so it has to be right
+        // before the answer edges are fitted.
+        detected.regions = QuestionRegionCorrection.apply(detected.regions, ocrBlocks: ocr?.blocks ?? [])
         detected.regions = AnswerRegionRefiner.refine(detected.regions, ocrBlocks: ocr?.blocks ?? [])
         // The model sees one page and still answers about others: keep only
         // the refs this page's own text carries, so a hallucinated box can

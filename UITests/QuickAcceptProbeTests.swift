@@ -66,6 +66,7 @@ final class QuickAcceptProbeTests: XCTestCase {
         // Pencil, which is the only way this path is exercised in a test.
         app.launchArguments = ["-resetStore", "-seedQuiz2C", "-uiTesting", "-forceScribble"]
         app.launch()
+        settleLaunch(app)
 
         let folder = app.descendants(matching: .any)
             .matching(identifier: "folderCard-Quiz 2C").firstMatch
@@ -80,15 +81,19 @@ final class QuickAcceptProbeTests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 20))
         entry.tap()
 
-        let box = app.descendants(matching: .any)
+        let guide = app.descendants(matching: .any)
             .matching(identifier: "scoreBox-A1").firstMatch
-        XCTAssertTrue(box.waitForExistence(timeout: 20), "the seeded mark should have a box")
-        box.tap()
+        XCTAssertTrue(guide.waitForExistence(timeout: 20), "the seeded mark should have a box")
 
-        let menu = app.menuItems["Select All"]
-        let menuButton = app.buttons["Select All"]
+        // The guide is display only; the tap has to be aimed at the page, the
+        // way a finger actually lands on the box.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: guide.frame.midX, dy: guide.frame.midY))
+            .tap()
+
         XCTAssertFalse(
-            menu.waitForExistence(timeout: 2) || menuButton.exists,
+            app.menuItems["Select All"].waitForExistence(timeout: 2)
+                || app.buttons["Select All"].exists,
             "Tapping a score box must not open the text-editing menu"
         )
         XCTAssertFalse(app.menuItems["Insert Space"].exists)
@@ -96,5 +101,15 @@ final class QuickAcceptProbeTests: XCTestCase {
         let tabs = app.descendants(matching: .any)
             .matching(identifier: "referenceSidebarTabs").firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 8), "the tap should open the reasoning sidebar")
+    }
+
+    private func settleLaunch(_ app: XCUIApplication) {
+        sleep(2)
+        for _ in 0..<4 {
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            guard back.exists else { break }
+            back.tap()
+            sleep(1)
+        }
     }
 }
