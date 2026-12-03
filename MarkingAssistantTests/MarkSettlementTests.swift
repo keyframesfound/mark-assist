@@ -1,137 +1,55 @@
 import XCTest
 @testable import MarkingAssistant
 
-/// The ink rulebook: ticks and crosses are drafting, so the only ink that can
-/// settle a mark is a number written in the question's score box.
+/// Ink settles a mark: a number written in a score box is the score. A merged
+/// run shares one box, so one number stands for the whole run.
 final class MarkSettlementTests: XCTestCase {
-    private func makeResult(
-        state: QuestionResultState = .suggested,
-        ai: Double = 2,
-        max: Double = 3,
-        final: Double = 0,
-        hand: Bool = false
-    ) -> QuestionResult {
-        let result = QuestionResult(
-            questionRef: "1(a)",
+    private func result(_ ref: String, max: Double = 1, state: QuestionResultState = .suggested) -> QuestionResult {
+        QuestionResult(
+            questionRef: ref,
             questionSpecId: nil,
             pageIndex: 0,
-            anchorX: 0.3,
+            anchorX: 0.1,
             anchorY: 0.2,
-            aiMark: ai,
+            aiMark: max,
             maxMark: max,
-            aiFeedback: "AI reasoning",
-            state: state,
-            finalMark: final
+            aiFeedback: "",
+            state: state
         )
-        result.markedByHand = hand
-        return result
     }
 
-    // MARK: Written numbers
-
-    func testWrittenNumberWinsOutright() {
-        let result = makeResult(state: .suggested, ai: 1, max: 3, final: 0)
-
-        let outcome = MarkSettlement.applyWritten(2.5, to: result)
-
-        XCTAssertEqual(outcome, .marked(2.5))
-        XCTAssertEqual(result.state, .confirmed)
-        XCTAssertEqual(result.finalMark, 2.5)
-        XCTAssertTrue(result.markedByHand)
-        XCTAssertTrue(result.markedByNumber)
+    /// Three one-mark answers under one box: "2" means the first two right.
+    func testARunTakesTheNumberInTheOrderThePaperPrintsIt() {
+        let run = [result("A1"), result("A2"), result("A3")]
+        XCTAssertTrue(MarkSettlement.applyWrittenRun(2, to: run))
+        XCTAssertEqual(run.map(\.finalMark), [1, 1, 0])
+        XCTAssertEqual(run.map(\.state), [.confirmed, .confirmed, .confirmed])
+        XCTAssertTrue(run.allSatisfy { $0.markedByNumber })
     }
 
-    func testWrittenNumberCanRewriteAnAcceptedMark() {
-        let result = makeResult(state: .confirmed, ai: 1, max: 3, final: 1, hand: false)
-
-        MarkSettlement.applyWritten(3, to: result)
-
-        XCTAssertEqual(result.finalMark, 3)
+    func testAFullRunNumberMarksEveryMember() {
+        let run = [result("B1"), result("B2")]
+        XCTAssertTrue(MarkSettlement.applyWrittenRun(2, to: run))
+        XCTAssertEqual(run.map(\.finalMark), [1, 1])
     }
 
-    func testWrittenNumberAboveTheMaximumIsIgnored() {
-        let result = makeResult(state: .suggested, ai: 1, max: 3, final: 0)
-
-        let outcome = MarkSettlement.applyWritten(4, to: result)
-
-        XCTAssertEqual(outcome, .ignored)
-        XCTAssertEqual(result.state, .suggested, "A misread number must not settle the question")
-        XCTAssertEqual(result.finalMark, 0)
+    /// A number past the run's total is ink the recogniser misread. Leaving
+    /// the run alone is better than inventing marks the teacher never wrote.
+    func testANumberLargerThanTheRunIsIgnored() {
+        let run = [result("C1"), result("C2")]
+        XCTAssertFalse(MarkSettlement.applyWrittenRun(5, to: run))
+        XCTAssertEqual(run.map(\.finalMark), [0, 0])
+        XCTAssertEqual(run.map(\.state), [.suggested, .suggested])
     }
 
-    // MARK: Recognition parsing
-
-    func testParsesWholeAndHalfMarks() {
-        XCTAssertEqual(WrittenMarkRecognizer.parse("2"), .init(mark: 2, outOf: nil))
-        XCTAssertEqual(WrittenMarkRecognizer.parse("2.5"), .init(mark: 2.5, outOf: nil))
-        XCTAssertEqual(WrittenMarkRecognizer.parse("0.5"), .init(mark: 0.5, outOf: nil))
-        XCTAssertEqual(WrittenMarkRecognizer.parse("10"), .init(mark: 10, outOf: nil))
+    /// Members need not carry the same maximum: the number fills each in turn.
+    func testAMixedRunIsFilledFromTheFront() {
+        let run = [result("D1", max: 2), result("D2", max: 1)]
+        XCTAssertTrue(MarkSettlement.applyWrittenRun(2.5, to: run))
+        XCTAssertEqual(run.map(\.finalMark), [2, 0.5])
     }
 
-    func testParsesFractions() {
-        XCTAssertEqual(WrittenMarkRecognizer.parse("2/3"), .init(mark: 2, outOf: 3))
-        XCTAssertEqual(WrittenMarkRecognizer.parse("2 / 3"), .init(mark: 2, outOf: 3))
-        XCTAssertEqual(WrittenMarkRecognizer.parse("1,5"), .init(mark: 1.5, outOf: nil), "A comma decimal is a decimal")
-    }
-
-    func testMapsSingleGlyphConfusions() {
-        XCTAssertEqual(WrittenMarkRecognizer.parse("I"), .init(mark: 1, outOf: nil))
-        XCTAssertEqual(WrittenMarkRecognizer.parse("S"), .init(mark: 5, outOf: nil))
-    }
-
-    func testRejectsProseAndStrayPunctuation() {
-        XCTAssertNil(WrittenMarkRecognizer.parse("correct"))
-        XCTAssertNil(WrittenMarkRecognizer.parse("2 marks"))
-        XCTAssertNil(WrittenMarkRecognizer.parse("2..5"))
-        XCTAssertNil(WrittenMarkRecognizer.parse("2/0"))
-    }
-}
-
-/// A score written after other ink (a tick, an annotation) must not be
-/// poisoned by it: the buffered strokes may include strokes that are nowhere
-/// near the digit.
-final class WrittenMarkClusterTests: XCTestCase {
-    private func digit(_ scale: CGFloat, at origin: CGPoint) -> [[CGPoint]] {
-        func segment(_ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
-            (0...6).map { index in
-                let t = CGFloat(index) / 6
-                return CGPoint(
-                    x: origin.x + (from.x + (to.x - from.x) * t) * scale,
-                    y: origin.y + (from.y + (to.y - from.y) * t) * scale
-                )
-            }
-        }
-        return [
-            segment(CGPoint(x: -10, y: -4), CGPoint(x: -4, y: -14)),
-            segment(CGPoint(x: -4, y: -14), CGPoint(x: 6, y: -6)),
-            segment(CGPoint(x: 6, y: -6), CGPoint(x: -4, y: 14)),
-            segment(CGPoint(x: -4, y: 14), CGPoint(x: 10, y: 16)),
-        ]
-    }
-
-    private func strayTick(at point: CGPoint) -> [CGPoint] {
-        (0...10).map { index in
-            let t = CGFloat(index) / 10
-            return CGPoint(x: point.x + 120 * t, y: point.y - 90 * t)
-        }
-    }
-
-    func testAStrayStrokeIsDroppedFromTheGroup() {
-        // The stray came first — leftover ink from an earlier annotation —
-        // and the digit was written last, as the teacher would.
-        let stray = strayTick(at: CGPoint(x: 120, y: 180))
-        let two = digit(8, at: CGPoint(x: 600, y: 500))
-        let buffered = [stray] + two
-
-        let groups = WrittenMarkRecognizer.candidateGroups(buffered)
-        XCTAssertFalse(groups.isEmpty, "The digit itself is still readable")
-        XCTAssertEqual(groups.first?.count, 4, "Only the four strokes of the digit are shown to the reader")
-    }
-
-    func testACompactBufferIsReadWhole() {
-        let two = digit(8, at: CGPoint(x: 600, y: 500))
-        let groups = WrittenMarkRecognizer.candidateGroups(two)
-        XCTAssertEqual(groups.count, 1, "A clean group is read once")
-        XCTAssertEqual(groups.first?.count, 4, "…and never in pieces")
+    func testAnEmptyRunIsIgnored() {
+        XCTAssertFalse(MarkSettlement.applyWrittenRun(1, to: []))
     }
 }

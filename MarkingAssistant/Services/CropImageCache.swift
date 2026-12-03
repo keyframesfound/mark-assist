@@ -12,6 +12,24 @@ import UIKit
 actor CropImageCache {
     static let shared = CropImageCache()
 
+    struct Source: Hashable {
+        let pageID: UUID
+        let pageIndex: Int
+        let imagePath: String
+        let pdfPath: String?
+
+        @MainActor init(page: SubmissionPage) {
+            pageID = page.id
+            pageIndex = page.pageIndex
+            imagePath = page.imageRelativePath
+            pdfPath = page.submission?.localPdfRelativePath
+        }
+    }
+
+    static func pixelWidth(for width: CGFloat, scale: CGFloat) -> Int {
+        max(320, Int((width * scale / 100).rounded(.up)) * 100)
+    }
+
     /// Rasterised band density. Enough for handwriting to stay crisp at a
     /// card's real width without carrying a full page per student.
     private static let renderLongEdge: CGFloat = 2600
@@ -31,18 +49,17 @@ actor CropImageCache {
         return base
     }
 
-    /// The band at the resolution a card of `width` points draws it at.
-    func image(for page: SubmissionPage, band: CropBand, width: CGFloat) async -> UIImage? {
-        let key = cacheKey(for: page, band: band, width: width)
+    func image(for source: Source, band: CropBand, pixelWidth: Int) async -> UIImage? {
+        let key = cacheKey(for: source, band: band, pixelWidth: pixelWidth)
         if let cached = memory.object(forKey: key as NSString) { return cached }
         if let existing = inFlight[key] { return await existing.value }
 
         let task = Task<UIImage?, Never> { [diskDirectory] in
             let diskURL = diskDirectory.appendingPathComponent("\(key).jpg")
-            if let data = try? Data(contentsOf: diskURL), let image = UIImage(data: data) {
+            if let image = UIImage(contentsOfFile: diskURL.path)?.preparingForDisplay() {
                 return image
             }
-            guard let rendered = Self.rasterise(page: page, band: band, width: width) else { return nil }
+            guard let rendered = Self.rasterise(source: source, band: band, pixelWidth: pixelWidth) else { return nil }
             if let data = rendered.jpegData(compressionQuality: 0.82) {
                 try? data.write(to: diskURL, options: .atomic)
             }
@@ -57,10 +74,12 @@ actor CropImageCache {
         return image
     }
 
-    /// The instant, softer version cut from the already-decoded page JPEG.
+    /// The softer version cut from the stored page JPEG.
     /// Cards draw this first and swap in the rendered crop when it arrives.
-    nonisolated func quickImage(for page: SubmissionPage, band: CropBand) -> UIImage? {
-        guard let stored = PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath)
+    nonisolated func preview(for source: Source, band: CropBand) async -> UIImage? {
+        guard let stored = await PDFProcessingService.shared.pageImage(
+            relativePath: source.imagePath, maxPixelSize: PDFProcessingService.storedLongEdge
+        ), !Task.isCancelled
         else { return nil }
         return Self.cropped(stored, to: band)
     }
@@ -73,27 +92,27 @@ actor CropImageCache {
 
     // MARK: Rendering
 
-    private static func rasterise(page: SubmissionPage, band: CropBand, width: CGFloat) -> UIImage? {
-        let source: UIImage?
-        if let pdfPath = page.submission?.localPdfRelativePath, !pdfPath.isEmpty {
+    private static func rasterise(source: Source, band: CropBand, pixelWidth: Int) -> UIImage? {
+        let raster: UIImage?
+        if let pdfPath = source.pdfPath, !pdfPath.isEmpty {
             let url = FileStorageManager.shared.resolve(pdfPath)
-            source = FileManager.default.fileExists(atPath: url.path)
+            raster = FileManager.default.fileExists(atPath: url.path)
                 ? PDFProcessingService.shared.rasterizePage(
                     of: url,
-                    index: page.pageIndex,
+                    index: source.pageIndex,
                     longEdge: renderLongEdge
                 )
                 : nil
         } else {
-            source = nil
+            raster = nil
         }
-        let pageImage = source
-            ?? PDFProcessingService.shared.loadPageImage(relativePath: page.imageRelativePath)
+        let pageImage = raster
+            ?? PDFProcessingService.shared.loadPageImage(relativePath: source.imagePath)
         guard let pageImage, let cropped = cropped(pageImage, to: band) else { return nil }
 
         // Trim to the card's real pixel size: a 2600 px page crop is far more
         // than an 700 pt card at 2x needs, and the extra bytes buy nothing.
-        let targetWidth = max(width * UIScreen.main.scale, 320)
+        let targetWidth = CGFloat(pixelWidth)
         let scale = targetWidth / max(cropped.size.width, 1)
         guard scale < 1 else { return cropped }
         let size = CGSize(
@@ -128,10 +147,7 @@ actor CropImageCache {
         return cgImage.bytesPerRow * cgImage.height
     }
 
-    private func cacheKey(for page: SubmissionPage, band: CropBand, width: CGFloat) -> String {
-        let top = Int((band.top * 1000).rounded())
-        let bottom = Int((band.bottom * 1000).rounded())
-        let bucket = Int((width / 50).rounded()) * 50
-        return "\(page.id.uuidString)_\(top)_\(bottom)_\(bucket)"
+    private func cacheKey(for source: Source, band: CropBand, pixelWidth: Int) -> String {
+        "\(source.pageID.uuidString)_\(band.top.bitPattern)_\(band.bottom.bitPattern)_\(pixelWidth)"
     }
 }

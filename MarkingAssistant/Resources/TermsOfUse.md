@@ -18,7 +18,7 @@ Marks and feedback produced by the AI service are proposals. They can be wrong, 
 
 ## Your API key
 
-You supply your own API key for the AI provider you choose — DeepSeek, Google Gemini, or a custom OpenAI-compatible endpoint. The key is stored in this iPad's Keychain and used only to make marking requests to that provider. You are responsible for the key, for keeping it private, and for any charges your account incurs. Removing the key or switching providers in Settings stops requests to that provider.
+You supply your own API key for your chosen Gemini connection. This iPad stores the key in Keychain and uses it for requests to that connection. You are responsible for keeping it private and for any charges on your account. A custom gateway is subject to its operator’s terms. Remove the key in Settings to stop requests through that connection.
 
 ## Availability and changes
 

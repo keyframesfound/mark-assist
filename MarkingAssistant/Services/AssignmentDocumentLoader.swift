@@ -58,6 +58,10 @@ enum AssignmentDocumentLoader {
         try data.write(to: destination, options: .atomic)
 
         let pageCount = PDFProcessingService.shared.pageCount(of: destination)
+        // The master documents are in the paper's own language, so read the
+        // scripts here and carry the array: the SwiftData model is not Sendable
+        // and must not follow the value into the OCR loop.
+        let ocrLanguages = assignment.paperLanguage.ocrLanguages
 
         // Replace stored page images.
         let imageFiles = (try? FileManager.default.contentsOfDirectory(at: masterDir, includingPropertiesForKeys: nil)) ?? []
@@ -70,7 +74,8 @@ enum AssignmentDocumentLoader {
         // resolution, stored at payload resolution, then released.
         let ocrResults = try await LocalOCRService.shared.recognizePages(
             ofPDFAt: destination,
-            pageCount: pageCount
+            pageCount: pageCount,
+            languages: ocrLanguages
         ) { index, image, _ in
             try PDFProcessingService.shared.saveJPEG(
                 image,

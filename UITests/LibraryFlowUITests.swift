@@ -246,6 +246,13 @@ final class LibraryFlowUITests: XCTestCase {
         // Marking control + refresh live here even before any marking starts.
         XCTAssertTrue(app.buttons["refreshButton"].waitForExistence(timeout: 10), "Refresh button should exist")
         shot(app, "06-detail-controls")
+
+        app.navigationBars.buttons["S.4 Physics (A)"].tap()
+        let kinematics = cardButton(app, "HW 1 — Kinematics Basics")
+        XCTAssertTrue(kinematics.waitForExistence(timeout: 5))
+        kinematics.tap()
+        XCTAssertTrue(app.navigationBars["HW 1 — Kinematics Basics"].waitForExistence(timeout: 5),
+                      "Opening a second assignment should show its own detail screen")
     }
 
     /// Regression: with a detail screen pushed, tapping a sidebar row must
@@ -983,19 +990,12 @@ final class LibraryFlowUITests: XCTestCase {
         // the auto-marking assertion below unreachable. That gate is covered by
         // the Quiz 2C tests, whose assignment ships with crops.
 
-        // Max Total is typed, not stepped. Clear the prefilled 35 with
-        // backspaces (double-tap doesn't reliably select on a decimal pad),
-        // then type the new total.
-        let maxField = app.textFields["maxTotalField"]
-        XCTAssertTrue(maxField.waitForExistence(timeout: 4), "Max Total should be a numeric field")
-        maxField.tap()
-        maxField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
-        maxField.typeText("42")
-        XCTAssertEqual(maxField.value as? String, "42", "Typed total should replace the previous value")
-        shot(app, "43b-wizard-total-typed")
-        maxField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
-        maxField.typeText("35")
-        XCTAssertEqual(maxField.value as? String, "35", "Field should accept a second edit")
+        // The wizard no longer asks for the paper's total: the rubric the AI
+        // reads decides it, and the rubric pane can change it afterwards.
+        XCTAssertFalse(
+            app.textFields["maxTotalField"].exists,
+            "Import should not ask for a score the scheme already contains"
+        )
         shot(app, "43-wizard-details")
 
         let create = app.buttons["wizardNext"]
@@ -1017,6 +1017,18 @@ final class LibraryFlowUITests: XCTestCase {
         let reviewRubric = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Review Rubric'")).firstMatch
         XCTAssertTrue(reviewRubric.waitForExistence(timeout: 6), "Auto-extracted rubric should stay reviewable")
         shot(app, "45-detail-final")
+
+        // The paper's full score comes from the rubric, not from a number typed
+        // before import: the AI's total is already filled in, and editable.
+        reviewRubric.tap()
+        let rubricTotal = app.textFields["rubricTotalField"]
+        XCTAssertTrue(rubricTotal.waitForExistence(timeout: 10), "The rubric pane carries the full score")
+        let totalText = rubricTotal.value as? String ?? ""
+        XCTAssertGreaterThan(
+            Double(totalText) ?? 0, 0,
+            "Importing should set the total from the questions the scheme yields"
+        )
+        app.buttons["Cancel"].firstMatch.tap()
 
         // Written marks must push the flattened paper back to Drive's
         // `Marked/` folder (mock here) — the write path runs the same code.
@@ -1407,7 +1419,7 @@ final class LibraryFlowUITests: XCTestCase {
         shot(app, "15e-feed-first-question-settled")
     }
 
-    /// Real API run against the configured school provider (deepseek-flash).
+    /// Real API run against the configured Google Gemini model.
     /// Costs tokens — skipped unless invoked with TEST_RUNNER_MA_LIVE=1.
     func testLiveMarkingPipeline() throws {
         guard ProcessInfo.processInfo.environment["MA_LIVE"] != nil else {

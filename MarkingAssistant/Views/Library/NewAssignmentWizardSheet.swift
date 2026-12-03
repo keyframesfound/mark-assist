@@ -36,14 +36,25 @@ struct NewAssignmentWizardSheet: View {
 
     // Details
     @State private var title = ""
-    @State private var maxTotal: Double = 35
-    /// Backs the Max Total field while it's being edited. A value-bound
-    /// `TextField` reformats on commit and can leave keystrokes landing in a
-    /// stale buffer, which makes backspaces unreliable on the decimal pad.
-    @State private var maxTotalText = ""
+    /// Zero until the AI has read the scheme. The paper's full score is the
+    /// sum of its questions, and the extractor is the only thing that knows
+    /// them, so the teacher is no longer asked for a number before import.
+    /// It stays editable in the rubric pane of the marking setup screen.
+    @State private var maxTotal: Double = 0
     @State private var markingMode: MarkingMode = .perStudent
     @State private var selectedProfileID: UUID?
-    @FocusState private var maxTotalFocused: Bool
+    /// The language the paper is printed in. Drives OCR scripts, how a
+    /// multiple-choice letter is read, and the feedback default — the pipeline
+    /// no longer has to guess from the first page it reads.
+    @State private var paperLanguage: PaperLanguage = .english
+    /// nil means "follow the marking profile", the behaviour every existing
+    /// paper had before this picker existed.
+    @State private var feedbackLanguageOverride: FeedbackLanguage?
+    /// True once the teacher has changed the feedback picker themselves. The
+    /// paper-language picker fills that picker in for a Chinese paper, and a
+    /// later switch back to English must clear its own default without
+    /// erasing a choice the teacher actually made — including "use profile".
+    @State private var feedbackLanguageChosenByTeacher = false
     @Query private var profiles: [MarkingProfile]
     @EnvironmentObject private var activeProfile: ActiveProfileStore
 
@@ -106,10 +117,6 @@ struct NewAssignmentWizardSheet: View {
             }
         )
         .onAppear {
-            // Seed the field buffer from the default total, once.
-            if maxTotalText.isEmpty {
-                maxTotalText = formattedMarks(maxTotal)
-            }
             // New work starts on the sidebar's active marking profile — the
             // teacher can still swap it in the Details step.
             if selectedProfileID == nil {
@@ -466,33 +473,7 @@ struct NewAssignmentWizardSheet: View {
     // MARK: Step 3 — details
 
     /// Two side-by-side cards: mark whole papers, or mark one question across
-    /// the class. Sits between the scoring field and the AI marking profile.
-    /// Keeps a typed total inside the valid range, to one decimal place.
-    /// Applied when the field loses focus (and again when the assignment is
-    /// created), never mid-keystroke.
-    private func clampMarks(_ value: Double) -> Double {
-        guard value.isFinite else { return 1 }
-        let rounded = (value * 10).rounded() / 10
-        return min(max(rounded, 1), 500)
-    }
-
-    /// Parses the Max Total buffer. Returns nil for an empty or not-yet-numeric
-    /// buffer so the caller keeps the last committed value instead of guessing.
-    private func parsedMarks(_ text: String) -> Double? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        // The decimal pad uses the locale's separator; `Double.init` wants ".".
-        let canonical = trimmed.replacingOccurrences(of: ",", with: ".")
-        guard let value = Double(canonical), value.isFinite else { return nil }
-        return value
-    }
-
-    /// The committed total as the field should display it — no grouping, at
-    /// most the one decimal place `clampMarks` keeps.
-    private func formattedMarks(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...1)))
-    }
-
+    /// the class. Sits between the paper language and the AI marking profile.
     private func markingModeOption(_ mode: MarkingMode) -> some View {
         let selected = markingMode == mode
         return Button {
@@ -539,49 +520,19 @@ struct NewAssignmentWizardSheet: View {
                 TextField("Assignment Title", text: $title)
             }
             Section {
-                HStack {
-                    Text("Max Total")
-                    Spacer()
-                    TextField("Max Total", text: $maxTotalText)
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .font(.maScore(15))
-                        .monospacedDigit()
-                        .foregroundStyle(MAColor.primary)
-                        .frame(maxWidth: 110)
-                        .focused($maxTotalFocused)
-                        .onChange(of: maxTotalText) { _, text in
-                            // Track keystrokes as typed. Rewriting the buffer or
-                            // clamping here would fight the keyboard (typing "4"
-                            // then "2" must stay "42", never "4.0"); an empty or
-                            // half-typed buffer just leaves the value alone.
-                            if let parsed = parsedMarks(text) { maxTotal = parsed }
-                        }
-                        .onChange(of: maxTotalFocused) { _, focused in
-                            guard focused else {
-                                // Only tidy the value once the field is done —
-                                // clamping mid-typing would fight the keyboard.
-                                maxTotal = clampMarks(parsedMarks(maxTotalText) ?? maxTotal)
-                                maxTotalText = formattedMarks(maxTotal)
-                                return
-                            }
-                            // Tapping the field means "type a new total". A tap
-                            // places the caret by x-position, and in a
-                            // right-aligned field that lands *before* the digits
-                            // — so backspaces did nothing and typing prefixed the
-                            // old value ("42" typed over "35" became "4235").
-                            // Clearing the buffer makes both gestures mean what
-                            // the teacher expects; leaving it empty and tapping
-                            // away restores the committed value below.
-                            maxTotalText = ""
-                        }
-                        .accessibilityLabel("Max Total")
-                        .accessibilityIdentifier("maxTotalField")
+                // Segmented: three short titles ("English", "繁體中文", "简体中文")
+                // fit at default sizes, and one tap is better than a menu at the
+                // point the teacher is about to hand the paper to the AI.
+                Picker("Paper Language", selection: $paperLanguage) {
+                    ForEach(PaperLanguage.allCases) { language in
+                        Text(language.title).tag(language)
+                    }
                 }
+                .pickerStyle(.segmented)
             } header: {
-                Text("Scoring")
+                Text("Paper")
             } footer: {
-                Text("Type the paper's total — half marks are fine.")
+                Text("The language the paper is printed and answered in. It sets what the AI reads, how it reads multiple-choice letters, and the default feedback language.")
                     .font(.maCaption)
                     .foregroundStyle(MAColor.onSurfaceVariant)
             }
@@ -606,11 +557,39 @@ struct NewAssignmentWizardSheet: View {
                         Text(profile.name).tag(UUID?.some(profile.id))
                     }
                 }
+                Picker("Feedback Language", selection: feedbackLanguageBinding) {
+                    Text("Use marking profile").tag(FeedbackLanguage?.none)
+                    ForEach(FeedbackLanguage.allCases) { language in
+                        Text(language.title).tag(FeedbackLanguage?.some(language))
+                    }
+                }
             } header: {
                 Text("AI Marking")
             }
         }
         .scrollContentBackground(.hidden)
+        .onChange(of: paperLanguage) { _, language in
+            // A Chinese paper against an English profile would otherwise feed
+            // back in English while the picker sat on "Use marking profile",
+            // which reads as a bug. Show the language the paper implies — but
+            // never overwrite a choice the teacher made, and clear the default
+            // again if they go back to an English paper.
+            guard !feedbackLanguageChosenByTeacher else { return }
+            feedbackLanguageOverride = language.isChinese ? language.defaultFeedbackLanguage : nil
+        }
+    }
+
+    /// Marks the feedback picker as the teacher's own once they touch it.
+    /// The paper-language fill writes the state directly, so it never trips
+    /// this and stays clearable.
+    private var feedbackLanguageBinding: Binding<FeedbackLanguage?> {
+        Binding(
+            get: { feedbackLanguageOverride },
+            set: { value in
+                feedbackLanguageChosenByTeacher = true
+                feedbackLanguageOverride = value
+            }
+        )
     }
 
     // MARK: Actions
@@ -645,8 +624,17 @@ struct NewAssignmentWizardSheet: View {
               let schemeID = schemeFileID,
               let blankID = blankFileID else { return }
 
-        let assignment = Assignment(title: trimmed, maxTotal: clampMarks(maxTotal))
+        // The total arrives with the rubric: AssignmentImportPipeline sets it
+        // to the sum of the questions the scheme yields.
+        let assignment = Assignment(title: trimmed, maxTotal: maxTotal)
         assignment.markingMode = markingMode
+        assignment.paperLanguage = paperLanguage
+        // Belt and braces: the form's onChange normally fills this in, but a
+        // paper created without ever revisiting the Details step must still not
+        // fall back to the profile's English default.
+        // The form has already applied the paper-language default, and knows
+        // whether the teacher replaced it, so the picked value is the answer.
+        assignment.feedbackLanguageOverride = feedbackLanguageOverride
         assignment.profile = profiles.first { $0.id == selectedProfileID }
         assignment.classFolder = folder
         folder.assignments.append(assignment)

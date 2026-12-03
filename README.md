@@ -3,7 +3,7 @@
 An offline-capable, standalone GoodNotes-style iPad app for teachers and tutors that marks
 students' handwritten homework with AI assistance. Everything runs locally on the iPad:
 SwiftData for persistence, local file storage for papers, Google Drive for sync, and a
-configured OpenAI-compatible vision endpoint (DeepSeek by default) for marking.
+Google Gemini for marking.
 
 The full product plan lives in [`plan.md`](plan.md).
 
@@ -41,6 +41,30 @@ The full product plan lives in [`plan.md`](plan.md).
    the linked Drive folder's `Marked/` — debounced a couple of seconds after the last edit,
    and replaced in place rather than duplicated. A box still holding the AI's red figure, and
    every review highlight, is never drawn on the PDF.
+
+## Chinese papers
+
+Set **Paper language** when creating an assignment (English / 繁體中文 / 简体中文). It is the
+language the paper is *printed and answered in*, and it changes four things:
+
+- **Reading.** OCR asks Vision for `zh-Hant` or `zh-Hans` — never both, they compete for the
+  same characters — with `en-US` as the fallback, and the marking prompt is told the script
+  so Chinese handwriting is read as Chinese rather than garbled Latin.
+- **The rubric.** Marks printed as 「(2分)」「2 分」 parse like "(2 marks)"; `question_text` and
+  `marking_criteria` stay verbatim (得分點 numbering included) instead of being translated.
+  Each row is declared **multiple choice** (lettered options A–E, full-width accepted) or
+  **short answer**, with the scheme's key stored as a single letter — 「答案：C」,
+  「正確答案為 B」 and 「選 D」 all become `C`, `B`, `D`.
+- **The mark.** A multiple-choice row is compared letter-against-key from the page transcript:
+  exactly full marks or zero, never a method mark, and the model's own guess is discarded.
+  Short answers are marked point by point against the 得分點, accepting 繁/簡 equivalents,
+  synonyms, and Chinese or Arabic numerals.
+- **The feedback.** Feedback defaults to the paper's language, and can be overridden per
+  assignment; an English marking profile no longer silently gives a Chinese paper English
+  comments. The deterministic multiple-choice line follows the same setting.
+
+The rubric confirmation sheet shows the detected kind and key for every row, so a misread can
+be corrected before marking starts.
 
 ## Build & run
 
@@ -96,7 +120,7 @@ MarkingAssistant/
 ├── Services/
 │   ├── FileStorageManager      Documents/Assignments/<uuid>/ layout
 │   ├── PDFProcessingService    Rasterisation + flattened PDF rendering
-│   ├── LocalOCRService         Apple Vision OCR (en-US + zh-Hant)
+│   ├── LocalOCRService         Apple Vision OCR (per-paper scripts: en / zh-Hant / zh-Hans)
 │   ├── AssignmentDocumentLoader  Master-doc import (file URL or raw Drive bytes)
 │   ├── AssignmentImportPipeline  Drive-first flow: download → sync → rubric → auto-mark;
 │   │                             also the Refresh (md5 delta re-import + resume)
@@ -155,24 +179,19 @@ fully local and Drive features show a graceful "not configured" state.
 
 ## AI provider configuration
 
-The AI service is shared school configuration baked into the app — nothing for users to set
-up. Edit the three constants in `SchoolAIProvider` (top of
-`MarkingAssistant/Services/AIMarkingService.swift`) and rebuild:
+Open **Settings → AI Provider** and paste your own API key for the selected connection.
+The default connection is the Sayo AI Gateway at `https://sayo-ai-gateway.vercel.app/v1`.
+It uses `google/gemini-3.8-flash` by default and offers `google/gemini-2.5-flash` as
+a lower-cost option. Connect directly to Google for Gemini 3.8 Flash or 3.5 Flash-Lite.
+Keys are stored in the iPad’s Keychain. The app asks for consent for each gateway address
+before sending papers. Test Connection sends a short sample prompt to the selected model.
+If you used a custom endpoint in an earlier version, enter its key again to link it to
+that gateway address.
 
-```swift
-enum SchoolAIProvider {
-    static let baseURL = "https://api.deepseek.com"
-    static let modelName = "deepseek-flash"
-    static let apiKey = ""   // paste the school's API key here
-}
-```
-
-Any OpenAI-compatible endpoint works. Pages are sent as base64 JPEG images **plus** the
-Apple Vision OCR coordinate map, so text-only models still work; HTTP 400 image rejection
-automatically retries text-only.
-
-> Since the key ships inside the app binary, prefer a provider/budget that can be rotated,
-> and avoid distributing the build outside the school.
+In **Full Paper → Edit Boxes**, preview the page, drag boxes in **Move** mode, or
+select boxes in **Group** mode. **Save for Class** applies the layout to every
+student in the assignment and to marked PDFs. **Reset Page** restores automatic
+placement and grouping. Only crowded multiple-choice runs are grouped automatically.
 
 ## TestFlight release
 
@@ -215,9 +234,5 @@ compliance prompt.
 
 ### Before a public App Store submission (not needed for TestFlight)
 
-- `MarkingAssistant/Support/PrivacyInfo.xcprivacy` declares the `UserDefaults` reason
-  (`CA92.1`) but deliberately leaves `NSPrivacyCollectedDataTypes` empty. Student page
-  images go to a third-party AI endpoint, so App Privacy must declare "User Content"
-  and this file must be kept in sync.
-- The DeepSeek key is compiled into the binary and extractable with `strings`. Put a
-  proxy in front and rotate the key before distributing outside the school.
+- Keep the App Privacy declaration and `MarkingAssistant/Support/PrivacyInfo.xcprivacy`
+  aligned with the data sent to Google Gemini.

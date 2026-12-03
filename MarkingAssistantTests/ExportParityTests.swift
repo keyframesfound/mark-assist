@@ -58,7 +58,7 @@ final class ExportParityTests: XCTestCase {
                 pageAspect: pageAspect
             )
             var entries = results.map { ($0.questionRef, $0.anchorY) }
-            entries += groups.map { ($0.id, $0.anchorY) }
+            entries += groups.map { ($0.positionKey, $0.anchorY) }
             return ScoreBox.placements(
                 for: entries,
                 margin: .right,
@@ -129,6 +129,30 @@ final class ExportParityTests: XCTestCase {
         XCTAssertNil(box.score, "A merged run prints its total, never a single question's score")
         XCTAssertEqual(try XCTUnwrap(box.mergedAwarded), 4, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(box.mergedTotal), 4, accuracy: 0.001)
+    }
+
+    func testManualGroupAndMoveUseTheSameClassLayoutForEachStudentsPDF() throws {
+        let assignment = Assignment(title: "Written assignment", maxTotal: 6)
+        let position = CGPoint(x: 0.35, y: 0.54)
+        let frame = CGRect(x: position.x - 0.03, y: position.y - 0.02, width: 0.06, height: 0.04)
+        let refs = ["1", "3"]
+        let groupKey = ScoreBoxGroup.positionKey(for: refs)
+        assignment.scoreBoxLayouts = [
+            0: ScoreBoxCustomization(groups: [refs], groupFrames: [groupKey: frame])
+        ]
+
+        for student in ["First", "Second"] {
+            let submission = Submission(studentName: student, originalFilename: "paper.pdf", localPdfRelativePath: "")
+            submission.pages = [SubmissionPage(pageIndex: 0, imageRelativePath: "", width: 100, height: 140)]
+            submission.results = crowdedResults().filter { refs.contains($0.questionRef) }
+            submission.results[0].maxMark = 4
+            let box = try XCTUnwrap(ExportService.makeMarkedPDFJob(for: submission, assignment: assignment)?.pages.first?.boxes.first)
+            XCTAssertEqual(box.rect.midX, position.x, accuracy: 0.001)
+            XCTAssertEqual(box.rect.midY, position.y, accuracy: 0.001)
+            XCTAssertEqual(box.label, "1, 3")
+            XCTAssertEqual(box.mergedAwarded, 2)
+            XCTAssertEqual(box.mergedTotal, 5)
+        }
     }
 
     /// The regression itself: the old export passed no blocks, so it laid the

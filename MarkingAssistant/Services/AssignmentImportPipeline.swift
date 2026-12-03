@@ -282,11 +282,18 @@ enum AssignmentImportPipeline {
         }
         ImportLog.write("rubric start (signed in: \(AuthService.shared.isSignedIn))")
         do {
-            let provider = MarkingProviderFactory.make()
+            let config = AIProviderConfig.current()
+            if !MarkingProviderFactory.usesMockProvider {
+                if let error = config.setupError { throw error }
+                guard AIConsent.isGranted(for: config.connection, destination: config.destination)
+                else { throw ProviderError.consentRequired }
+            }
+            let provider = MarkingProviderFactory.make(config: config)
             // Reading and base64-encoding up to 30 page images is real work;
             // on the main actor it starved the download progress and made the
             // screen look frozen while both stages were actually running.
             let blankPageCount = assignment.blankPaperPageCount
+            let paperLanguage = assignment.paperLanguage
             let (blank, scheme) = await Task.detached(priority: .userInitiated) {
                 (
                     MarkingPayload.pagePayloads(relativeDir: blankRelative, pageCount: blankPageCount),
@@ -298,12 +305,30 @@ enum AssignmentImportPipeline {
             // waiting for many minutes. Past the deadline the screen has to
             // move: either on with the rubric it already has, or to a Retry.
             let extraction = try await withDeadline(seconds: Self.rubricDeadline) {
-                try await provider.normaliseScheme(blankPages: blank, schemePages: scheme)
+                try await provider.normaliseScheme(
+                    blankPages: blank,
+                    schemePages: scheme,
+                    paperLanguage: paperLanguage
+                )
             }
 
             ImportLog.write("rubric read: \(extraction.questions.count) question(s)")
+            // The paper's full score is the sum of its questions, and the
+            // extractor is the only thing that knows them — the teacher is no
+            // longer asked for it before import. A total that was typed by
+            // hand (it no longer matches the old rubric's sum) is kept.
+            let previousTotal = assignment.questionSpecs.map(\.maxMark).reduce(0, +)
+            let totalWasDerived = assignment.maxTotal <= 0
+                || abs(assignment.maxTotal - previousTotal) < 0.001
             replaceSpecs(with: extraction, on: assignment, in: context)
-            assignment.schemeStatus = .ready
+            if totalWasDerived {
+                assignment.maxTotal = assignment.questionSpecs.map(\.maxMark).reduce(0, +)
+            }
+            let clarification = SchemeClarificationSession.sanitized(
+                from: extraction.clarificationQuestions
+            )
+            assignment.schemeClarification = clarification
+            assignment.schemeStatus = (clarification?.isPending == true) ? .needsConfirmation : .ready
             assignment.lastPipelineError = nil
             MAHaptic.fire(.success)
             if reportsStatus { AssignmentPipelineMonitor.shared.clear(assignment.id) }
@@ -332,6 +357,11 @@ enum AssignmentImportPipeline {
         in context: ModelContext,
         progress: (@MainActor (String) -> Void)? = nil
     ) async {
+        if assignment.hasPendingSchemeQuestions {
+            progress?("Answer the AI's marking scheme questions to start marking.")
+            return
+        }
+        guard assignment.schemeStatus == .ready else { return }
         if assignment.markingMode == .perQuestion, !assignment.hasCompleteCropLayout {
             progress?("Draw the question areas to start marking.")
             return
@@ -495,6 +525,17 @@ enum AssignmentImportPipeline {
         // one into it too. Refs are identifiers, so they are stored canonical.
         let refs = QuestionRef.uniqueRefsCasePreserving(for: extraction.questions.map(\.questionRef))
         for (index, question) in extraction.questions.enumerated() {
+            // The marker compares a letter, so the stored key is the letter the
+            // scheme names and nothing else: 「答案：C」 and 「B — 因為…」 both
+            // become "C"/"B", and a written answer becomes "". The kind is the
+            // extractor's own, defaulting to `auto` when it said nothing.
+            // A short-answer row is never compared as a letter. Storing a key
+            // the extractor volunteered anyway would become authoritative the
+            // moment the teacher switched that row back to auto.
+            let answerKey = question.questionKind == .shortAnswer
+                ? ""
+                : MultipleChoiceMarker.letter(in: question.answerKey ?? "")
+                    .map { String($0) } ?? ""
             let spec = QuestionSpec(
                 sortOrder: index,
                 questionRef: refs[index],
@@ -504,7 +545,9 @@ enum AssignmentImportPipeline {
                 questionText: question.questionText,
                 markingCriteria: question.markingCriteria,
                 modelAnswer: question.modelAnswer,
-                maxMark: question.maxMark
+                maxMark: question.maxMark,
+                questionKind: question.questionKind,
+                answerKey: answerKey
             )
             spec.assignment = assignment
             assignment.questionSpecs.append(spec)

@@ -20,10 +20,7 @@ struct MarkedPDFJob: Sendable {
         let rect: CGRect
         let label: String
         let score: Double?
-        /// A merged one-mark run: the marks awarded across the run and how many
-        /// questions it stands for. Both are nil on an ordinary box, and both
-        /// stay nil on a merged run that is not fully confirmed — the PDF only
-        /// ever prints approved marks.
+        /// Awarded and available marks for a fully confirmed group.
         let mergedAwarded: Double?
         let mergedTotal: Double?
 
@@ -57,6 +54,9 @@ struct MarkedPDFJob: Sendable {
     /// Where the paper prints its own total field, page-normalized. Nil means
     /// the top-right whitespace.
     let totalField: CGRect?
+    /// The teacher's placement from Edit Boxes, page-normalized. Nil keeps the
+    /// printed field (or the corner).
+    var totalFrame: CGRect? = nil
 }
 
 /// Renders flattened marked PDFs, bundles exports, and writes back to Drive.
@@ -83,6 +83,7 @@ enum ExportService {
         guard !pages.isEmpty else { return nil }
 
         let confirmed = submission.results.filter { $0.state == .confirmed }
+        let layouts = assignment.scoreBoxLayouts
         let jobPages = pages.map { page in
             let marks = confirmed
                 .filter { $0.pageIndex == page.pageIndex }
@@ -103,7 +104,8 @@ enum ExportService {
                 boxes: scoreBoxes(
                     for: page,
                     in: submission,
-                    blocks: ocrBlocks(for: page, in: submission)
+                    blocks: ocrBlocks(for: page, in: submission),
+                    customization: layouts[page.pageIndex] ?? .init()
                 ),
                 isTitlePage: page.pageIndex == 0
             )
@@ -112,7 +114,8 @@ enum ExportService {
             pages: jobPages,
             total: submission.liveTotal,
             maxTotal: assignment.maxTotal,
-            totalField: assignment.totalFieldRect
+            totalField: assignment.totalFieldRect,
+            totalFrame: layouts[0]?.totalFrame
         )
     }
 
@@ -139,17 +142,11 @@ enum ExportService {
             .blocks ?? []
     }
 
-    /// The page's score boxes, placed exactly as the canvas places them.
-    ///
-    /// The teacher's boxes are a pure function of the answers' anchors, the
-    /// page's printed lines, the margin and the box size, and crowded one-mark
-    /// runs are merged into a single box. The canvas answers those questions
-    /// from the page's OCR; the export used to answer them with no blocks and
-    /// no merge, which is the "screen and export don't match" bug.
     private static func scoreBoxes(
         for page: SubmissionPage,
         in submission: Submission,
-        blocks: [OCRTextBlock]
+        blocks: [OCRTextBlock],
+        customization: ScoreBoxCustomization
     ) -> [MarkedPDFJob.Box] {
         let onPage = submission.results.filter { $0.pageIndex == page.pageIndex }
         return scoreBoxesForExport(
@@ -158,7 +155,8 @@ enum ExportService {
             pageAspect: page.height / max(page.width, 1),
             multipleChoiceRefs: MultipleChoiceMarker.multipleChoiceRefs(
                 in: submission.assignment?.questionSpecs ?? []
-            )
+            ),
+            customization: customization
         )
     }
 
@@ -169,21 +167,23 @@ enum ExportService {
         results: [QuestionResult],
         blocks: [OCRTextBlock],
         pageAspect: CGFloat,
-        multipleChoiceRefs: Set<String>
+        multipleChoiceRefs: Set<String>,
+        customization: ScoreBoxCustomization = .init()
     ) -> [MarkedPDFJob.Box] {
         guard !results.isEmpty else { return [] }
         let layout = MarkedPDFScoreBoxLayout.layout(
             results: results,
             blocks: blocks,
             pageAspect: pageAspect,
-            multipleChoiceRefs: multipleChoiceRefs
+            multipleChoiceRefs: multipleChoiceRefs,
+            customization: customization
         )
         let byRef = Dictionary(
             results.map { ($0.questionRef, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         let groupsByID = Dictionary(
-            layout.groups.map { ($0.id, $0) },
+            layout.groups.map { ($0.positionKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         return layout.boxes.map { box in
@@ -196,10 +196,10 @@ enum ExportService {
                     && members.allSatisfy { $0.state == .confirmed }
                 return MarkedPDFJob.Box(
                     rect: box.rect,
-                    label: group.id,
+                    label: group.label,
                     score: nil,
                     mergedAwarded: settled ? members.reduce(0) { $0 + $1.finalMark } : nil,
-                    mergedTotal: settled ? Double(group.refs.count) : nil
+                    mergedTotal: settled ? group.total : nil
                 )
             }
             let result = byRef[box.questionRef]
@@ -253,7 +253,8 @@ enum ExportService {
                         pageSize: size,
                         total: job.total,
                         maxTotal: job.maxTotal,
-                        totalField: job.totalField
+                        totalField: job.totalField,
+                        totalFrame: job.totalFrame
                     )
                     cg.restoreGState()
                     return true
@@ -276,7 +277,8 @@ enum ExportService {
         pageSize: CGSize,
         total: Double,
         maxTotal: Double,
-        totalField: CGRect?
+        totalField: CGRect?,
+        totalFrame: CGRect?
     ) {
         if let drawingData = page.drawingData, let drawing = try? PKDrawing(data: drawingData) {
             let image = drawing.image(from: CGRect(origin: .zero, size: pageSize), scale: 1.0)
@@ -301,7 +303,11 @@ enum ExportService {
                 fontSize = pageSize.width * 0.030
             }
             let text = NSAttributedString(
-                string: PaperTotal.text(total: total, maxTotal: maxTotal, field: totalField),
+                string: PaperTotal.text(
+                    total: total,
+                    maxTotal: maxTotal,
+                    field: totalFrame == nil ? totalField : nil
+                ),
                 attributes: [
                     .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
                     .foregroundColor: UIColor(red: 0.490, green: 0.125, blue: 0.114, alpha: 1),
@@ -311,7 +317,8 @@ enum ExportService {
             let rect = PaperTotal.rect(
                 field: totalField,
                 pageSize: pageSize,
-                textSize: textSize
+                textSize: textSize,
+                placed: totalFrame
             )
             text.draw(at: rect.origin)
         }
@@ -340,10 +347,11 @@ enum ExportService {
         // The question label, inside the box's top-left corner — the ref range
         // for a merged run, exactly as the guide prints it.
         let labelFont = UIFont.systemFont(ofSize: max(min(rect.height * 0.27, 16), 10), weight: .bold)
-        let label = box.label as NSString
-        label.draw(
-            at: CGPoint(x: rect.minX + 2, y: rect.minY + 2),
-            withAttributes: [.font: labelFont, .foregroundColor: pen]
+        let labelStyle = NSMutableParagraphStyle()
+        labelStyle.lineBreakMode = .byTruncatingTail
+        (box.label as NSString).draw(
+            in: CGRect(x: rect.minX + 2, y: rect.minY + 2, width: rect.width - 4, height: labelFont.lineHeight),
+            withAttributes: [.font: labelFont, .foregroundColor: pen, .paragraphStyle: labelStyle]
         )
 
         if let awarded = box.mergedAwarded, let total = box.mergedTotal {
@@ -522,28 +530,20 @@ enum ExportService {
 /// from PageRegionStore, and uses the same defaults the canvas uses when
 /// detection has not landed.
 enum MarkedPDFScoreBoxLayout {
-    struct Layout {
-        let boxes: [ScoreBox]
-        let groups: [ScoreBoxGroup]
-    }
-
     static func layout(
         results: [QuestionResult],
         blocks: [OCRTextBlock],
         pageAspect: CGFloat,
-        multipleChoiceRefs: Set<String>
-    ) -> Layout {
-        // The canvas calls the same function with the same inputs. This used
-        // to be a hand-copied twin of it, and the copy passed no OCR lines and
-        // no merge — the drift the teacher saw as a differently sized column
-        // in Drive.
-        let layout = ScoreBoxColumn.layout(
+        multipleChoiceRefs: Set<String>,
+        customization: ScoreBoxCustomization = .init()
+    ) -> ScoreBoxColumn.Layout {
+        ScoreBoxColumn.layout(
             results: results,
             blocks: blocks,
             pageAspect: pageAspect,
             margin: .right,
-            multipleChoiceRefs: multipleChoiceRefs
+            multipleChoiceRefs: multipleChoiceRefs,
+            customization: customization
         )
-        return Layout(boxes: layout.boxes, groups: layout.groups)
     }
 }

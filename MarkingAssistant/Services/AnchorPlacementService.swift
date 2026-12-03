@@ -9,7 +9,7 @@ import SwiftData
 /// that zone (the student's last working line, or the question's last printed
 /// line when nothing was written).
 enum AnchorPlacementService {
-    struct Placement {
+    struct Placement: Sendable {
         var pageIndex: Int
         var anchorX: Double
         var anchorY: Double
@@ -132,17 +132,16 @@ enum AnchorPlacementService {
     /// can call it on every open. The stored anchors act as the fallback for
     /// results that can't be grounded (no ref line found).
     @MainActor
-    static func repairAnchors(for submission: Submission) {
+    static func repairAnchors(for submission: Submission, offMain: Bool = false) async {
         let status = submission.status
         guard status != .marking, status != .queued else { return }
         let pageCount = submission.pages.count
         guard pageCount > 0, !submission.results.isEmpty,
               let assignment = submission.assignment else { return }
 
-        let directory = FileStorageManager.shared.resolve(submission.localPdfRelativePath).deletingLastPathComponent()
-        let ocrPages = LocalOCRService.shared.loadResults(directory: directory, pageCount: pageCount)
-        guard !ocrPages.isEmpty else { return }
-
+        let path = submission.localPdfRelativePath
+        let directory = FileStorageManager.shared.resolve(path).deletingLastPathComponent()
+        let layoutMode = assignment.layoutMode
         let rubric = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }.map { spec in
             ExtractedQuestion(
                 questionRef: spec.questionRef,
@@ -156,7 +155,8 @@ enum AnchorPlacementService {
             )
         }
 
-        let marked = submission.results.map { result in
+        let results = submission.results
+        let marked = results.map { result in
             MarkedQuestion(
                 questionRef: result.questionRef,
                 pageIndex: result.pageIndex,
@@ -168,15 +168,29 @@ enum AnchorPlacementService {
                 confidence: result.confidence.rawValue
             )
         }
-        let placements = place(
-            questions: marked,
-            rubric: rubric,
-            ocrPages: ocrPages,
-            pageCount: pageCount,
-            layoutMode: assignment.layoutMode
-        )
+        let compute: @Sendable () -> [Placement] = {
+            let ocrPages = LocalOCRService.shared.loadResults(directory: directory, pageCount: pageCount)
+            guard !ocrPages.isEmpty else { return [Placement]() }
+            return place(
+                questions: marked,
+                rubric: rubric,
+                ocrPages: ocrPages,
+                pageCount: pageCount,
+                layoutMode: layoutMode
+            )
+        }
+        // The feed pairs this with an immediate region refinement. Keep that
+        // pair on the same actor turn so a drag cannot land between the two.
+        let placements = offMain ? await Task.detached(priority: .utility, operation: compute).value : compute()
 
-        for (result, placement) in zip(submission.results, placements) {
+        guard !Task.isCancelled, !submission.isDeleted, submission.localPdfRelativePath == path,
+              submission.status != .marking, submission.status != .queued
+        else { return }
+        for ((result, original), placement) in zip(zip(results, marked), placements) {
+            // Edits made while OCR was loading take precedence over repair.
+            guard !result.isDeleted, result.questionRef == original.questionRef,
+                  result.pageIndex == original.pageIndex, result.anchorX == original.anchorX, result.anchorY == original.anchorY
+            else { continue }
             if result.pageIndex != placement.pageIndex { result.pageIndex = placement.pageIndex }
             if abs(result.anchorX - placement.anchorX) > 0.0001 { result.anchorX = placement.anchorX }
             if abs(result.anchorY - placement.anchorY) > 0.0001 { result.anchorY = placement.anchorY }

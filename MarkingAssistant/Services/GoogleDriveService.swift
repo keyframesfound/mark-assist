@@ -538,11 +538,15 @@ final class GoogleDriveService {
         _ = isUpdate
 
         // Recognition runs off the main actor at a higher resolution than the
-        // stored pages, one page at a time.
+        // stored pages, one page at a time. The model is not Sendable, so the
+        // paper's scripts are read here on the main actor and only the array
+        // is captured.
+        let ocrLanguages = assignment.paperLanguage.ocrLanguages
         Task.detached(priority: .utility) {
             let ocrResults = (try? await LocalOCRService.shared.recognizePages(
                 ofPDFAt: pdfURL,
-                pageCount: pageCount
+                pageCount: pageCount,
+                languages: ocrLanguages
             )) ?? []
             try? LocalOCRService.shared.save(ocrResults, directory: dir)
         }

@@ -144,6 +144,13 @@ final class CanvasToolController: ObservableObject {
     /// Interaction and tool state must apply to ALL of them — enabling only
     /// the last-registered canvas left earlier pages un-inkable.
     private let canvases = NSHashTable<AnyObject>.weakObjects()
+    /// A replacement canvas can mount while the previous one is still encoding.
+    fileprivate struct PendingDrawing {
+        let drawing: PKDrawing
+        let source: UUID
+        let revision: Int
+    }
+    fileprivate var pendingDrawings: [UUID: PendingDrawing] = [:]
     /// The ink tool that was in hand before the eraser, so the Pencil's
     /// double-tap can give it back. Updated by every non-eraser `apply`.
     private var lastInkTool: MarkingTool = .redPen
@@ -336,8 +343,8 @@ struct CanvasPageView: UIViewRepresentable {
     let onDrawingChanged: (Data) -> Void
     let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void
     /// A hand-written mark ("2", "2/3") read off the fresh ink once the
-    /// teacher pauses — Vision reads the value, the nearest question takes it.
-    var onWrittenMark: (Double, CGPoint, CGSize) -> Void = { _, _, _ in }
+    /// teacher pauses. The box that held the strokes identifies the question.
+    var onWrittenMark: (String, Double) -> Void = { _, _ in }
     /// Fires after ink is erased or undone: the centre of every tick still on
     /// the page, and the score boxes that were emptied. The mark is re-derived
     /// from that, so a deleted tick — or a deleted written score — takes its
@@ -374,6 +381,10 @@ struct CanvasPageView: UIViewRepresentable {
         )
     }
 
+    static func dismantleUIView(_ view: CanvasWindowView, coordinator: Coordinator) {
+        coordinator.flushPendingSave()
+    }
+
     func makeUIView(context: Context) -> CanvasWindowView {
         let window = CanvasWindowView()
         let canvas = window.canvas
@@ -396,14 +407,16 @@ struct CanvasPageView: UIViewRepresentable {
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
         controller.register(canvas)
-        canvas.delegate = context.coordinator
         window.onFingerTap = onFingerTap
         window.onPencilDoubleTap = { [weak controller] in controller?.handlePencilDoubleTap() }
         window.allowsPencilDoubleTap = pencilDoubleTapEnabled
 
-        if let data = page.pkDrawingData, let drawing = try? PKDrawing(data: data) {
+        if let pending = controller.pendingDrawings[page.id] {
+            canvas.drawing = pending.drawing
+        } else if let data = page.pkDrawingData, let drawing = try? PKDrawing(data: data) {
             canvas.drawing = drawing
         }
+        canvas.delegate = context.coordinator
 
         context.coordinator.canvas = canvas
         context.coordinator.controller = controller
@@ -426,7 +439,9 @@ struct CanvasPageView: UIViewRepresentable {
         canvas.tool = controller.selectedTool.pkTool
         canvas.isUserInteractionEnabled = !controller.isPanMode && !controller.isBookmarkToolActive
         controller.canvas = canvas
-        context.coordinator.scoreBoxes = scoreBoxes
+        context.coordinator.onWrittenMark = onWrittenMark
+        context.coordinator.onTickInkChanged = onTickInkChanged
+        context.coordinator.updateScoreBoxes(scoreBoxes, in: canvas)
         let size = CGSize(width: page.width, height: page.height)
         if window.pageSize != size || window.visibleBand != visibleBand {
             window.pageSize = size
@@ -442,7 +457,7 @@ struct CanvasPageView: UIViewRepresentable {
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         let onDrawingChanged: (Data) -> Void
         let onMarkGesture: (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void
-        let onWrittenMark: (Double, CGPoint, CGSize) -> Void
+        var onWrittenMark: (String, Double) -> Void
         /// Ticks still on the page after an erase (by page-normalized centre),
         /// plus the score boxes that no longer hold ink.
         var onTickInkChanged: (([CGPoint], Set<String>) -> Void)?
@@ -458,6 +473,7 @@ struct CanvasPageView: UIViewRepresentable {
         private var inkObserver: NSObjectProtocol?
         private var isInking = false
         private var saveWorkItem: DispatchWorkItem?
+        private var saveRevision = 0
         var previousStrokeCount = 0
         /// Strokes up to this index have already settled a mark. A tick is
         /// counted the moment its stroke lands, so its later "still growing"
@@ -504,7 +520,7 @@ struct CanvasPageView: UIViewRepresentable {
         init(
             onDrawingChanged: @escaping (Data) -> Void,
             onMarkGesture: @escaping (MarkGestureClassifier.Verdict, CGPoint, CGSize) -> Void,
-            onWrittenMark: @escaping (Double, CGPoint, CGSize) -> Void,
+            onWrittenMark: @escaping (String, Double) -> Void,
             scoreBoxes: [ScoreBox],
             onTickInkChanged: (([CGPoint], Set<String>) -> Void)? = nil
         ) {
@@ -513,6 +529,12 @@ struct CanvasPageView: UIViewRepresentable {
             self.onWrittenMark = onWrittenMark
             self.scoreBoxes = scoreBoxes
             self.onTickInkChanged = onTickInkChanged
+        }
+
+        func updateScoreBoxes(_ boxes: [ScoreBox], in canvas: PKCanvasView) {
+            guard scoreBoxes != boxes else { return }
+            scoreBoxes = boxes
+            boxesWithInk = inkedBoxes(in: canvas)
         }
 
         deinit {
@@ -527,8 +549,9 @@ struct CanvasPageView: UIViewRepresentable {
             if count < previousStrokeCount || count < settledStrokeCount {
                 // Erasing (or undo) resets the pending gesture and any
                 // half-written number.
-                let emptied = boxesWithInk.subtracting(inkedBoxes(in: canvasView))
-                boxesWithInk = inkedBoxes(in: canvasView)
+                let currentBoxesWithInk = inkedBoxes(in: canvasView)
+                let emptied = boxesWithInk.subtracting(currentBoxesWithInk)
+                boxesWithInk = currentBoxesWithInk
                 pendingStrokes.removeAll()
                 gestureWorkItem?.cancel()
                 numberStrokes.removeAll()
@@ -572,20 +595,42 @@ struct CanvasPageView: UIViewRepresentable {
         private func scheduleSave(of canvasView: PKCanvasView) {
             saveWorkItem?.cancel()
             let drawing = canvasView.drawing
-            let signature = InkSignature(drawing)
+            saveRevision += 1
+            let revision = saveRevision
+            let pageID = pageID
+            let controller = controller
+            if let pageID {
+                controller?.pendingDrawings[pageID] = .init(drawing: drawing, source: inkToken, revision: revision)
+            }
             let save = DispatchWorkItem { [weak self] in
                 guard let self else { return }
-                Self.encodeQueue.async { [weak self] in
+                self.saveWorkItem = nil
+                Self.encodeQueue.async {
+                    let signature = InkSignature(drawing)
                     let data = drawing.dataRepresentation()
                     DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.broadcastInk(data, signature: signature)
+                        guard self.saveRevision == revision else { return }
+                        if let pageID, let controller {
+                            guard let pending = controller.pendingDrawings[pageID],
+                                  pending.source == self.inkToken, pending.revision == revision
+                            else { return }
+                            controller.pendingDrawings[pageID] = nil
+                        }
                         self.onDrawingChanged(data)
+                        self.broadcastInk(data, signature: signature)
                     }
                 }
             }
             saveWorkItem = save
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: save)
+        }
+
+        func flushPendingSave() {
+            // The outgoing page may be dismantled before its debounce fires.
+            // Start the encode now and let it finish for that same page.
+            guard let save = saveWorkItem else { return }
+            save.perform()
+            save.cancel()
         }
 
         private static let encodeQueue = DispatchQueue(
@@ -689,6 +734,11 @@ struct CanvasPageView: UIViewRepresentable {
 
         func replaceDrawing(with drawing: PKDrawing, in canvas: PKCanvasView) {
             saveWorkItem?.cancel()
+            saveWorkItem = nil
+            saveRevision += 1
+            if let pageID, controller?.pendingDrawings[pageID]?.source == inkToken {
+                controller?.pendingDrawings[pageID] = nil
+            }
             gestureWorkItem?.cancel()
             numberWorkItem?.cancel()
             harvestWorkItem?.cancel()
@@ -963,7 +1013,6 @@ struct CanvasPageView: UIViewRepresentable {
                 // settled only one box. Group the buffer by the box each
                 // stroke belongs to and read every box on its own.
                 let groups = self.numberGroups(numberStrokes, in: canvas)
-                let bounds = canvas.bounds.size
                 numberStrokes.removeAll()
                 guard !groups.isEmpty else { return }
                 MarkingLog.debug("MARK-NUMBER-EVAL groups=\(groups.count)")
@@ -975,11 +1024,7 @@ struct CanvasPageView: UIViewRepresentable {
                         await MainActor.run { [weak self] in
                             guard let self else { return }
                             MarkingLog.debug("MARK-WRITTEN \(box.questionRef) value=\(candidate.mark)")
-                            self.onWrittenMark(
-                                candidate.mark,
-                                CGPoint(x: box.rect.midX, y: box.rect.midY),
-                                bounds
-                            )
+                            self.onWrittenMark(box.questionRef, candidate.mark)
                         }
                     }
                 }

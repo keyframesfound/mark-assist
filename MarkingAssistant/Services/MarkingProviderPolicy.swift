@@ -79,6 +79,8 @@ enum MarkingFailure {
             return "The provider account has no credit left. Top it up, then mark again."
         case .http(429, _):
             return "The AI provider is busy. Try marking this paper again in a moment."
+        case .http(404, _):
+            return "This Gemini model is unavailable for your account. Choose the other model in Settings → AI Provider, then try again."
         case .http(400, _):
             return "The AI provider rejected the request for this paper."
         case .http(let status, _) where (500...599).contains(status):
@@ -86,22 +88,27 @@ enum MarkingFailure {
         case .http(let status, let detail):
             return "AI provider error \(status). \(detail.prefix(120))"
         case .imageRejected:
-            // Actionable on purpose: the failure is almost always a text-only
-            // model selected in Settings, and a teacher cannot fix what the
-            // message doesn't name.
-            return "This model doesn't accept page images, so the handwriting can't be read. Switch to a vision-capable DeepSeek or Gemini model in Settings → AI Provider, then mark the paper again."
-        case .badURL:
-            return "The AI provider address is invalid. Check Settings."
+            return "Gemini could not read a page image. Try importing a fresh PDF, then mark the paper again."
+        case .safetyBlocked:
+            return "Gemini blocked this response. You can review and mark the paper by hand."
+        case .regionUnavailable:
+            return provider.localizedDescription
+        case .payloadTooLarge, .structuredOutputUnsupported:
+            return provider.localizedDescription
+        case .badURL, .invalidModel:
+            return provider.localizedDescription
         case .badResponse:
             return "The AI provider sent a response the app couldn't read."
         case .outputTruncated:
-            return "The model spent its whole reply on reasoning and returned no marking. Pick a non-reasoning model (deepseek-chat) in Settings → AI Provider, then mark the paper again."
+            return "Gemini ran out of space before finishing. Try a shorter paper or switch models in Settings → AI Provider."
         case .emptyResponse:
             return "The AI provider returned nothing for this paper."
         case .badJSON:
             return "The AI provider's marking came back in an unreadable format."
         case .missingAPIKey:
-            return "No API key is set for the selected AI provider. Add yours in Settings → AI Provider."
+            return provider.localizedDescription
+        case .consentRequired:
+            return provider.localizedDescription
         }
     }
 }

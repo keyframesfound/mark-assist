@@ -68,10 +68,15 @@ actor MarkingQueueActor {
         // 401, turning a missing setting into a class full of failures. Stop
         // before dispatch: the rows stay queued and the root view asks for a
         // key.
-        guard MarkingProviderFactory.usesMockProvider || AIProviderSettings.isReadyForMarking else {
+        let config = AIProviderConfig.current()
+        if !MarkingProviderFactory.usesMockProvider, let error = config.setupError {
             await MainActor.run {
                 MarkingQueueMonitor.shared.setPhase(.idle, for: assignment.id)
-                MarkingQueueMonitor.shared.requireAPIKey()
+                if case .missingAPIKey = error {
+                    MarkingQueueMonitor.shared.requireAPIKey()
+                } else {
+                    assignment.lastPipelineError = error.localizedDescription
+                }
             }
             return
         }
@@ -82,7 +87,8 @@ actor MarkingQueueActor {
         // stay queued and the root view asks.
         // Consent belongs to the provider that will receive the pages, not
         // to the app as a whole.
-        guard MarkingProviderFactory.usesMockProvider || AIConsent.isGranted(for: AIProviderSettings.activeProvider) else {
+        guard MarkingProviderFactory.usesMockProvider
+            || AIConsent.isGranted(for: config.connection, destination: config.destination) else {
             await MainActor.run { MarkingQueueMonitor.shared.requireAIConsent() }
             return
         }
@@ -95,7 +101,7 @@ actor MarkingQueueActor {
             return
         }
 
-        let provider = MarkingProviderFactory.make()
+        let provider = MarkingProviderFactory.make(config: config)
         let rubric = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }.map { spec in
             ExtractedQuestion(
                 questionRef: spec.questionRef,
@@ -105,12 +111,22 @@ actor MarkingQueueActor {
                 questionText: spec.questionText,
                 markingCriteria: spec.markingCriteria,
                 modelAnswer: spec.modelAnswer,
-                maxMark: spec.maxMark
+                maxMark: spec.maxMark,
+                questionKindRaw: spec.questionKind.rawValue,
+                answerKey: spec.answerKey.isEmpty ? nil : spec.answerKey
             )
         }
 
-        let profileMarkdown = Self.markingInstructions(for: assignment.profile)
-        let feedbackLanguage = assignment.profile?.feedbackLanguage.rawValue ?? "en"
+        let profileMarkdown = Self.markingInstructions(
+            for: assignment.profile,
+            clarification: assignment.schemeClarification
+        )
+        // The paper's own language decides when neither the profile nor an
+        // override does — and a Chinese paper is marked as Chinese without a
+        // second setting on every assignment.
+        let feedbackLanguage = assignment.effectiveFeedbackLanguage.rawValue
+        let paperLanguage = assignment.paperLanguage
+        let mcFeedbackLanguage = Self.multipleChoiceFeedbackLanguage(for: assignment)
         let layoutMode = assignment.layoutMode.rawValue
         let assignmentID = assignment.id
 
@@ -151,13 +167,9 @@ actor MarkingQueueActor {
                 group.addTask {
                     // No page images means there is nothing to recognise or
                     // send — that is a missing paper, not a provider failure.
-                    // A reading of each page that a small recogniser cannot
-                    // give: the MCQ letters and the handwriting itself.
-                    let transcripts = await MarkingPayload.transcripts(relativeDir: pdfRelativePath)
                     let payloads = MarkingPayload.pagePayloads(
                         relativeDir: pdfRelativePath,
-                        pageCount: nil,
-                        transcripts: transcripts
+                        pageCount: nil
                     )
                     let hasPages = !payloads.isEmpty
                     var output: MarkingOutput?
@@ -170,7 +182,8 @@ actor MarkingQueueActor {
                                 rubric: rubric,
                                 profileMarkdown: profileMarkdown,
                                 feedbackLanguage: feedbackLanguage,
-                                studentName: studentName
+                                studentName: studentName,
+                                paperLanguage: paperLanguage
                             )
                         } catch {
                             // Keep the reason: "busy", "out of credit" and
@@ -185,7 +198,7 @@ actor MarkingQueueActor {
                             output = MultipleChoiceMarker.apply(
                                 to: marked,
                                 rubric: rubric,
-                                transcripts: Array(transcripts.values)
+                                feedbackLanguage: mcFeedbackLanguage
                             )
                         }
                     }
@@ -210,6 +223,11 @@ actor MarkingQueueActor {
                         // The rubric has the final say on which rows exist
                         // and what each is out of — not the model.
                         let graded = Self.validated(output.questions, rubric: rubric)
+                        guard !graded.isEmpty else {
+                            target.status = .failed
+                            target.errorMessage = "Gemini returned no usable marks for this paper. Try marking it again."
+                            return
+                        }
                         let placements = AnchorPlacementService.place(
                             questions: graded,
                             rubric: rubric,
@@ -289,6 +307,22 @@ actor MarkingQueueActor {
         }
     }
 
+    /// The script the deterministic multiple-choice line is written in.
+    ///
+    /// It follows what the teacher asked the prompt to write in — an English
+    /// override on a Chinese paper must not produce 「選 C」 beside marks
+    /// commented on in English — and falls back to the paper's own script when
+    /// the setting is "match the student", because a chosen letter has no
+    /// student sentence to match.
+    private static func multipleChoiceFeedbackLanguage(for assignment: Assignment) -> PaperLanguage {
+        switch assignment.effectiveFeedbackLanguage {
+        case .english: .english
+        case .traditionalChinese: .traditionalChinese
+        case .simplifiedChinese: .simplifiedChinese
+        case .matchStudent: assignment.paperLanguage
+        }
+    }
+
     // MARK: Grading output validation
 
     /// The model's rows after the rubric has had the final say.
@@ -307,9 +341,10 @@ actor MarkingQueueActor {
     ) -> [MarkedQuestion] {
         guard !rubric.isEmpty else { return questions }
         let refs = rubric.map(\.questionRef)
-        return questions.compactMap { marked in
+        let specs = Dictionary(rubric.map { ($0.questionRef, $0) }, uniquingKeysWith: { first, _ in first })
+        let normalized = questions.compactMap { marked -> MarkedQuestion? in
             let resolved = QuestionRef.resolve(marked.questionRef, among: refs)
-            guard let spec = rubric.first(where: { $0.questionRef == resolved }) else {
+            guard let spec = specs[resolved] else {
                 return nil
             }
             let ceiling = max(spec.maxMark, 0)
@@ -324,27 +359,49 @@ actor MarkingQueueActor {
                 awardedMark: awarded,
                 maxMark: spec.maxMark,
                 feedback: marked.feedback,
-                confidence: marked.confidence
+                confidence: marked.confidence,
+                selectedOption: marked.selectedOption
             )
+        }
+        let alternatives = Dictionary(grouping: normalized, by: \.questionRef)
+        var seen: Set<String> = []
+        return normalized.filter { row in
+            guard seen.insert(row.questionRef).inserted else { return false }
+            // Identical grades can be folded together. Disagreement leaves a
+            // manual review row through the existing missing-mark path.
+            return alternatives[row.questionRef]?.allSatisfy {
+                $0.awardedMark == row.awardedMark && $0.selectedOption == row.selectedOption
+            } == true
         }
     }
 
-    /// The teacher's profile instructions plus the guide distilled from the
-    /// uploaded past marking schemes. The guide sits under its own heading so
-    /// the model treats it as evidence of convention, never as an override of
-    /// the confirmed rubric.
-    private static func markingInstructions(for profile: MarkingProfile?) -> String {
-        let instructions = profile?.contentMarkdown ?? ""
+    /// The teacher's profile instructions, the guide distilled from uploaded
+    /// past marking schemes, and any locked teacher clarifications for this
+    /// assignment. Each sits under its own heading so the model knows what
+    /// applies broadly versus what the teacher decided for this paper.
+    static func markingInstructions(
+        for profile: MarkingProfile?,
+        clarification: SchemeClarificationSession? = nil
+    ) -> String {
+        var sections: [String] = []
+        let instructions = profile?.contentMarkdown.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !instructions.isEmpty {
+            sections.append(instructions)
+        }
         let reference = profile?.referenceGuidance.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !reference.isEmpty else { return instructions }
-        return """
-        \(instructions)
+        if !reference.isEmpty {
+            sections.append("""
+            ## REFERENCE GUIDE DISTILLED FROM PAST MARKING SCHEMES
+            Follow these conventions from previous years' schemes where they agree with the \
+            confirmed rubric. The rubric and its max marks always take precedence.
 
-        ## REFERENCE GUIDE DISTILLED FROM PAST MARKING SCHEMES
-        Follow these conventions from previous years' schemes where they agree with the \
-        confirmed rubric. The rubric and its max marks always take precedence.
-
-        \(reference)
-        """
+            \(reference)
+            """)
+        }
+        if let clarificationSection = clarification?.formattedPromptSection(),
+           !clarificationSection.isEmpty {
+            sections.append(clarificationSection)
+        }
+        return sections.joined(separator: "\n\n")
     }
 }

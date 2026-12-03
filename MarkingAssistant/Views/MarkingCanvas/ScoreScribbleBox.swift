@@ -87,6 +87,12 @@ struct ScoreScribbleBox: View {
         box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
     }
 
+    /// Whether the field should stay in the accessibility tree. Off in the
+    /// app (the box already reads out its mark), on under the test harness.
+    static var exposedToTests: Bool {
+        ProcessInfo.processInfo.arguments.contains("-uiTesting")
+    }
+
     /// Scribble is only worth mounting when the person actually writes with a
     /// Pencil — otherwise the field would sit over the box and swallow the
     /// handwriting that the ink reader still handles. `-forceScribble` is the
@@ -127,8 +133,12 @@ struct ScoreScribbleBox: View {
                 .frame(width: frame.width, height: frame.height)
                 .position(x: frame.midX, y: frame.midY + pageOffsetY)
                 // The mark itself is the accessible value; the field is an
-                // input surface, not something to read out.
-                .accessibilityHidden(true)
+                // input surface, not something to read out. The test harness
+                // is the exception: there is no way to write with a Pencil
+                // from XCUITest, so typing into the field is the only way to
+                // exercise the settlement path end to end.
+                .accessibilityHidden(!Self.exposedToTests)
+                .accessibilityIdentifier("scribble-\(box.questionRef)")
         }
     }
 

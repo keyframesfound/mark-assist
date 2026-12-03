@@ -17,61 +17,60 @@ final class GradingOutputValidationTests: XCTestCase {
     // MARK: Vision rejection classification
 
     func testAnImageProblemInA400BodyCountsAsAVisionRejection() {
-        XCTAssertTrue(OpenAICompatibleProvider.isVisionRejection(
+        XCTAssertTrue(GeminiMarkingProvider.isImageRejection(
             status: 400,
             body: #"{"error":{"message":"This model does not support image input"}}"#
         ))
-        XCTAssertTrue(OpenAICompatibleProvider.isVisionRejection(
+        XCTAssertTrue(GeminiMarkingProvider.isImageRejection(
             status: 400,
             body: #"{"error":{"message":"Vision is not enabled for this model"}}"#
         ))
-        XCTAssertTrue(OpenAICompatibleProvider.isVisionRejection(
+        XCTAssertTrue(GeminiMarkingProvider.isImageRejection(
             status: 400,
             body: #"{"error":{"message":"Unsupported media type"}}"#
         ))
-        XCTAssertTrue(OpenAICompatibleProvider.isVisionRejection(
+        XCTAssertTrue(GeminiMarkingProvider.isImageRejection(
             status: 400,
             body: #"{"error":{"message":"bad content type for part"}}"#
         ))
-        XCTAssertTrue(OpenAICompatibleProvider.isVisionRejection(
+        XCTAssertTrue(GeminiMarkingProvider.isImageRejection(
             status: 400,
             body: #"{"error":{"message":"multimodal input is unavailable"}}"#
         ))
         XCTAssertTrue(
-            OpenAICompatibleProvider.isVisionRejection(status: 400, body: "IMAGE parts are not allowed"),
+            GeminiMarkingProvider.isImageRejection(status: 400, body: "IMAGE parts are not allowed"),
             "The check must ignore case — providers do not agree on capitals"
         )
     }
 
     func testOtherBadRequestsAreNotVisionRejections() {
         XCTAssertFalse(
-            OpenAICompatibleProvider.isVisionRejection(
+            GeminiMarkingProvider.isImageRejection(
                 status: 400,
                 body: #"{"error":{"message":"Model Not Exist"}}"#
             ),
             "A wrong model name must not be reported as a rejected page image"
         )
-        XCTAssertFalse(OpenAICompatibleProvider.isVisionRejection(status: 400, body: ""))
-        XCTAssertFalse(OpenAICompatibleProvider.isVisionRejection(status: 400, body: #"{"error":"invalid json"}"#))
+        XCTAssertFalse(GeminiMarkingProvider.isImageRejection(status: 400, body: ""))
+        XCTAssertFalse(GeminiMarkingProvider.isImageRejection(status: 400, body: #"{"error":"invalid json"}"#))
     }
 
     func testOnlyA400CanBeAVisionRejection() {
         for status in [401, 403, 404, 429, 500, 503] {
             XCTAssertFalse(
-                OpenAICompatibleProvider.isVisionRejection(status: status, body: "image input rejected"),
+                GeminiMarkingProvider.isImageRejection(status: status, body: "image input rejected"),
                 "\(status) keeps its own meaning"
             )
         }
     }
 
-    func testVisionRejectionTellsTheTeacherToSwitchModels() {
-        let message = OpenAICompatibleProvider.ProviderError.imageRejected.errorDescription ?? ""
-        XCTAssertTrue(message.localizedCaseInsensitiveContains("model"))
+    func testImageRejectionTellsTheTeacherToTryAFreshPDF() {
+        let message = ProviderError.imageRejected.errorDescription ?? ""
+        XCTAssertTrue(message.localizedCaseInsensitiveContains("page image"))
         XCTAssertTrue(
-            message.localizedCaseInsensitiveContains("vision-capable"),
-            "The fix is a different model, not a different paper"
+            message.localizedCaseInsensitiveContains("fresh PDF"),
+            "The message should offer a recovery action"
         )
-        XCTAssertTrue(message.localizedCaseInsensitiveContains("Settings"))
     }
 
     // MARK: The request is never stripped of its pages
@@ -83,9 +82,9 @@ final class GradingOutputValidationTests: XCTestCase {
             requestCount += 1
             let body = try XCTUnwrap(request.httpBody ?? Self.bodyStream(request))
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-            let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
-            let parts = messages.compactMap { $0["content"] as? [[String: Any]] }.flatMap { $0 }
-            carriedImage = parts.contains { $0["image_url"] != nil }
+            let messages = try XCTUnwrap(json["contents"] as? [[String: Any]])
+            let parts = messages.compactMap { $0["parts"] as? [[String: Any]] }.flatMap { $0 }
+            carriedImage = parts.contains { $0["inline_data"] != nil }
 
             let http = try XCTUnwrap(
                 HTTPURLResponse(
@@ -98,9 +97,10 @@ final class GradingOutputValidationTests: XCTestCase {
             return (http, Data(#"{"error":{"message":"image input is not supported by this model"}}"#.utf8))
         }
 
-        let provider = OpenAICompatibleProvider(
-            config: Self.deepSeekConfig(),
-            session: Self.stubSession()
+        let provider = GeminiMarkingProvider(
+            config: Self.geminiConfig(),
+            session: Self.stubSession(),
+            isConsentGranted: { true }
         )
 
         do {
@@ -123,7 +123,8 @@ final class GradingOutputValidationTests: XCTestCase {
                 ],
                 profileMarkdown: "",
                 feedbackLanguage: "en",
-                studentName: "Ali"
+                studentName: "Ali",
+                paperLanguage: .english
             )
             XCTFail("A rejected image must not be graded from text alone")
         } catch let error as ProviderError {
@@ -136,7 +137,7 @@ final class GradingOutputValidationTests: XCTestCase {
         XCTAssertTrue(carriedImage, "The only request must still carry the page")
     }
 
-    func testANonImage400SurfacesTheProvidersOwnBody() async throws {
+    func testANonImage400NeverSurfacesProviderResponseText() async throws {
         StubURLProtocol.handler = { request in
             let http = try XCTUnwrap(
                 HTTPURLResponse(
@@ -149,9 +150,10 @@ final class GradingOutputValidationTests: XCTestCase {
             return (http, Data(#"{"error":{"message":"Model Not Exist"}}"#.utf8))
         }
 
-        let provider = OpenAICompatibleProvider(
-            config: Self.deepSeekConfig(),
-            session: Self.stubSession()
+        let provider = GeminiMarkingProvider(
+            config: Self.geminiConfig(),
+            session: Self.stubSession(),
+            isConsentGranted: { true }
         )
 
         do {
@@ -163,7 +165,8 @@ final class GradingOutputValidationTests: XCTestCase {
                 rubric: [],
                 profileMarkdown: "",
                 feedbackLanguage: "en",
-                studentName: "Ali"
+                studentName: "Ali",
+                paperLanguage: .english
             )
             XCTFail("A 400 that is not about images must fail the paper")
         } catch let error as ProviderError {
@@ -171,10 +174,7 @@ final class GradingOutputValidationTests: XCTestCase {
                 return XCTFail("Expected an HTTP failure, got \(error)")
             }
             XCTAssertEqual(status, 400)
-            XCTAssertTrue(
-                detail.localizedCaseInsensitiveContains("Model Not Exist"),
-                "The teacher needs what the provider actually said"
-            )
+            XCTAssertTrue(detail.isEmpty)
         }
     }
 
@@ -209,6 +209,24 @@ final class GradingOutputValidationTests: XCTestCase {
         XCTAssertEqual(graded.first?.questionRef, "1(a)", "Rows must point at the rubric row they marked")
     }
 
+    func testDuplicateAliasesCannotAwardAMarkTwice() {
+        let rubric = [Self.spec("1(a)", maxMark: 2)]
+        let graded = MarkingQueueActor.validated(
+            [Self.mark("1(a)", awarded: 1, max: 2), Self.mark("1A", awarded: 1, max: 2)],
+            rubric: rubric
+        )
+        XCTAssertEqual(graded.map(\.awardedMark), [1])
+    }
+
+    func testConflictingAliasesLeaveTheQuestionForManualReview() {
+        let rubric = [Self.spec("1(a)", maxMark: 2)]
+        let graded = MarkingQueueActor.validated(
+            [Self.mark("1(a)", awarded: 1, max: 2), Self.mark("1A", awarded: 2, max: 2)],
+            rubric: rubric
+        )
+        XCTAssertTrue(graded.isEmpty)
+    }
+
     func testMissingRubricQuestionsAreLeftToTheBackfillPass() {
         let rubric = [Self.spec("1(a)", maxMark: 2), Self.spec("1(b)", maxMark: 2)]
         let graded = MarkingQueueActor.validated([Self.mark("1(a)", awarded: 2, max: 2)], rubric: rubric)
@@ -224,13 +242,8 @@ final class GradingOutputValidationTests: XCTestCase {
 
     // MARK: Helpers
 
-    private static func deepSeekConfig() -> AIProviderConfig {
-        AIProviderConfig(
-            provider: .deepseek,
-            baseURL: "https://api.deepseek.com",
-            modelName: "deepseek-chat",
-            apiKey: "sk-test-0123456789abcdef"
-        )
+    private static func geminiConfig() -> AIProviderConfig {
+        AIProviderConfig(model: .quality, apiKey: "gemini-test-key")
     }
 
     private static func spec(_ ref: String, maxMark: Double) -> ExtractedQuestion {

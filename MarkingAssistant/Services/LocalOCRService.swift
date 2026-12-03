@@ -26,7 +26,20 @@ struct OCRPageResult: Codable, Hashable {
 final class LocalOCRService {
     static let shared = LocalOCRService()
 
-    func recognizeText(in image: UIImage, pageIndex: Int) async throws -> OCRPageResult {
+    /// Recognises one page in the scripts the paper is actually printed in.
+    ///
+    /// The default is the English paper's order, because every paper before
+    /// `PaperLanguage` existed was read that way and the fallback keeps a
+    /// Chinese name or an English instruction line legible. The two Chinese
+    /// scripts are never requested together: Vision treats `zh-Hant` and
+    /// `zh-Hans` as competing models for the same characters rather than as a
+    /// fallback, so asking for both is how a 繁體 paper comes back 简体. Callers
+    /// that know the paper's language pass `PaperLanguage.ocrLanguages`.
+    func recognizeText(
+        in image: UIImage,
+        pageIndex: Int,
+        languages: [String] = ["en-US", "zh-Hant"]
+    ) async throws -> OCRPageResult {
         guard let cgImage = image.cgImage else {
             throw NSError(domain: "OCR", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "No CGImage available"])
@@ -42,7 +55,7 @@ final class LocalOCRService {
                 continuation.resume(returning: results)
             }
             request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["en-US", "zh-Hant"]
+            request.recognitionLanguages = languages
             // Off on purpose: language correction snaps handwriting toward
             // dictionary words, which on maths work turns digits, operators
             // and "x" into plausible English. Raw candidates are better for a
@@ -94,10 +107,13 @@ final class LocalOCRService {
 
     /// Runs OCR over a list of page images, returning results in page order.
     /// Demo/seed data uses this — it already holds the images for saving.
-    func recognizePages(_ images: [UIImage]) async throws -> [OCRPageResult] {
+    func recognizePages(
+        _ images: [UIImage],
+        languages: [String] = ["en-US", "zh-Hant"]
+    ) async throws -> [OCRPageResult] {
         var results: [OCRPageResult] = []
         for (index, image) in images.enumerated() {
-            results.append(try await recognizeText(in: image, pageIndex: index))
+            results.append(try await recognizeText(in: image, pageIndex: index, languages: languages))
         }
         return results
     }
@@ -121,6 +137,7 @@ final class LocalOCRService {
         pageCount: Int,
         ocrLongEdge: CGFloat = PDFProcessingService.ocrLongEdge,
         storedLongEdge: CGFloat = PDFProcessingService.storedLongEdge,
+        languages: [String] = ["en-US", "zh-Hant"],
         handlePage: ((Int, UIImage, OCRPageResult) throws -> Void)? = nil
     ) async throws -> [OCRPageResult] {
         guard let document = PDFDocument(url: url) else { return [] }
@@ -140,7 +157,7 @@ final class LocalOCRService {
                 )
             }) else { continue }
 
-            let ocr = try await recognizeText(in: page, pageIndex: index)
+            let ocr = try await recognizeText(in: page, pageIndex: index, languages: languages)
             if let handlePage {
                 try autoreleasepool {
                     let stored = PDFProcessingService.shared.downscaled(page, longEdge: storedLongEdge)

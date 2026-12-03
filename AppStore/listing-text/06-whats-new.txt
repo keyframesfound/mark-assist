@@ -1,7 +1,11 @@
-Choose your AI provider. Settings now offers DeepSeek, Google Gemini, or a custom OpenAI-compatible endpoint, with a model picker and a separate API key for each.
+Question types are now explicit. Each rubric row can be Auto, Multiple choice or Short answer. A scheme that prints 答案：C is compared as a letter instead of being marked as prose, and a one-mark written answer is no longer scored like an option.
 
-Bookmarks get their own screen. Every flagged area appears as a crop, grouped by student; tap one to open that page. All of an assignment's bookmarks are also exported as one PDF into the Marked folder in Drive.
+Arrange the score-box column from the assignment screen. The Move and Group editor used to live only inside a paper; Edit Boxes now sits beside Review Rubric, so a class's layout can be set before marking starts.
 
-Short AI notes on the paper. A few words beside each score box explain the proposed mark, faint enough to read through. Show or hide them from the toolbar.
+Marks you move stay where you put them. Dragging a proposed mark in question mode is no longer undone by the app's own layout passes while it refines the page.
 
-The sidebar can now be reopened from Settings, an assignment, a class, and Marking Profiles.
+Switching between students is quicker. Only the paper animates, the next papers' first pages are prepared in advance, a bookmark opens on its page, and fresh Pencil ink is saved if you move to another paper before the usual save fires.
+
+Notes stay on the page. In question mode a note can no longer land outside the visible card, and a shortened note keeps its meaning — "with no correct answer" no longer reads as praise.
+
+Clearer AI messages. If the model is unavailable in your region, blocked by safety settings, or runs out of room mid-answer, the app says which and what to do instead of a bare HTTP error. Reduce Motion is respected.

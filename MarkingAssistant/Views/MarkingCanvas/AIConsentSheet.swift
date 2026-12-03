@@ -5,23 +5,19 @@ import SwiftUI
 /// that transmission happens; the queue will not dispatch without it.
 struct AIConsentSheet: View {
     @Environment(\.dismiss) private var dismiss
-
-    /// Captured at init so the copy and the grant describe the same provider
-    /// even if Settings changes behind the sheet. A computed property would
-    /// re-read the active provider on every body pass.
-    private let provider: AIProviderID
+    private let connection: AIProviderSettings.Connection
+    private let destination: URL?
 
     init() {
-        provider = AIProviderSettings.activeProvider
+        let connection = AIProviderSettings.connection
+        self.connection = connection
+        destination = AIProviderSettings.destination(for: connection)
     }
 
-    private var destination: String {
-        let host = AIProviderCatalog.apiHost(for: provider)
-        switch provider {
-        case .deepseek: return "DeepSeek's API at \(host)."
-        case .gemini: return "Google Gemini's API at \(host)."
-        case .custom: return "The endpoint you configured at \(host)."
-        }
+    private var destinationNotice: String {
+        let endpoint = destination?.host ?? "your configured endpoint"
+        if connection == .gemini { return "Google Gemini’s API at \(endpoint)." }
+        return "Your gateway at \(endpoint) forwards the request to Gemini."
     }
 
     var body: some View {
@@ -29,24 +25,26 @@ struct AIConsentSheet: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        Text("AI marking sends your papers to a third-party service. This is exactly what that means.")
+                        Text("The app uses Google Gemini to read marking schemes, locate answers and propose marks.")
                             .font(.subheadline)
                             .foregroundStyle(MAColor.onSurfaceVariant)
 
                         disclosure(
                             "What leaves this iPad",
                             [
-                                "A page image of each paper in the run.",
-                                "The text recognised on those pages.",
-                                "The student's name, so the feedback can address them.",
+                                "Page images, recognised text used to locate answers, and student names.",
+                                "Marking schemes, reference material, criteria and profile notes used for marking.",
                             ]
                         )
 
                         disclosure(
                             "Where it goes",
                             [
-                                destination,
+                                destinationNotice,
                                 "The request is authorised by the API key you entered in Settings.",
+                                connection == .gemini
+                                    ? "Use a school-approved Gemini project with active billing for identifiable student work."
+                                    : "Use a school-approved gateway for identifiable student work.",
                             ]
                         )
 
@@ -77,7 +75,7 @@ struct AIConsentSheet: View {
 
                 VStack(spacing: 10) {
                     Button {
-                        AIConsent.grant(for: provider)
+                        AIConsent.grant(for: connection, destination: destination)
                         MarkingQueueMonitor.shared.clearPrompt()
                         dismiss()
                     } label: {
@@ -87,6 +85,7 @@ struct AIConsentSheet: View {
                     .buttonStyle(.borderedProminent)
                     .tint(MAColor.primary)
                     .controlSize(.large)
+                    .disabled(destination == nil)
                     .accessibilityIdentifier("aiConsentAccept")
 
                     Button {

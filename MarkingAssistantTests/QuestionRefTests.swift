@@ -1,3 +1,6 @@
+import CoreText
+import SwiftUI
+import UIKit
 import XCTest
 @testable import MarkingAssistant
 
@@ -37,10 +40,19 @@ final class QuestionRefTests: XCTestCase {
         XCTAssertEqual(QuestionRef.canonical("🏀"), "")
     }
 
-    func testTypingCorrectsTheSymbolButNotTheBrackets() {
+    func testTypingRestoresWhatTheTeacherTypedInsteadOfASymbol() {
         XCTAssertEqual(QuestionRef.typing("(C)"), "(C)")
-        XCTAssertEqual(QuestionRef.typing("©️"), "c")
         XCTAssertEqual(QuestionRef.typing("(c"), "(c")
+        // iOS Text Replacement hands the field "©" where the teacher typed
+        // "(c)". Keeping the brackets is the whole point: the row must still
+        // read like the paper it is marked against.
+        XCTAssertEqual(QuestionRef.typing("©"), "(c)")
+        XCTAssertEqual(QuestionRef.typing("©️"), "(c)")
+        XCTAssertEqual(QuestionRef.typing("1©"), "1(c)")
+        XCTAssertEqual(QuestionRef.typing("®"), "(r)")
+        // The match key still folds both spellings together, so a restored
+        // "(c)" and a paper that prints "(C)" still agree.
+        XCTAssertEqual(QuestionRef.key("(c)"), QuestionRef.key("©"))
     }
 
     func testKeyFoldsSpellingsTogether() {
@@ -114,5 +126,51 @@ final class QuestionRefTests: XCTestCase {
     func testMatchingFoldLeavesOCRTextAlone() {
         XCTAssertEqual(QuestionRef.foldForMatching(" （Ｃ） "), "(c)")
         XCTAssertEqual(QuestionRef.foldForMatching("1(A) Answer"), "1(a)answer")
+    }
+
+    // MARK: Font ligature guard
+
+    func testCustomManropeDisablesParenthesizedCLigatureInCoreText() {
+        for fontName in ["Manrope-Bold", "Manrope-SemiBold"] {
+            let font = UIFont.maCustom(fontName, size: 14)
+            let attributed = NSAttributedString(string: "1(c)", attributes: [.font: font])
+            let line = CTLineCreateWithAttributedString(attributed)
+            let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+            let cgFont = CTFontCopyGraphicsFont(font as CTFont, nil)
+            var glyphNames: [String] = []
+            for run in runs {
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                CTRunGetGlyphs(run, CFRangeMake(0, count), &glyphs)
+                for glyph in glyphs {
+                    let name = (cgFont.name(for: glyph) as String?) ?? "\(glyph)"
+                    glyphNames.append(name)
+                }
+            }
+            XCTAssertEqual(
+                glyphNames,
+                ["one", "parenleft", "c", "parenright"],
+                "\(fontName) must keep 1(c) as four distinct glyphs"
+            )
+            XCTAssertFalse(glyphNames.contains(where: { $0.contains("liga") || $0.lowercased().contains("copy") }))
+        }
+    }
+
+    @MainActor
+    func testSwiftUIScoreFontRendersParenthesizedCInsteadOfCopyrightGlyph() {
+        func renderedWidth(for text: String, monospaced: Bool = false) -> CGFloat {
+            let font = monospaced ? Font.maScore(14).monospacedDigit() : Font.maScore(14)
+            let renderer = ImageRenderer(content: Text(text).font(font).fixedSize())
+            return renderer.uiImage?.size.width ?? 0
+        }
+
+        let width1C = renderedWidth(for: "1(c)")
+        let width1CMono = renderedWidth(for: "1(c)", monospaced: true)
+        let widthCopyright = renderedWidth(for: "1©")
+        let width1A = renderedWidth(for: "1(a)")
+
+        XCTAssertGreaterThan(width1C, widthCopyright + 2, "1(c) must not collapse into ©")
+        XCTAssertGreaterThan(width1CMono, widthCopyright + 2, "monospacedDigit() must not re-enable (c) ligature")
+        XCTAssertEqual(width1C, width1A, accuracy: 2.0)
     }
 }

@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UIKit
 
@@ -153,13 +154,34 @@ extension Color {
 // labels and captions — bundled as static TTFs (see Resources/Fonts and
 // UIAppFonts). Sizes follow the guidelines' scale.
 
+extension UIFont {
+    /// Loads a bundled custom face with OpenType common ligatures disabled.
+    ///
+    /// Manrope ships a `liga` rule that turns `(c)` into a copyright glyph
+    /// (`parenleft_c_parenright.liga`), which makes question refs like `1(c)`
+    /// render as `1©` even when the stored string is pure ASCII.
+    static func maCustom(_ name: String, size: CGFloat, fallbackWeight: UIFont.Weight = .bold) -> UIFont {
+        guard let base = UIFont(name: name, size: size) else {
+            return UIFont.systemFont(ofSize: size, weight: fallbackWeight)
+        }
+        let features: [[UIFontDescriptor.FeatureKey: Int]] = [
+            [
+                .type: kLigaturesType,
+                .selector: kCommonLigaturesOffSelector,
+            ]
+        ]
+        let descriptor = base.fontDescriptor.addingAttributes([.featureSettings: features])
+        return UIFont(descriptor: descriptor, size: size)
+    }
+}
+
 extension Font {
     /// Manrope SemiBold 32 — large screen titles.
-    static let maHeadlineLG = Font.custom("Manrope-SemiBold", size: 32)
+    static let maHeadlineLG = Font(UIFont.maCustom("Manrope-SemiBold", size: 32, fallbackWeight: .semibold))
     /// Manrope SemiBold 22 — section headers.
-    static let maHeadlineMD = Font.custom("Manrope-SemiBold", size: 22)
+    static let maHeadlineMD = Font(UIFont.maCustom("Manrope-SemiBold", size: 22, fallbackWeight: .semibold))
     /// Manrope SemiBold 18 — nav titles, card titles.
-    static let maHeadlineSM = Font.custom("Manrope-SemiBold", size: 18)
+    static let maHeadlineSM = Font(UIFont.maCustom("Manrope-SemiBold", size: 18, fallbackWeight: .semibold))
     /// Plus Jakarta Sans Regular 17 — lead body copy.
     static let maBodyLG = Font.custom("PlusJakartaSans-Regular", size: 17)
     /// Plus Jakarta Sans Regular 15 — default body copy.
@@ -174,7 +196,7 @@ extension Font {
     static let maCaption = Font.custom("PlusJakartaSans-Medium", size: 11)
     /// Manrope Bold — score numerals (default 17; scale to context).
     static func maScore(_ size: CGFloat = 17) -> Font {
-        Font.custom("Manrope-Bold", size: size)
+        Font(UIFont.maCustom("Manrope-Bold", size: size, fallbackWeight: .bold))
     }
 }
 

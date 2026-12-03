@@ -95,6 +95,69 @@ enum MarkLabelLayout {
 
     // MARK: Placement
 
+    static func feedbackPlacements(
+        results: [QuestionResult],
+        regions: [String: QuestionRegion],
+        detected: [String: QuestionRegion],
+        scoreBoxes: [ScoreBox],
+        ocrBlocks: [OCRTextBlock],
+        ink: PageInkMap?,
+        pageAspect: CGFloat,
+        band: ClosedRange<CGFloat>? = nil
+    ) -> [String: Placement] {
+        var texts: [String: String] = [:]
+        var anchors: [String: CGPoint] = [:]
+        var targets: [ScoreBox] = []
+        for result in results {
+            let ref = result.questionRef
+            let answer = regions[ref]?.answerBox
+            // An anchor fallback has preset dimensions. Use the mark rule
+            // for eligibility when there is no usable detected answer.
+            let detectedAnswer = detected[ref].flatMap {
+                AnswerRegionRefiner.isUsable($0) ? $0.answerBox : nil
+            }
+            guard texts[ref] == nil,
+                  wantsNote(maxMark: result.maxMark, region: detectedAnswer),
+                  let target = answer.map({ ScoreBox(questionRef: ref, rect: $0.cgRect) })
+                    ?? scoreBoxes.first(where: { $0.questionRef == ref })
+            else { continue }
+            let mark = AnswerRegionVerdict.of(result) == .undecided ? result.aiMark : result.finalMark
+            let text = noteHeadline(result.aiFeedback, lost: result.maxMark > 0 && mark < result.maxMark - 0.001)
+            guard !text.isEmpty else { continue }
+            texts[ref] = text
+            targets.append(target)
+            anchors[ref] = answer.map { CGPoint(x: $0.maxX + 0.004, y: $0.midY) }
+                ?? CGPoint(x: result.anchorX, y: result.anchorY)
+        }
+        guard !texts.isEmpty else { return [:] }
+
+        let answerRects = regions.values.map { $0.answerBox.cgRect }
+        let writingZones = answerRects.map { rect in
+            CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 0.055)
+        }
+        var printed: [OCRTextBlock] = []
+        var obstacles = scoreBoxes.map(\.rect) + answerRects
+        for block in ocrBlocks {
+            let rect = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
+            let area = max(rect.width * rect.height, 0.0001)
+            let belongsToAnswer = writingZones.contains { zone in
+                let overlap = rect.intersection(zone)
+                return !overlap.isNull && overlap.width * overlap.height > area * 0.2
+            }
+            if belongsToAnswer {
+                obstacles.append(rect)
+            } else {
+                printed.append(block)
+            }
+        }
+
+        return placements(
+            pageAspect: pageAspect, boxes: targets, texts: texts, ocrBlocks: ocrBlocks,
+            printedBlocks: printed, pageMargins: pageMargins(for: ocrBlocks), ink: ink,
+            answerAnchors: anchors, band: band, obstacles: obstacles
+        )
+    }
+
     /// Notes for every mark that has somewhere to go, keyed by question ref.
     ///
     /// Each note is tried in a fixed order — beside the box on the page-margin
@@ -118,11 +181,14 @@ enum MarkLabelLayout {
         let aspect = max(pageAspect, 0.2)
 
         let inset: CGFloat = 0.01
+        let top = max(inset, band?.lowerBound ?? inset)
+        let bottom = min(1 - inset, band?.upperBound ?? 1 - inset)
+        guard bottom > top else { return [:] }
         let pageBounds = CGRect(
             x: inset,
-            y: inset,
+            y: top,
             width: 1 - inset * 2,
-            height: 1 - inset * 2
+            height: bottom - top
         )
         // The printed column, so a note does not run out over the margin the
         // score boxes live in. A note already outside it (beside a box) is
@@ -169,7 +235,6 @@ enum MarkLabelLayout {
                 content: (contentLeft, contentRight),
                 pageBounds: pageBounds,
                 anchors: answerAnchors,
-                band: band,
                 printed: printedRects,
                 obstacles: boxObstacles
             )
@@ -247,7 +312,6 @@ enum MarkLabelLayout {
         content: (left: CGFloat, right: CGFloat),
         pageBounds: CGRect,
         anchors: [String: CGPoint],
-        band: ClosedRange<CGFloat>?,
         printed: [CGRect],
         obstacles: [CGRect]
     ) -> [String: Placement] {
@@ -281,7 +345,6 @@ enum MarkLabelLayout {
                 pageBounds: pageBounds,
                 ink: ink,
                 printed: printed,
-                band: band,
                 accepted: accepted,
                 obstacles: obstacles
             ) else {
@@ -311,7 +374,6 @@ enum MarkLabelLayout {
         pageBounds: CGRect,
         ink: PageInkMap,
         printed: [CGRect],
-        band: ClosedRange<CGFloat>?,
         accepted: [CGRect],
         obstacles: [CGRect]
     ) -> CGRect? {
@@ -323,14 +385,7 @@ enum MarkLabelLayout {
             content: content,
             pageBounds: pageBounds,
             ink: ink
-        ).compactMap({ candidate in
-            // The question feed shows a band of the page and clips the rest,
-            // so a note must fit inside the band or it is invisible.
-            guard let band else { return candidate }
-            guard band.upperBound - band.lowerBound >= candidate.height else { return nil }
-            let y = min(max(candidate.minY, band.lowerBound), band.upperBound - candidate.height)
-            return CGRect(x: candidate.minX, y: y, width: candidate.width, height: candidate.height)
-        }) {
+        ) {
             // Notes never stack on each other, however blank the spot, and
             // never cross a score box.
             guard !accepted.contains(where: { $0.intersects(candidate) }) else { continue }
@@ -355,7 +410,9 @@ enum MarkLabelLayout {
             // carries the reasoning instead.
             let centre = CGPoint(x: candidate.midX, y: candidate.midY)
             guard abs(centre.y - anchor.y) <= Self.maximumVerticalDistance else { continue }
-            let distance = hypot(centre.x - anchor.x, centre.y - anchor.y)
+            let dx = max(candidate.minX - anchor.x, anchor.x - candidate.maxX, 0)
+            let dy = max(candidate.minY - anchor.y, anchor.y - candidate.maxY, 0)
+            let distance = hypot(dx, dy) + 0.2 * hypot(centre.x - anchor.x, centre.y - anchor.y)
             // Blank paper first; print only when that is all there is.
             let score = (inked == 0 ? 0 : 10) + distance
             if best == nil || score < best!.score {
@@ -441,9 +498,12 @@ enum MarkLabelLayout {
             return text
         }
         // Lost marks: lead with the gap.
-        for marker in [" but ", " however, ", "; however ", " with no ", " but no "] {
+        for marker in [" but ", " however, ", "; however ", " with no "] {
             if let range = text.range(of: marker, options: .caseInsensitive) {
-                let tail = text[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                let start = marker == " with no "
+                    ? text.index(range.lowerBound, offsetBy: " with ".count)
+                    : range.upperBound
+                let tail = text[start...].trimmingCharacters(in: .whitespaces)
                 if tail.split(separator: " ").count >= 3 {
                     let headlined = tail.prefix(1).uppercased() + tail.dropFirst()
                     // A marker that leaves nothing behind keeps the sentence.
@@ -531,12 +591,14 @@ enum MarkLabelLayout {
         // Beside the answer's end — first on its line, then vertically centred.
         frames.append(CGRect(x: anchor.x + gap, y: anchor.y - size.height, width: size.width, height: size.height))
         frames.append(CGRect(x: anchor.x + gap, y: anchor.y - size.height / 2, width: size.width, height: size.height))
-        frames.append(CGRect(x: anchor.x - gap - size.width, y: anchor.y - size.height / 2, width: size.width, height: size.height))
+        frames.append(CGRect(x: box.minX - gap - size.width, y: anchor.y - size.height / 2, width: size.width, height: size.height))
         // Above and below that point.
         frames.append(CGRect(x: anchor.x - size.width / 2, y: anchor.y - gap - size.height, width: size.width, height: size.height))
         frames.append(CGRect(x: anchor.x - size.width / 2, y: anchor.y + gap, width: size.width, height: size.height))
         // Under the whole answer, starting at the column's left edge.
         let under = max(box.maxY, anchor.y) + gap
+        frames.append(CGRect(x: box.minX, y: under, width: size.width, height: size.height))
+        frames.append(CGRect(x: box.maxX - size.width, y: under, width: size.width, height: size.height))
         frames.append(CGRect(x: content.left + gap, y: under, width: size.width, height: size.height))
         frames.append(CGRect(x: content.right - size.width - gap, y: under, width: size.width, height: size.height))
         // The printed question line, right then left: allowed, last.

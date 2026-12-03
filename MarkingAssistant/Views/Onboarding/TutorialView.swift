@@ -15,8 +15,8 @@ import UIKit
 /// The tutorial is read at arm's length on an iPad, not glanced at while
 /// marking. Its type scale is deliberately a step or two above the app's.
 private enum TFont {
-    static let title = Font.custom("Manrope-SemiBold", size: 36)
-    static let question = Font.custom("Manrope-SemiBold", size: 28)
+    static let title = Font(UIFont.maCustom("Manrope-SemiBold", size: 36, fallbackWeight: .semibold))
+    static let question = Font(UIFont.maCustom("Manrope-SemiBold", size: 28, fallbackWeight: .semibold))
     static let lead = Font.custom("PlusJakartaSans-Regular", size: 21)
     static let body = Font.custom("PlusJakartaSans-Regular", size: 18)
     static let label = Font.custom("PlusJakartaSans-SemiBold", size: 17)
@@ -769,7 +769,7 @@ private final class ProbeField: UITextField {
         smartQuotesType = .no
         smartDashesType = .no
         textAlignment = .center
-        font = UIFont(name: "Manrope-Bold", size: 42)
+        font = UIFont.maCustom("Manrope-Bold", size: 42, fallbackWeight: .bold)
         let pen = UIColor(named: "AccentColor") ?? .systemRed
         textColor = pen
         // Ghosted "2/3": the box is never empty, so it reads as a score box
@@ -779,7 +779,7 @@ private final class ProbeField: UITextField {
             string: "2",
             attributes: [
                 .foregroundColor: pen.withAlphaComponent(0.24),
-                .font: UIFont(name: "Manrope-Bold", size: 40) ?? UIFont.boldSystemFont(ofSize: 40),
+                .font: UIFont.maCustom("Manrope-Bold", size: 40, fallbackWeight: .bold),
             ]
         )
         // A placeholder is measured with the field's own font, so at 42 pt a

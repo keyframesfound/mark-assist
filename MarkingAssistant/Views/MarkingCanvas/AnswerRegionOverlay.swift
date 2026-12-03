@@ -37,6 +37,24 @@ struct AnswerRegionOverlay: View {
     /// that does not start at the sheet's top.
     var pageOffsetY: CGFloat = 0
 
+    static func marks(
+        results: [QuestionResult],
+        regions: [String: QuestionRegion],
+        marginLeft: CGFloat
+    ) -> [Mark] {
+        results.compactMap { result in
+            guard let box = regions[result.questionRef]?.answerBox, box.isPlausible else { return nil }
+            let verdict = AnswerRegionVerdict.of(result)
+            return Mark(
+                ref: result.questionRef,
+                box: clampedToMargin(box, marginLeft: marginLeft),
+                verdict: verdict,
+                value: verdict == .undecided ? result.aiMark : result.finalMark,
+                maxValue: result.maxMark
+            )
+        }
+    }
+
     /// The tint that says at a glance how the question went: green when the
     /// mark showing is the full mark, red when it is not.
     ///

@@ -28,7 +28,8 @@ final class MultipleChoiceMarkerTests: XCTestCase {
         _ ref: String,
         awarded: Double,
         maxMark: Double = 1,
-        feedback: String = "Model sentence."
+        feedback: String = "Model sentence.",
+        selectedOption: String? = nil
     ) -> MarkedQuestion {
         MarkedQuestion(
             questionRef: ref,
@@ -38,7 +39,8 @@ final class MultipleChoiceMarkerTests: XCTestCase {
             awardedMark: awarded,
             maxMark: maxMark,
             feedback: feedback,
-            confidence: "medium"
+            confidence: "medium",
+            selectedOption: selectedOption
         )
     }
 
@@ -58,37 +60,47 @@ final class MultipleChoiceMarkerTests: XCTestCase {
         XCTAssertEqual(keys, ["1": "B", "2": "B", "4": "C"])
     }
 
-    // MARK: - The answer
-
-    func testAGridTableIsReadCellByCell() {
-        let transcript = """
-        | 1. C | 2. D | 3. A | 4. C |
-        | 11. B | 12. D | 13. A | 14. C |
-        """
-        let answers = MultipleChoiceMarker.answers(in: transcript)
-        XCTAssertEqual(answers["1"], "C")
-        XCTAssertEqual(answers["4"], "C")
-        XCTAssertEqual(answers["11"], "B")
-        XCTAssertEqual(answers["14"], "C")
+    func testAChineseSchemeLabelsItsKey() {
+        // A Chinese scheme prints the key after a label, not alone:
+        // 「答案：C」, 「正確答案為 B」, 「選 D，因為…」. All three commit to one
+        // letter. Swift counts CJK ideographs as letters, so the old trim
+        // stopped at 答 and the whole MC section silently lost its key.
+        let rubric = [
+            question("1", modelAnswer: "答案：C"),
+            question("2", modelAnswer: "正確答案為 B"),
+            question("3", modelAnswer: "選 D，因為水的沸點是100度"),
+            // Full-width letter and colon, as a Chinese PDF exports them.
+            question("4", modelAnswer: "答案：Ｃ"),
+        ]
+        XCTAssertEqual(
+            MultipleChoiceMarker.key(from: rubric),
+            ["1": "C", "2": "B", "3": "D", "4": "C"]
+        )
     }
 
-    func testTwoAnswersOnOneLineAreBothRead() {
-        // Vision's own habit: "3. A 4.C" as one block.
-        let answers = MultipleChoiceMarker.answers(in: "3. A 4.C")
-        XCTAssertEqual(answers["3"], "A")
-        XCTAssertEqual(answers["4"], "C")
+    func testAChineseSentenceIsNotAKey() {
+        // A written answer in Chinese that happens to contain a stray option
+        // letter is still a written answer.
+        let rubric = [
+            question("5", modelAnswer: "水在100度沸騰，A是錯的"),
+            question("6", modelAnswer: "答案是水"),
+        ]
+        XCTAssertTrue(MultipleChoiceMarker.key(from: rubric).isEmpty)
     }
 
-    func testAWrittenAnswerStartingWithACapitalIsNotAnOption() {
-        // "1. CVS, the learner may suffer..." is 16(a)'s first line.
-        let answers = MultipleChoiceMarker.answers(in: "1. CVS, the learner may suffer from eye strain")
-        XCTAssertNil(answers["1"])
-    }
+    func testThePromptClassifiesLegacyChoiceRowsUsingTheSameKeyAsTheScorer() throws {
+        var legacy = question("1", modelAnswer: "答案：Ｃ")
+        legacy.questionKindRaw = "auto"
+        let prompt = AIMarkingPrompts.marking(
+            studentPages: [], layoutMode: "on_worksheet", rubric: [legacy], profileMarkdown: "",
+            feedbackLanguage: "English", studentName: "Fixture", paperLanguage: .english
+        )
+        let json = try XCTUnwrap(prompt.cachedPrefix.split(separator: "\n").last)
+        let encoded = try JSONDecoder().decode([ExtractedQuestion].self, from: Data(json.utf8))
+        XCTAssertEqual(encoded.first?.questionKind, .multipleChoice)
 
-    func testADuplicatedDigitIsNotAQuestionNumber() {
-        // Vision read 15 as 115 on this paper.
-        let answers = MultipleChoiceMarker.answers(in: "115. B")
-        XCTAssertNil(answers["15"])
+        let output = MarkingOutput(questions: [marked("1", awarded: 0, selectedOption: "C")], overallComment: "")
+        XCTAssertEqual(MultipleChoiceMarker.apply(to: output, rubric: [legacy]).questions.first?.awardedMark, 1)
     }
 
     // MARK: - The mark
@@ -96,19 +108,18 @@ final class MultipleChoiceMarkerTests: XCTestCase {
     func testTheRightLetterIsFullMarksAndTheWrongOneIsZero() {
         let rubric = [question("1", modelAnswer: "B"), question("2", modelAnswer: "D")]
         let output = MarkingOutput(
-            questions: [marked("1", awarded: 1), marked("2", awarded: 1)],
+            questions: [marked("1", awarded: 1, selectedOption: "C"), marked("2", awarded: 1, selectedOption: "Ｄ")],
             overallComment: "Good."
         )
         let result = MultipleChoiceMarker.apply(
             to: output,
-            rubric: rubric,
-            transcripts: ["| 1. C | 2. D |"]
+            rubric: rubric
         )
         XCTAssertEqual(result.questions[0].awardedMark, 0, "C against a key of B is wrong")
         XCTAssertEqual(result.questions[0].feedback, "Chose C; the key is B.")
         XCTAssertEqual(result.questions[1].awardedMark, 1)
         XCTAssertEqual(result.questions[1].feedback, "Chose D — the key answer, full mark.")
-        XCTAssertEqual(result.questions[1].confidence, "high")
+        XCTAssertEqual(result.questions[1].confidence, "medium")
         XCTAssertEqual(result.overallComment, "Good.")
     }
 
@@ -137,8 +148,8 @@ final class MultipleChoiceMarkerTests: XCTestCase {
         // The model echoes "1." while the rubric says "1"; the app treats the
         // two as one question everywhere else, so this pass must too.
         let rubric = [question("1", modelAnswer: "B")]
-        let output = MarkingOutput(questions: [marked("1.", awarded: 1)], overallComment: "")
-        let result = MultipleChoiceMarker.apply(to: output, rubric: rubric, transcripts: ["| 1. C |"])
+        let output = MarkingOutput(questions: [marked("1.", awarded: 1, selectedOption: "C")], overallComment: "")
+        let result = MultipleChoiceMarker.apply(to: output, rubric: rubric)
         XCTAssertEqual(result.questions[0].awardedMark, 0)
         XCTAssertEqual(result.questions[0].feedback, "Chose C; the key is B.")
     }
@@ -149,30 +160,30 @@ final class MultipleChoiceMarkerTests: XCTestCase {
             questions: [marked("16(a)", awarded: 4, maxMark: 6, feedback: "Missing the second problem.")],
             overallComment: ""
         )
-        let result = MultipleChoiceMarker.apply(to: output, rubric: rubric, transcripts: ["16(a) eye strain"])
+        let result = MultipleChoiceMarker.apply(to: output, rubric: rubric)
         XCTAssertEqual(result.questions[0].awardedMark, 4)
         XCTAssertEqual(result.questions[0].feedback, "Missing the second problem.")
     }
 
-    func testAnUnreadAnswerLeavesTheModelsMarkAlone() {
+    func testLegacyResultsWithoutASelectionKeepTheirMark() {
         let rubric = [question("7", modelAnswer: "C")]
         let output = MarkingOutput(questions: [marked("7", awarded: 1)], overallComment: "")
-        let result = MultipleChoiceMarker.apply(to: output, rubric: rubric, transcripts: ["nothing here"])
+        let result = MultipleChoiceMarker.apply(to: output, rubric: rubric)
         XCTAssertEqual(result.questions[0].awardedMark, 1)
         XCTAssertEqual(result.questions[0].feedback, "Model sentence.")
     }
 
-    func testTwoReadingsThatDisagreeAreNotAResult() {
-        // The same question read as C on one page and A on another: that is a
-        // reason to keep the model's judgement, not to pick a favourite.
+    func testABlankOrAmbiguousSelectionEarnsZeroAndKeepsTheFeedback() {
         let rubric = [question("5", modelAnswer: "B")]
-        let output = MarkingOutput(questions: [marked("5", awarded: 1)], overallComment: "")
-        let result = MultipleChoiceMarker.apply(
-            to: output,
-            rubric: rubric,
-            transcripts: ["| 5. C |", "| 5. A |"]
-        )
-        XCTAssertEqual(result.questions[0].awardedMark, 1)
-        XCTAssertEqual(result.questions[0].feedback, "Model sentence.")
+        for selection in ["", "A/B"] {
+            let output = MarkingOutput(
+                questions: [marked("5", awarded: 1, selectedOption: selection)],
+                overallComment: ""
+            )
+            let result = MultipleChoiceMarker.apply(to: output, rubric: rubric)
+            XCTAssertEqual(result.questions[0].awardedMark, 0)
+            XCTAssertEqual(result.questions[0].confidence, "low")
+            XCTAssertEqual(result.questions[0].feedback, "Model sentence.")
+        }
     }
 }

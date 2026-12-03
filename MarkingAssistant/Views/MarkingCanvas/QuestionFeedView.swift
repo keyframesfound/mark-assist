@@ -854,7 +854,8 @@ struct QuestionFeedView: View {
             .filter { refs.contains($0.questionRef) }
             .sorted { $0.sortOrder < $1.sortOrder }
         for student in students {
-            AnchorPlacementService.repairAnchors(for: student)
+            await AnchorPlacementService.repairAnchors(for: student)
+            guard !Task.isCancelled else { return }
             var byPage: [Int: [String: QuestionRegion]] = [:]
             for page in student.pages {
                 if let pageRegions = regions[pageKey(student, page.pageIndex)] {

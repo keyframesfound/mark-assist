@@ -19,6 +19,7 @@ struct ClassGridView: View {
     }
 
     var body: some View {
+        let assignments = assignments
         Group {
             if assignments.isEmpty {
                 EmptyStateView(
@@ -78,11 +79,8 @@ struct ClassGridView: View {
             NavigationLink {
                 AssignmentDetailGridView(assignment: assignment)
             } label: {
-                PaperGlyphView(
-                    image: AssignmentThumbnails.firstPage(for: assignment),
-                    width: 144
-                )
-                .frame(maxWidth: .infinity)
+                AssignmentPageGlyph(assignment: assignment, width: 144)
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.pressable)
             .accessibilityIdentifier("assignmentCard-\(assignment.title)")

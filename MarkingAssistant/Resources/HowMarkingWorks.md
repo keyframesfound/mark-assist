@@ -13,7 +13,7 @@ Nothing else is sent. Your students' marks and your confirmation of them stay on
 
 ## Where it goes
 
-Those pages and text are sent to the AI provider selected in Settings, using your own API key. The app supports DeepSeek (api.deepseek.com), Google Gemini (generativelanguage.googleapis.com), and a custom OpenAI-compatible endpoint. The provider returns proposed marks and short feedback for each question. The app then draws those suggestions next to the questions; a mark is only settled when you confirm it in the score box.
+The app sends pages to Gemini through the connection selected in Settings using your own API key. Gemini reads the paper and suggests marks with short feedback. You confirm each mark in the score box.
 
 ## When it happens
 

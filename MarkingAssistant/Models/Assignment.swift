@@ -112,6 +112,18 @@ final class Assignment {
     /// How the review canvas walks the class (`whole paper` vs `per question`).
     var markingModeRaw: String = MarkingMode.perStudent.rawValue
 
+    /// The language the paper is printed in. Drives the OCR scripts, the
+    /// prompt's reading rules and (by default) the feedback language.
+    /// "en" is the default so every assignment made before this existed keeps
+    /// its exact behaviour.
+    var paperLanguageRaw: String = "en"
+
+    /// Overrides the marking profile's feedback language for this paper alone.
+    /// Nil means "follow the profile", and with no profile the paper's own
+    /// language is used — so a Chinese paper is not commented on in English
+    /// merely because the teacher forgot a second setting.
+    var feedbackLanguageOverrideRaw: String?
+
     // Master documents (relative paths inside Documents/, never binary blobs).
     var blankPaperRelativePath: String?
     var blankPaperDriveFileId: String?
@@ -177,6 +189,40 @@ final class Assignment {
     /// which is what question-by-question mode blocks on.
     var cropLayoutData: Data?
 
+    /// Shared score-box positions and groups, keyed by page index.
+    var scoreBoxLayoutData: Data?
+
+    /// AI clarifying questions and locked teacher answers from the marking-scheme review.
+    var schemeClarificationData: Data?
+
+    var schemeClarification: SchemeClarificationSession? {
+        get {
+            guard let schemeClarificationData else { return nil }
+            return try? JSONDecoder().decode(
+                SchemeClarificationSession.self, from: schemeClarificationData
+            )
+        }
+        set {
+            schemeClarificationData = newValue.flatMap { try? JSONEncoder().encode($0) }
+        }
+    }
+
+    var hasPendingSchemeQuestions: Bool {
+        schemeClarification?.isPending == true
+    }
+
+    var scoreBoxLayouts: [Int: ScoreBoxCustomization] {
+        get {
+            guard let scoreBoxLayoutData else { return [:] }
+            return (try? JSONDecoder().decode(
+                [Int: ScoreBoxCustomization].self, from: scoreBoxLayoutData
+            )) ?? [:]
+        }
+        set {
+            scoreBoxLayoutData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)
+        }
+    }
+
     /// Decode cache for `crops`, keyed on the exact bytes in
     /// `cropLayoutData`. Every writer goes through that stored property, so a
     /// byte compare is enough to know when the cache is stale.
@@ -214,6 +260,24 @@ final class Assignment {
     var markingMode: MarkingMode {
         get { MarkingMode(rawValue: markingModeRaw) ?? .perStudent }
         set { markingModeRaw = newValue.rawValue }
+    }
+
+    var paperLanguage: PaperLanguage {
+        get { PaperLanguage(rawValue: paperLanguageRaw) ?? .english }
+        set { paperLanguageRaw = newValue.rawValue }
+    }
+
+    var feedbackLanguageOverride: FeedbackLanguage? {
+        get { feedbackLanguageOverrideRaw.flatMap(FeedbackLanguage.init(rawValue:)) }
+        set { feedbackLanguageOverrideRaw = newValue?.rawValue }
+    }
+
+    /// What the marker writes per-question feedback in: the paper's own
+    /// override first, then the profile's setting, then the paper's language.
+    var effectiveFeedbackLanguage: FeedbackLanguage {
+        feedbackLanguageOverride
+            ?? profile?.feedbackLanguage
+            ?? paperLanguage.defaultFeedbackLanguage
     }
 
     // MARK: Question crops
@@ -301,7 +365,8 @@ final class Assignment {
         title: String,
         maxTotal: Double,
         layoutMode: LayoutMode = .onWorksheet,
-        schemeStatus: SchemeStatus = .draft
+        schemeStatus: SchemeStatus = .draft,
+        paperLanguage: PaperLanguage = .english
     ) {
         self.id = id
         self.title = title
@@ -309,6 +374,7 @@ final class Assignment {
         self.layoutModeRaw = layoutMode.rawValue
         self.schemeStatusRaw = schemeStatus.rawValue
         self.markingModeRaw = MarkingMode.perStudent.rawValue
+        self.paperLanguageRaw = paperLanguage.rawValue
         self.blankPaperPageCount = 0
         self.createdAt = Date()
     }

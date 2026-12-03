@@ -71,4 +71,14 @@ final class ScoreTickBarTests: XCTestCase {
 
         XCTAssertEqual(center.x, 0.88 * pageWidth + 0.09 * pageWidth / 2, accuracy: 0.001)
     }
+
+    func testACustomBoxWithNoVerticalRoomPutsTheAcceptBarToItsSide() {
+        let middle = box(y: 0.50)
+        let above = ScoreBox(questionRef: "2", rect: CGRect(x: 0.88, y: 0.434, width: 0.09, height: 0.058))
+        let below = ScoreBox(questionRef: "3", rect: CGRect(x: 0.88, y: 0.566, width: 0.09, height: 0.058))
+        let placements = ScoreTickButton.safePlacements(
+            for: [middle], among: [middle, above, below], pageWidth: pageWidth, pageHeight: pageHeight
+        )
+        XCTAssertEqual(placements["1"], .left)
+    }
 }

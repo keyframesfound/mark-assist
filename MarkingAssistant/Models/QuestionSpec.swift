@@ -19,7 +19,24 @@ final class QuestionSpec {
     var modelAnswer: String
     var maxMark: Double
 
+    /// `QuestionKind.rawValue`. Empty means "infer" — the pre-existing rule
+    /// that a one-mark question whose scheme answer is a single letter is
+    /// multiple choice — so rubrics extracted before this field existed keep
+    /// marking exactly as they did.
+    var questionKindRaw: String = ""
+
+    /// The scheme's key letter for a multiple-choice row ("B"), "" otherwise.
+    /// Declared separately from `modelAnswer` because a Chinese scheme writes
+    /// the key inside a sentence (「答案：C」) or explains it (「B — 因為…」),
+    /// and the letter is the only part that may be compared.
+    var answerKey: String = ""
+
     var assignment: Assignment?
+
+    var questionKind: QuestionKind {
+        get { QuestionKind(rawValue: questionKindRaw) ?? .auto }
+        set { questionKindRaw = newValue.rawValue }
+    }
 
     init(
         id: UUID = UUID(),
@@ -31,7 +48,9 @@ final class QuestionSpec {
         questionText: String,
         markingCriteria: String,
         modelAnswer: String,
-        maxMark: Double
+        maxMark: Double,
+        questionKind: QuestionKind = .auto,
+        answerKey: String = ""
     ) {
         self.id = id
         self.sortOrder = sortOrder
@@ -43,5 +62,7 @@ final class QuestionSpec {
         self.markingCriteria = markingCriteria
         self.modelAnswer = modelAnswer
         self.maxMark = maxMark
+        self.questionKindRaw = questionKind.rawValue
+        self.answerKey = answerKey
     }
 }

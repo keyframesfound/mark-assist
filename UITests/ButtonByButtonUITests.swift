@@ -80,7 +80,7 @@ final class ButtonByButtonUITests: XCTestCase {
     }
 
     /// Form rows fold their children into one aggregated accessibility
-    /// element ("Model, deepseek-flash") — match any descendant by substring.
+    /// element ("Model, Gemini 3.8 Flash") — match any descendant by substring.
     private func anyElement(_ app: XCUIApplication, containing text: String) -> XCUIElement {
         app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
@@ -96,15 +96,20 @@ final class ButtonByButtonUITests: XCTestCase {
         XCTAssertTrue(settingsRow.waitForExistence(timeout: 6), "Sidebar Settings row should exist")
         settingsRow.tap()
 
-        XCTAssertTrue(anyElement(app, containing: "School AI service").waitForExistence(timeout: 6),
-                      "Read-only AI provider row should render")
-        XCTAssertTrue(anyElement(app, containing: "deepseek").waitForExistence(timeout: 4),
-                      "Model row should name the school model")
+        XCTAssertTrue(anyElement(app, containing: "Send papers to Sayo AI Gateway").waitForExistence(timeout: 6),
+                      "Gemini consent row should render")
+        XCTAssertTrue(anyElement(app, containing: "Gemini 3.8 Flash").waitForExistence(timeout: 4),
+                      "Model row should name the quality default")
         XCTAssertTrue(anyElement(app, containing: "AI PROVIDER").waitForExistence(timeout: 4))
         XCTAssertTrue(anyElement(app, containing: "GOOGLE DRIVE").waitForExistence(timeout: 4))
         XCTAssertTrue(anyElement(app, containing: "STORAGE").waitForExistence(timeout: 4))
         XCTAssertTrue(anyElement(app, containing: "ABOUT").waitForExistence(timeout: 4))
         shot(app, "30-settings")
+
+        app.buttons["Add API Key"].tap()
+        XCTAssertTrue(app.secureTextFields["aiAPIKeyField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(anyElement(app, containing: "Paste your own key issued by sayo-ai-gateway.vercel.app.").exists)
+        app.buttons["Cancel"].tap()
 
         // Back to Documents so the next navigation starts clean.
         app.buttons["sidebar-Documents"].tap()

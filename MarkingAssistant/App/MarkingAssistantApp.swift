@@ -14,7 +14,7 @@ struct MarkingAssistantApp: App {
 
     /// Presented at the root so no entry point — refresh, the rubric sheet,
     /// the crop screen — can start a run that silently has no credential.
-    @ObservedObject private var queueMonitor = MarkingQueueMonitor.shared
+    @Bindable private var queueMonitor = MarkingQueueMonitor.shared
 
     /// UI tests tap by identifier, and a full-bleed plate would swallow the
     /// first taps. They skip the plate; the suite stays deterministic.
@@ -116,10 +116,7 @@ struct MarkingAssistantApp: App {
             // The 2026-11 design guidelines define a light-only warm-paper
             // theme — lock the appearance so every token renders as specced.
             .preferredColorScheme(.light)
-            .sheet(item: Binding(
-                get: { queueMonitor.prompt },
-                set: { if $0 == nil { queueMonitor.clearPrompt() } }
-            )) { prompt in
+            .sheet(item: $queueMonitor.prompt) { prompt in
                 switch prompt {
                 case .apiKey: AIKeySheet()
                 case .aiConsent: AIConsentSheet()

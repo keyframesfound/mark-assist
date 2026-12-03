@@ -99,7 +99,7 @@ struct ScoreBoxGuide: View {
 /// begins in the box is untouched, because the bar only ever sees the touch
 /// that lands on the bar itself. It disappears the moment a number is written.
 struct ScoreTickButton: View {
-    enum Placement { case below, above }
+    enum Placement { case below, above, left, right }
 
     let box: ScoreBox
     let pageWidth: CGFloat
@@ -111,6 +111,7 @@ struct ScoreTickButton: View {
     /// otherwise a stroke meant for the box next door would settle the mark.
     /// A finger can always press it: nothing else on this bar uses one.
     var allowsPencilTap: Bool = true
+    var questionLabel: String? = nil
 
     /// Same height as before; only the shape changed from a circle to a bar
     /// as wide as the box it belongs to.
@@ -145,40 +146,65 @@ struct ScoreTickButton: View {
         placement: Placement
     ) -> CGPoint {
         let frame = box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
-        let raw: CGPoint
-        switch placement {
-        case .below:
-            raw = CGPoint(
-                x: frame.midX,
-                y: frame.maxY + gap + height / 2 + pageOffsetY
-            )
-        case .above:
-            raw = CGPoint(
-                x: frame.midX,
-                y: frame.minY - gap - height / 2 + pageOffsetY
-            )
-        }
-        // The page overlay is clipped to the page, so a bar pushed past its
-        // edge is drawn nowhere and taps it nothing. The last question on a
-        // page is exactly where that happens: it sits low, and its bar goes
-        // under the edge. Keep the bar whole and let it sit over the box's
-        // bottom border instead — visible and pressable beats tidy.
+        let raw = rawCenter(for: frame, placement: placement)
         let half = height / 2
         return CGPoint(
             x: min(max(raw.x, 0), pageWidth),
-            y: min(max(raw.y, half), max(pageHeight - half, half))
+            y: min(max(raw.y + pageOffsetY, half), max(pageHeight - half, half))
         )
+    }
+
+    private static func rawCenter(for frame: CGRect, placement: Placement) -> CGPoint {
+        switch placement {
+        case .below:
+            CGPoint(x: frame.midX, y: frame.maxY + gap + height / 2)
+        case .above:
+            CGPoint(x: frame.midX, y: frame.minY - gap - height / 2)
+        case .left:
+            CGPoint(x: frame.minX - gap - frame.width / 2, y: frame.midY)
+        case .right:
+            CGPoint(x: frame.maxX + gap + frame.width / 2, y: frame.midY)
+        }
     }
 
     var body: some View {
         TickBar(
-            label: "Use the AI's score for \(QuestionRef.display(box.questionRef))",
+            label: "Use the AI's score for \(questionLabel ?? QuestionRef.display(box.questionRef))",
             identifier: "scoreTick-\(QuestionRef.display(box.questionRef))",
             allowsPencilTap: allowsPencilTap,
             onTap: onTap
         )
         .frame(width: frame.width, height: Self.height)
         .position(center)
+    }
+
+    /// Layout edits allow boxes anywhere on the page. A side placement keeps
+    /// the accept button available when both vertical slots are occupied.
+    static func safePlacements(
+        for candidates: [ScoreBox],
+        among boxes: [ScoreBox],
+        pageWidth: CGFloat,
+        pageHeight: CGFloat
+    ) -> [String: Placement] {
+        let bounds = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
+        var occupied = boxes.map { $0.frame(pageWidth: pageWidth, pageHeight: pageHeight) }
+        var placements: [String: Placement] = [:]
+        let preferences: [Placement] = [.below, .above, .left, .right]
+        for box in candidates {
+            let frame = box.frame(pageWidth: pageWidth, pageHeight: pageHeight)
+            for candidate in preferences {
+                let center = rawCenter(for: frame, placement: candidate)
+                let bar = CGRect(
+                    x: center.x - frame.width / 2, y: center.y - height / 2,
+                    width: frame.width, height: height
+                )
+                guard bounds.contains(bar), !occupied.contains(where: { $0.intersects(bar) }) else { continue }
+                occupied.append(bar)
+                placements[box.questionRef] = candidate
+                break
+            }
+        }
+        return placements
     }
 
     /// Where to put the bar without covering the box or the next one.

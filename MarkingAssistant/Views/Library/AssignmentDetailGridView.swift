@@ -32,7 +32,7 @@ struct AssignmentDetailGridView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var queueMonitor = MarkingQueueMonitor.shared
+    private let queueMonitor = MarkingQueueMonitor.shared
     /// What the import pipeline is doing for this assignment right now.
     @ObservedObject private var pipelineMonitor = AssignmentPipelineMonitor.shared
 
@@ -43,9 +43,17 @@ struct AssignmentDetailGridView: View {
     @State private var pickingScheme = false
     @State private var importingDoc: AssignmentDocumentLoader.DocKind?
     @State private var importError: String?
-    @State private var showingRubricSheet = false
+    /// The full-screen rubric + score-box setup. One screen for both, opened
+    /// on the pane the teacher tapped.
+    ///
+    /// Held as one item rather than a Bool beside a pane: two states set in a
+    /// single tap would present with the pane from the previous body pass. The
+    /// request carries its own identity too, so reopening the screen after a
+    /// Cancel starts from the saved layout rather than the discarded draft.
+    @State private var markingSetupRequest: MarkingSetupRequest?
     @State private var showingDrivePicker = false
     @State private var showingCropSetup = false
+    @State private var showingSchemeQuestions = false
     /// The auto-open is once per visit, not on every re-render.
     @State private var offeredCropSetup = false
     @State private var isSyncing = false
@@ -213,9 +221,8 @@ struct AssignmentDetailGridView: View {
             // Papers marked before completion was checked against the rubric
             // can carry the wrong status. Re-derive them whenever the class
             // page opens so the banner and filters tell the truth.
-            let added = SubmissionProgress.backfillMissingResults(in: assignment)
-            let changed = SubmissionProgress.reconcile(assignment)
-            if repaired || added > 0 || changed {
+            let changed = SubmissionProgress.prepareForReview(assignment)
+            if repaired || changed {
                 try? modelContext.save()
             }
             await autoAdvanceIfNeeded()
@@ -284,8 +291,31 @@ struct AssignmentDetailGridView: View {
         .sheet(isPresented: $editingDetails) {
             AssignmentEditorSheet(mode: .edit(assignment))
         }
-        .sheet(isPresented: $showingRubricSheet) {
-            RubricConfirmationSheet(assignment: assignment)
+        .sheet(isPresented: $showingSchemeQuestions) {
+            SchemeClarificationSheet(assignment: assignment) {
+                Task {
+                    await AssignmentImportPipeline.startMarkingWhenReady(
+                        assignment: assignment,
+                        in: modelContext
+                    )
+                }
+            }
+        }
+        // The same editor the marking canvas offers, reachable from the
+        // assignment screen: the margin boxes are a property of the paper, so
+        // arranging them belongs beside the rubric, not only inside a paper.
+        // Both used to be popups on separate screens; they are one full-screen
+        // page now, opened on whichever half was tapped.
+        .fullScreenCover(item: $markingSetupRequest) { request in
+            MarkingSetupView(
+                assignment: assignment,
+                pages: scoreBoxEditorPages,
+                initialPane: request.pane,
+                onSaveLayouts: saveScoreBoxLayouts,
+                onClose: { markingSetupRequest = nil }
+            )
+            // A fresh screen per request: no draft survives a Cancel.
+            .id(request.id)
         }
         .fileImporter(isPresented: $pickingBlankPaper, allowedContentTypes: [.pdf]) {
             handleDocPick($0, kind: .blankPaper)
@@ -439,6 +469,10 @@ struct AssignmentDetailGridView: View {
         }
         if isMarkingPhase { return "Analyzing papers and placing rubric marks in real time." }
         if case .paused = queuePhase { return "Paused — resume whenever you're ready." }
+        if assignment.hasPendingSchemeQuestions,
+           let count = assignment.schemeClarification?.questions.count {
+            return "The AI has \(count) \(count == 1 ? "question" : "questions") about the marking scheme before marking starts."
+        }
         switch assignment.schemeStatus {
         case .extracting: return "Reading the marking scheme…"
         case .ready, .needsConfirmation:
@@ -585,7 +619,17 @@ struct AssignmentDetailGridView: View {
                     startMarking()
                 }
             case .idle:
-                if needsCropSetup {
+                if assignment.hasPendingSchemeQuestions,
+                   let count = assignment.schemeClarification?.questions.count {
+                    bannerButton(
+                        "Answer \(count) Scheme \(count == 1 ? "Question" : "Questions")",
+                        symbol: "questionmark.bubble.fill",
+                        bg: MAColor.surface, fg: MAColor.primary,
+                        id: "answerSchemeQuestions"
+                    ) {
+                        showingSchemeQuestions = true
+                    }
+                } else if needsCropSetup {
                     // Question-by-question marking is framed by the teacher's
                     // own rectangles. Until every row has one, marking would
                     // be guessing again — so this is the only button.
@@ -796,22 +840,40 @@ struct AssignmentDetailGridView: View {
                 case .extracting:
                     AIThinkingRow(message: "Reading the marking scheme…")
                 case .needsConfirmation:
-                    Button {
-                        showingRubricSheet = true
-                    } label: {
-                        Label(
-                            "Review Rubric · \(assignment.questionSpecs.count) questions",
-                            systemImage: "list.bullet.rectangle"
-                        )
-                        .font(.maLabelMD)
+                    if assignment.hasPendingSchemeQuestions,
+                       let count = assignment.schemeClarification?.questions.count {
+                        Button {
+                            showingSchemeQuestions = true
+                        } label: {
+                            Label("Answer Questions (\(count))", systemImage: "questionmark.bubble.fill")
+                                .font(.maLabelMD)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(MAColor.primary)
+                        .accessibilityIdentifier("answerSchemeQuestionsStrip")
+
+                        Button {
+                            openMarkingSetup(.rubric)
+                        } label: {
+                            Label("Review Rubric", systemImage: "list.bullet.rectangle")
+                                .font(.maBodyMD)
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        Button {
+                            openMarkingSetup(.rubric)
+                        } label: {
+                            Label("Review Rubric", systemImage: "list.bullet.rectangle")
+                            .font(.maLabelMD)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(MAColor.primary)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(MAColor.primary)
                 case .ready:
                     Button {
-                        showingRubricSheet = true
+                        openMarkingSetup(.rubric)
                     } label: {
-                        Label("Review Rubric · \(assignment.questionSpecs.count) questions", systemImage: "list.bullet.rectangle")
+                        Label("Review Rubric", systemImage: "list.bullet.rectangle")
                             .font(.maBodyMD)
                     }
                     .buttonStyle(.bordered)
@@ -831,6 +893,17 @@ struct AssignmentDetailGridView: View {
                         }
                     }
                 }
+                Button {
+                    openMarkingSetup(.boxes)
+                } label: {
+                    Label("Edit Boxes", systemImage: "rectangle.dashed")
+                        .font(.maBodySM)
+                }
+                .buttonStyle(.bordered)
+                .disabled(scoreBoxEditorPages.isEmpty)
+                // Distinct from the canvas's own button: both are on screen
+                // at once when a paper is open.
+                .accessibilityIdentifier("editScoreBoxesFromAssignment")
                 Spacer()
                 if reviewedCount > 0 {
                     Text(averageScoreText)
@@ -856,7 +929,62 @@ struct AssignmentDetailGridView: View {
     private var averageScoreText: String {
         let reviewed = assignment.submissions.filter { $0.status == .reviewed || $0.status == .exported }
         let average = reviewed.map(\.totalFinalMark).reduce(0, +) / Double(reviewed.count)
+        // A rubric that never arrived leaves the maximum unknown; showing
+        // "Avg 24 / 0" would read as a bug rather than as a missing scheme.
+        guard assignment.maxTotal > 0 else { return "Avg \(Format.mark(average))" }
         return "Avg \(Format.score(average, max: assignment.maxTotal))"
+    }
+
+    // MARK: Score-box layout
+
+    /// The pages the box editor draws on.
+    ///
+    /// The boxes belong to the paper, not to one student, so any student with
+    /// rendered pages frames the same sheet. Sorted by name so the editor opens
+    /// on the same pages every time.
+    private var scoreBoxEditorPages: [ReviewPage] {
+        let submissions = assignment.submissions.sorted { $0.studentName < $1.studentName }
+        guard let student = submissions.first(where: { !$0.pages.isEmpty }) else { return [] }
+        let layouts = assignment.scoreBoxLayouts
+        let resultsByPage = Dictionary(grouping: student.results, by: \.pageIndex)
+        let bookmarksByPage = Dictionary(grouping: student.bookmarks, by: \.pageIndex)
+        return student.pages
+            .sorted { $0.pageIndex < $1.pageIndex }
+            .map { page in
+                ReviewPage(
+                    page: page,
+                    results: resultsByPage[page.pageIndex] ?? [],
+                    bookmarks: bookmarksByPage[page.pageIndex] ?? [],
+                    scoreBoxCustomization: layouts[page.pageIndex] ?? .init(),
+                    studentLabel: student.studentName
+                )
+            }
+    }
+
+    /// Same contract as the canvas: an edited page is marked as having a
+    /// teacher layout so a later export does not quietly re-place it.
+    private func openMarkingSetup(_ pane: MarkingSetupView.Pane) {
+        markingSetupRequest = MarkingSetupRequest(pane: pane)
+    }
+
+    private func saveScoreBoxLayouts(_ layouts: [Int: ScoreBoxCustomization]) throws {
+        let previousData = assignment.scoreBoxLayoutData
+        let previous = assignment.scoreBoxLayouts
+        let changed = Set(previous.keys).union(layouts.keys).filter { previous[$0] != layouts[$0] }
+        var updated = layouts
+        for page in changed {
+            var layout = updated[page] ?? .init()
+            layout.hasLayoutEdits = true
+            updated[page] = layout
+        }
+        assignment.scoreBoxLayouts = updated
+        do {
+            try modelContext.save()
+        } catch {
+            assignment.scoreBoxLayoutData = previousData
+            throw error
+        }
+        MarkedPDFSyncService.shared.refreshLayout(for: assignment, pageIndexes: changed)
     }
 
     // MARK: Marking entry points

@@ -47,6 +47,24 @@ enum AnswerRegionRefiner {
     /// Nor can an answer be this tall and still be one answer.
     static let tallestPlausible: Double = 0.30
 
+    static func isUsable(_ region: QuestionRegion) -> Bool {
+        region.isPlausible && region.answerBox.w <= widestPlausible
+            && region.answerBox.h <= tallestPlausible
+    }
+
+    static func resolve(
+        detected: [String: QuestionRegion],
+        fallbacks: [String: QuestionRegion],
+        ocrBlocks: [OCRTextBlock]
+    ) -> [String: QuestionRegion] {
+        var regions = detected.filter { isUsable($0.value) }
+        regions.merge(fallbacks) { detected, _ in detected }
+        return Dictionary(
+            refine(Array(regions.values), ocrBlocks: ocrBlocks).map { ($0.questionRef, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
     static func refine(
         _ regions: [QuestionRegion],
         ocrBlocks: [OCRTextBlock] = []
@@ -57,16 +75,19 @@ enum AnswerRegionRefiner {
         // question on the page. Ties happen in a multiple-choice grid, where
         // row-mates share a y; sorting by x keeps the result stable.
         let ordered = regions.sorted {
-            $0.questionBox.minY == $1.questionBox.minY
-                ? $0.questionBox.minX < $1.questionBox.minX
-                : $0.questionBox.minY < $1.questionBox.minY
+            if $0.questionBox.minY != $1.questionBox.minY {
+                return $0.questionBox.minY < $1.questionBox.minY
+            }
+            if $0.questionBox.minX != $1.questionBox.minX {
+                return $0.questionBox.minX < $1.questionBox.minX
+            }
+            return $0.questionRef < $1.questionRef
         }
-        let questionTops = ordered.map(\.questionBox.minY)
         let placed = fitTagRows(ordered, blocks: ocrBlocks)
 
         var refined: [QuestionRegion] = []
         refined.reserveCapacity(ordered.count)
-        for (index, region) in placed.enumerated() {
+        for region in placed {
             var answer = region.answerBox
             guard answer.w >= tagWidth else {
                 refined.append(
@@ -78,12 +99,20 @@ enum AnswerRegionRefiner {
                 )
                 continue
             }
-            _ = index
             // The next question *below* this answer. A row-mate shares the
             // answer's own line and must not act as the floor: in a grid it
             // would sit above the answer and empty the band.
-            let below = questionTops.filter { $0 > answer.minY + 0.004 }
-            let floor = below.min().map { $0 - gap } ?? 0.994
+            let left = min(region.questionBox.minX, answer.minX)
+            let right = max(region.questionBox.maxX, answer.maxX)
+            let nextTop = ordered.first { next in
+                guard next.questionRef != region.questionRef,
+                      next.questionBox.minY > max(answer.minY, region.questionBox.minY) + 0.004
+                else { return false }
+                // Compare the question and answer spans so an indented answer
+                // still stops at the next question in its own column.
+                return min(right, next.questionBox.maxX) - max(left, next.questionBox.minX) > 0.006
+            }?.questionBox.minY
+            let floor = nextTop.map { $0 - gap } ?? 0.994
 
             if let run = inkRun(below: answer, floor: floor, blocks: ocrBlocks) {
                 // The writing wins on both axes. The box's own top is kept —
@@ -105,7 +134,7 @@ enum AnswerRegionRefiner {
                 //    here" from a small gap trims real writing,
                 //  - at the last stroke when there is a clear blank strip.
                 let bottom: Double
-                if let nextTop = below.min(), strokeEnd > nextTop - printClearance {
+                if let nextTop, strokeEnd > nextTop - printClearance {
                     // The box never crosses the next question's printed line,
                     // however far the writing runs into it. A border drawn
                     // through the question below reads as if the answer area

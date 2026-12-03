@@ -74,7 +74,7 @@ final class OrientationUITests: XCTestCase {
         let app = XCUIApplication()
         // The sample docs must be loaded, or the canvas opens on the "No
         // Pages Rendered" empty state and there is no paper to rotate.
-        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs", "-uiTesting",
+        app.launchArguments = ["-resetStore", "-seedDemoData", "-loadSampleDocs",
                                "-mockDrive", "-mockMarking", "-skipDemoOCR", "-uiTesting"]
         app.launch()
         sleep(3)
@@ -85,18 +85,26 @@ final class OrientationUITests: XCTestCase {
         sleep(3)
         shot(app, "10-assignment-detail")
 
-        let paper = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "submission-"))
-            .firstMatch
-        XCTAssertTrue(paper.waitForExistence(timeout: 8), "No student paper on the detail screen")
+        // Use a known two-page paper so the test detects a reset to page one.
+        app.swipeUp()
+        let paper = app.staticTexts["submission-Wong Siu Ling"]
+        XCTAssertTrue(paper.waitForExistence(timeout: 8), "Sample student paper missing")
+        if !paper.isHittable { app.swipeUp() }
         paper.tap()
 
         // A rendered page pager proves the paper is on screen — the toolbar
         // and switcher would show over the empty state too.
-        let pageChip = app.descendants(matching: .any).matching(identifier: "pageChip").firstMatch
+        let pageChip = app.staticTexts["pageChip"]
         XCTAssertTrue(pageChip.waitForExistence(timeout: 15), "Canvas should render the student's pages")
         XCTAssertFalse(app.staticTexts["No Pages Rendered"].exists,
                        "Sample documents should have rasterised")
+        XCTAssertTrue(app.navigationBars.staticTexts["Wong Siu Ling"].exists, "The tapped paper should open directly")
+        app.buttons["PageNext"].tap()
+        let deadline = Date().addingTimeInterval(8)
+        while pageChip.label != "Page 2 of 2" && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTAssertEqual(pageChip.label, "Page 2 of 2", "The page pager should jump to page two before rotating")
         shot(app, "11-canvas-portrait")
 
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -107,7 +115,7 @@ final class OrientationUITests: XCTestCase {
                              "Canvas stayed portrait after rotating: \(landscapeFrame)")
         XCTAssertTrue(backButton(app).exists, "Canvas lost its Back control after rotating")
         XCTAssertTrue(backButton(app).isHittable, "Canvas's Back control should stay tappable in landscape")
-        XCTAssertTrue(pageChip.exists, "The paper should still be on screen after rotating")
+        XCTAssertEqual(pageChip.label, "Page 2 of 2", "Rotation should keep the current page")
         XCTAssertFalse(app.staticTexts["No Pages Rendered"].exists,
                        "Rotating must not drop the rendered pages")
 
@@ -117,11 +125,18 @@ final class OrientationUITests: XCTestCase {
         let flippedFrame = app.frame
         XCTAssertLessThan(flippedFrame.width, flippedFrame.height,
                           "Canvas did not follow into portrait-upside-down: \(flippedFrame)")
-        XCTAssertTrue(pageChip.exists, "The paper should survive portrait-upside-down")
+        XCTAssertEqual(pageChip.label, "Page 2 of 2", "The same page should survive portrait-upside-down")
 
         XCUIDevice.shared.orientation = .portrait
         sleep(3)
         XCTAssertTrue(backButton(app).exists, "Canvas went blank after rotating back")
-        XCTAssertTrue(pageChip.exists, "The paper should come back in portrait")
+        XCTAssertEqual(pageChip.label, "Page 2 of 2", "Rotating back should keep page two")
+
+        app.buttons["studentPrev"].tap()
+        XCTAssertTrue(app.navigationBars.staticTexts["Ng Hoi Ching"].waitForExistence(timeout: 5))
+        XCTAssertEqual(pageChip.label, "Page 1 of 2", "The next paper should open at its first page")
+        app.buttons["studentNext"].tap()
+        XCTAssertTrue(app.navigationBars.staticTexts["Wong Siu Ling"].waitForExistence(timeout: 5))
+        XCTAssertEqual(pageChip.label, "Page 1 of 2", "Returning to a student opens a fresh paper")
     }
 }

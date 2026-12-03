@@ -90,4 +90,44 @@ final class ScoreBoxColumnTests: XCTestCase {
 
         XCTAssertEqual(ScoreBoxColumn.sectionHeadingYs(blocks), [0.10, 0.60])
     }
+
+    func testSplittingAnAutomaticGroupKeepsItsBoxesSeparate() throws {
+        let results = (1...4).map { result("\($0)", anchorY: 0.20 + Double($0) * 0.01) }
+        let refs = allMCQ(results)
+        let automatic = ScoreBoxColumn.layout(results: results, blocks: [], pageAspect: 1.4, multipleChoiceRefs: refs)
+        var customization = ScoreBoxCustomization()
+        customization.ungroup(try XCTUnwrap(automatic.groups.first))
+        let edited = ScoreBoxColumn.layout(
+            results: results, blocks: [], pageAspect: 1.4, multipleChoiceRefs: refs, customization: customization
+        )
+        XCTAssertTrue(edited.groups.isEmpty)
+        XCTAssertEqual(edited.boxes.count, 4)
+    }
+
+    func testAClassMoveKeepsTheBoxPositionWhenAnotherScansDefaultPositionWouldOverlap() throws {
+        let first = result("1", anchorY: 0.25)
+        let second = result("2", anchorY: 0.72)
+        let baseline = ScoreBoxColumn.layout(results: [first, second], blocks: [], pageAspect: 1.4, multipleChoiceRefs: [])
+        let defaultBox = try XCTUnwrap(baseline.boxes.first { $0.questionRef == "2" })
+        let center = CGPoint(x: defaultBox.rect.midX, y: defaultBox.rect.midY)
+        let customization = ScoreBoxCustomization(questionFrames: ["1": defaultBox.rect])
+        let edited = ScoreBoxColumn.layout(
+            results: [first, second], blocks: [], pageAspect: 1.4, multipleChoiceRefs: [], customization: customization
+        )
+        let moved = try XCTUnwrap(edited.boxes.first { $0.questionRef == "1" })
+        let adjusted = try XCTUnwrap(edited.boxes.first { $0.questionRef == "2" })
+        XCTAssertEqual(moved.rect.midX, center.x, accuracy: 0.001)
+        XCTAssertEqual(moved.rect.midY, center.y, accuracy: 0.001)
+        XCTAssertFalse(moved.rect.intersects(adjusted.rect))
+    }
+
+    func testAClassGroupWaitsForAllMembersToBeOnThatPage() {
+        let customization = ScoreBoxCustomization(groups: [["1", "2", "3"]])
+        let layout = ScoreBoxColumn.layout(
+            results: [result("1", anchorY: 0.27), result("2", anchorY: 0.38)],
+            blocks: [], pageAspect: 1.4, multipleChoiceRefs: [], customization: customization
+        )
+        XCTAssertTrue(layout.groups.isEmpty)
+        XCTAssertEqual(Set(layout.boxes.map(\.questionRef)), ["1", "2"])
+    }
 }

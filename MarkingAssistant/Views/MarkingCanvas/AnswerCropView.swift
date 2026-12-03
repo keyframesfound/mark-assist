@@ -120,33 +120,6 @@ struct AnswerCropView: View {
         results
     }
 
-    /// The answer areas to outline: a plausible detected box, drawn at the
-    /// mark that will be awarded — the AI's proposal until the teacher settles
-    /// it, their own number after.
-    private func regionMarks(marginLeft: CGFloat) -> [AnswerRegionOverlay.Mark] {
-        let refined = Dictionary(
-            AnswerRegionRefiner.refine(Array(regions.values), ocrBlocks: pageBlocks)
-                .map { ($0.questionRef, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return visibleResults.compactMap { result in
-            guard let region = refined[result.questionRef],
-                  region.answerBox.isPlausible
-            else { return nil }
-            let verdict = AnswerRegionVerdict.of(result)
-            return AnswerRegionOverlay.Mark(
-                ref: result.questionRef,
-                box: AnswerRegionOverlay.clampedToMargin(
-                    region.answerBox,
-                    marginLeft: marginLeft
-                ),
-                verdict: verdict,
-                value: verdict == .undecided ? result.aiMark : result.finalMark,
-                maxValue: result.maxMark
-            )
-        }
-    }
-
     /// The heading on each note: the question's ref, so a crop holding three
     /// boxes still says which question a comment is about.
     private var noteTitles: [String: String] {
@@ -250,9 +223,25 @@ struct AnswerCropView: View {
         func box(for result: QuestionResult) -> ScoreBox? {
             scoreBoxes.first { $0.questionRef == result.questionRef }
         }
-        // The notes are fixed to the same page space as the boxes, then
-        // slid up with the band's offset below.
-        let labels = markLabels(boxes: scoreBoxes, results: displayResults, pageWidth: width)
+        let resolvedRegions = showsAnswerAreas || showsComments
+            ? AnswerRegionRefiner.resolve(
+                detected: regions,
+                fallbacks: AnswerRegionFallback.regions(for: displayResults.filter {
+                    $0.pageIndex == page.pageIndex
+                }),
+                ocrBlocks: pageBlocks
+            )
+            : [:]
+        let labels = showsComments ? MarkLabelLayout.feedbackPlacements(
+            results: displayResults.filter { $0.pageIndex == page.pageIndex || resolvedRegions[$0.questionRef] != nil },
+            regions: resolvedRegions, detected: regions,
+            scoreBoxes: scoreBoxes, ocrBlocks: pageBlocks, ink: inkMap, pageAspect: pageAspect,
+            band: CGFloat(band.top)...CGFloat(band.bottom)
+        ) : [:]
+        let marks = showsAnswerAreas ? AnswerRegionOverlay.marks(
+            results: displayResults, regions: resolvedRegions,
+            marginLeft: scoreBoxes.map { $0.rect.minX }.min() ?? 0.94
+        ) : []
 
         return ZStack(alignment: .topLeading) {
             CropImageView(page: page, band: band, width: width)
@@ -338,9 +327,6 @@ struct AnswerCropView: View {
             // the mark it earned — the feed's half of the review canvas. The
             // band's offset puts it on the same page coordinates the score
             // boxes use.
-            let marks = showsAnswerAreas
-                ? regionMarks(marginLeft: scoreBoxes.map { $0.rect.minX }.min() ?? 0.94)
-                : []
             if !marks.isEmpty {
                 AnswerRegionOverlay(
                     marks: marks,
@@ -355,7 +341,7 @@ struct AnswerCropView: View {
             // coordinates the score boxes use.
             if !labels.isEmpty {
                 MarkLabelOverlay(
-                    labels: showsComments ? labels : [:],
+                    labels: labels,
                     pageWidth: width,
                     pageHeight: pageHeight,
                     pageOffsetY: -CGFloat(band.top) * pageHeight,
@@ -435,86 +421,6 @@ struct AnswerCropView: View {
         .clipped()
     }
 
-    /// The AI's note for each visible box.
-    ///
-    /// Measured against the answer area the vision pass found, not against
-    /// the margin square: a note parked beside the box reads as part of the
-    /// margin, while a note beside the writing reads as a comment on it. A
-    /// question with no region keeps its box and its mark anchor, so the rule
-    /// degrades to exactly the old one.
-    /// The OCR lines that are the paper's print rather than the student's pen.
-    /// A line inside an answer region is writing; a note may never cover it.
-    private var printedBlocks: [OCRTextBlock] {
-        let answers = regions.values.map { $0.answerBox.cgRect }
-        return pageBlocks.filter { block in
-            let rect = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
-            let area = max(rect.width * rect.height, 0.0001)
-            return !answers.contains { answer in
-                let overlap = rect.intersection(answer)
-                guard !overlap.isNull, !overlap.isEmpty else { return false }
-                return (overlap.width * overlap.height) / area > 0.2
-            }
-        }
-    }
-
-    private func markLabels(
-        boxes: [ScoreBox],
-        results: [QuestionResult],
-        pageWidth: CGFloat
-    ) -> [String: MarkLabelLayout.Placement] {
-        guard !results.isEmpty else { return [:] }
-        var texts: [String: String] = [:]
-        for result in results {
-            let region = regions[result.questionRef]?.answerBox
-            guard MarkLabelLayout.wantsNote(maxMark: result.maxMark, region: region)
-            else { continue }
-            let raw = result.aiFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !raw.isEmpty else { continue }
-            let verdict = AnswerRegionVerdict.of(result)
-            let value = verdict == .undecided ? result.aiMark : result.finalMark
-            let lost = result.maxMark > 0 && value < result.maxMark - 0.001
-            if texts[result.questionRef] == nil {
-                texts[result.questionRef] = MarkLabelLayout.noteHeadline(raw, lost: lost)
-            }
-        }
-        let noteBoxes: [ScoreBox] = results.compactMap { result in
-            if let region = regions[result.questionRef] {
-                return ScoreBox(questionRef: result.questionRef, rect: region.answerBox.cgRect)
-            }
-            return boxes.first { $0.questionRef == result.questionRef }
-        }
-        guard !texts.isEmpty, !noteBoxes.isEmpty else { return [:] }
-        // Where the answer ends: the ink search measures every candidate
-        // against this point, so the note lands beside the writing rather
-        // than beside the margin.
-        // The comment sits just past the answer's right edge; the score box
-        // in the crop's left margin already carries the ref and the number.
-        let anchors = Dictionary(results.map { result in
-            if let region = regions[result.questionRef] {
-                return (
-                    result.questionRef,
-                    CGPoint(
-                        x: region.answerBox.maxX + 0.004,
-                        y: region.answerBox.midY
-                    )
-                )
-            }
-            return (result.questionRef, CGPoint(x: result.anchorX, y: result.anchorY))
-        }, uniquingKeysWith: { first, _ in first })
-        return MarkLabelLayout.placements(
-            pageAspect: pageAspect,
-            boxes: noteBoxes,
-            texts: texts,
-            ocrBlocks: pageBlocks,
-            printedBlocks: printedBlocks,
-            pageMargins: MarkLabelLayout.pageMargins(for: pageBlocks),
-            ink: inkMap,
-            answerAnchors: anchors,
-            band: CGFloat(band.top)...CGFloat(band.bottom),
-            obstacles: boxes.map(\.rect)
-        )
-    }
-
     /// The ink Scribble consumed stays on the page.
     private func commitScribbleInk(_ lines: [[CGPoint]], box: ScoreBox) {
         // Snapshot on the main actor, append off it: decoding and re-encoding
@@ -580,17 +486,7 @@ struct AnswerCropView: View {
                 onMarkGesture: { verdict, normalized, _ in
                     onMarkGesture(verdict, normalized)
                 },
-                onWrittenMark: { value, normalized, _ in
-                    // Ink written outside Scribble: the box holding it names
-                    // the question, falling back to the nearest box.
-                    let ref = scoreBoxes.first { $0.rect.contains(normalized) }?.questionRef
-                        ?? scoreBoxes.min {
-                            hypot($0.rect.midX - normalized.x, $0.rect.midY - normalized.y)
-                                < hypot($1.rect.midX - normalized.x, $1.rect.midY - normalized.y)
-                        }?.questionRef
-                    guard let ref else { return }
-                    onWrittenMark(ref, value)
-                },
+                onWrittenMark: onWrittenMark,
                 onTickInkChanged: onTickInkChanged,
                 scoreBoxes: scoreBoxes,
                 fingerDrawing: false,
@@ -599,6 +495,7 @@ struct AnswerCropView: View {
                 visibleBand: band.top...band.bottom,
                 onFingerTap: onFingerTap
             )
+            .id(page.id)
             .frame(width: width, height: cropHeight)
         }
     }
@@ -642,23 +539,40 @@ struct AnswerCropView: View {
     }
 }
 
-/// The band's pixels: the soft stored-JPEG cut first, the rendered crop when
-/// it arrives. Cards therefore never show an empty hole while a class loads.
+/// The band's pixels: a stored-JPEG preview first, then the rendered crop.
 private struct CropImageView: View {
     let page: SubmissionPage
     let band: CropBand
     let width: CGFloat
 
-    @State private var image: UIImage?
+    @Environment(\.displayScale) private var displayScale
+    @State private var loaded: LoadedImage?
 
-    private var key: String {
-        "\(page.id.uuidString)-\(Int(band.top * 1000))-\(Int(band.bottom * 1000))-\(Int(width))"
+    private struct Request: Equatable {
+        let source: CropImageCache.Source
+        let band: CropBand
+        let pixelWidth: Int
+
+        func matchesContent(of other: Request) -> Bool {
+            source == other.source && band.top == other.band.top && band.bottom == other.band.bottom
+        }
+    }
+
+    private struct LoadedImage {
+        let request: Request
+        let image: UIImage
+        let isPreview: Bool
     }
 
     var body: some View {
+        let request = Request(
+            source: CropImageCache.Source(page: page),
+            band: band,
+            pixelWidth: CropImageCache.pixelWidth(for: width, scale: displayScale)
+        )
         ZStack {
-            if let image {
-                Image(uiImage: image)
+            if let loaded, request.matchesContent(of: loaded.request) {
+                Image(uiImage: loaded.image)
                     .resizable()
                     .scaledToFill()
                     .transition(.opacity)
@@ -671,28 +585,30 @@ private struct CropImageView: View {
             }
         }
         .clipped()
-        .onAppear(perform: loadQuick)
-        .task(id: key) { await loadRendered() }
+        .task(id: request) { await load(request) }
     }
 
-    private func loadQuick() {
-        guard image == nil else { return }
-        image = CropImageCache.shared.quickImage(for: page, band: band)
-    }
-
-    private func loadRendered() async {
-        loadQuick()
-        // Pinching changes the card width continuously. Rasterising every
-        // intermediate width made the zoom stutter, so the crisp crop waits
-        // for the finger to settle; the quick JPEG covers the gap.
+    private func load(_ request: Request) async {
+        if let loaded, request.matchesContent(of: loaded.request) {
+            if !loaded.isPreview && loaded.request.pixelWidth >= request.pixelWidth { return }
+        } else if let preview = await CropImageCache.shared.preview(for: request.source, band: request.band) {
+            guard !Task.isCancelled else { return }
+            loaded = LoadedImage(request: request, image: preview, isPreview: true)
+        }
+        // Let resizing settle before rasterising a higher-resolution crop.
         try? await Task.sleep(for: .milliseconds(180))
         guard !Task.isCancelled else { return }
-        let rendered = await CropImageCache.shared.image(for: page, band: band, width: width)
-        guard !Task.isCancelled, let rendered,
-              rendered.size.width >= (image?.size.width ?? 0)
-        else { return }
+        let rendered = await CropImageCache.shared.image(
+            for: request.source, band: request.band, pixelWidth: request.pixelWidth
+        )
+        guard !Task.isCancelled, let rendered else { return }
+        if let loaded, request.matchesContent(of: loaded.request), loaded.image.size.width > rendered.size.width {
+            // The stored preview may already have more pixels than the card needs.
+            self.loaded = LoadedImage(request: request, image: loaded.image, isPreview: false)
+            return
+        }
         withAnimation(.easeOut(duration: 0.18)) {
-            image = rendered
+            loaded = LoadedImage(request: request, image: rendered, isPreview: false)
         }
     }
 }

@@ -67,24 +67,24 @@ final class MarkingProviderPolicyTests: XCTestCase {
 
     func testEachFailureSaysSomethingUseful() {
         XCTAssertTrue(
-            MarkingFailure.describe(OpenAICompatibleProvider.ProviderError.http(status: 402, detail: ""))
+            MarkingFailure.describe(ProviderError.http(status: 402, detail: ""))
                 .localizedCaseInsensitiveContains("credit"),
             "Out of balance is a billing problem, not a settings one"
         )
         XCTAssertTrue(
-            MarkingFailure.describe(OpenAICompatibleProvider.ProviderError.http(status: 429, detail: ""))
+            MarkingFailure.describe(ProviderError.http(status: 429, detail: ""))
                 .localizedCaseInsensitiveContains("busy")
         )
         XCTAssertTrue(
-            MarkingFailure.describe(OpenAICompatibleProvider.ProviderError.http(status: 401, detail: ""))
+            MarkingFailure.describe(ProviderError.http(status: 401, detail: ""))
                 .localizedCaseInsensitiveContains("key")
         )
         XCTAssertTrue(
-            MarkingFailure.describe(OpenAICompatibleProvider.ProviderError.imageRejected)
+            MarkingFailure.describe(ProviderError.imageRejected)
                 .localizedCaseInsensitiveContains("image")
         )
         XCTAssertFalse(
-            MarkingFailure.describe(OpenAICompatibleProvider.ProviderError.http(status: 402, detail: ""))
+            MarkingFailure.describe(ProviderError.http(status: 402, detail: ""))
                 .localizedCaseInsensitiveContains("Settings"),
             "The settings are fine when the account is out of credit"
         )
@@ -185,41 +185,38 @@ final class MarkingProviderPolicyTests: XCTestCase {
     /// The credential has to survive a relaunch and never be readable back as
     /// plain text in the UI.
     func testAPIKeyRoundTripsThroughTheKeychain() throws {
-        let originalProvider = AIProviderSettings.activeProvider
-        let original = AIKeyStore.key(for: .deepseek)
+        let connection = AIProviderSettings.connection
+        AIProviderSettings.connection = .gemini
+        defer { AIProviderSettings.connection = connection }
+        let original = AIKeyStore.key
+        let consent = AIConsent.isGranted
         defer {
-            AIProviderSettings.activeProvider = originalProvider
-            if let original { try? AIKeyStore.save(original, for: .deepseek) } else { AIKeyStore.clear(for: .deepseek) }
+            if let original { try? AIKeyStore.save(original) } else { AIKeyStore.clear() }
+            if consent { AIConsent.grant() } else { AIConsent.revoke() }
         }
-        AIProviderSettings.activeProvider = .deepseek
 
-        AIKeyStore.clear(for: .deepseek)
+        AIKeyStore.clear()
         XCTAssertNil(AIKeyStore.key)
-        XCTAssertFalse(AIKeyStore.hasKey)
         XCTAssertFalse(AIProviderConfig.current().isConfigured)
 
-        try AIKeyStore.save("  sk-test-0123456789abcdef  ", for: .deepseek)
-
-        XCTAssertEqual(AIKeyStore.key, "sk-test-0123456789abcdef", "Pasted whitespace is not part of the key")
-        XCTAssertTrue(AIKeyStore.hasKey)
+        let key = "AIza" + String(repeating: "x", count: 24) + "abcd"
+        try AIKeyStore.save("  \(key)  ")
+        XCTAssertEqual(AIKeyStore.key, key)
         XCTAssertTrue(AIProviderConfig.current().isConfigured)
-        XCTAssertEqual(AIKeyStore.maskedKey, "sk-…cdef")
-        XCTAssertFalse(AIKeyStore.maskedKey?.contains("0123456789ab") == true, "Only the last four characters are shown")
+        XCTAssertEqual(AIKeyStore.maskedKey, "AIza…abcd")
 
-        AIKeyStore.clear(for: .deepseek)
+        let replacement = "AIza" + String(repeating: "y", count: 30)
+        try AIKeyStore.save(replacement)
+        XCTAssertEqual(AIKeyStore.key, replacement)
+        AIConsent.grant()
+        AIKeyStore.clear()
         XCTAssertNil(AIKeyStore.key)
+        XCTAssertFalse(AIConsent.isGranted)
     }
 
-    /// A paste with the wrong shape is rejected at the point of entry instead
-    /// of becoming a 401 in the middle of marking a class.
-    func testAPIKeyRejectsValuesThatAreNotDeepSeekKeys() {
-        let originalProvider = AIProviderSettings.activeProvider
-        defer { AIProviderSettings.activeProvider = originalProvider }
-        AIProviderSettings.activeProvider = .deepseek
-
+    func testAPIKeyRejectsAnEmptyOrShortValue() {
         XCTAssertThrowsError(try AIKeyStore.save(""))
         XCTAssertThrowsError(try AIKeyStore.save("   "))
-        XCTAssertThrowsError(try AIKeyStore.save("sk-short"))
-        XCTAssertThrowsError(try AIKeyStore.save("ghp_notadeepseekkey_at_all"))
+        XCTAssertThrowsError(try AIKeyStore.save("sk-short", for: .gemini))
     }
 }

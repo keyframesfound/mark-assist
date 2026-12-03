@@ -1,3 +1,4 @@
+import PencilKit
 import UIKit
 import XCTest
 @testable import MarkingAssistant
@@ -7,6 +8,28 @@ import XCTest
 /// and nothing at all while panning or bookmarking.
 @MainActor
 final class CanvasToolControllerTests: XCTestCase {
+    func testDismantlingCanvasPersistsPendingDrawing() async {
+        let saved = expectation(description: "Outgoing canvas drawing saved")
+        let view = CanvasWindowView()
+        var coordinator: CanvasPageView.Coordinator? = .init(
+            onDrawingChanged: { data in
+                XCTAssertNotNil(try? PKDrawing(data: data))
+                saved.fulfill()
+            },
+            onMarkGesture: { _, _, _ in },
+            onWrittenMark: { _, _ in },
+            scoreBoxes: []
+        )
+
+        if let outgoing = coordinator {
+            outgoing.canvasViewDrawingDidChange(view.canvas)
+            CanvasPageView.dismantleUIView(view, coordinator: outgoing)
+        }
+        coordinator = nil
+
+        await fulfillment(of: [saved], timeout: 2)
+    }
+
     func testDoubleTapSwapsInTheEraserAndRestoresTheArmedInkTool() {
         let controller = CanvasToolController()
         controller.apply(.bluePen)

@@ -141,21 +141,33 @@ final class PDFProcessingService {
         return UIImage(contentsOfFile: url.path)
     }
 
+    func cachedPageImage(relativePath: String) -> UIImage? {
+        imageCache.object(forKey: relativePath as NSString)
+    }
+
     /// Decodes a stored page off the main thread, so the canvas never stalls on
     /// a JPEG decode the first time a page comes into view.
     ///
     /// A cache hit returns immediately. A miss decodes straight to a thumbnail
     /// at most `maxPixelSize` on the long edge through ImageIO, which avoids
     /// materialising the full-size bitmap on the way there.
-    nonisolated func pageImage(relativePath: String, maxPixelSize: CGFloat) async -> UIImage? {
+    nonisolated func pageImage(
+        relativePath: String,
+        maxPixelSize: CGFloat,
+        priority: TaskPriority = .userInitiated
+    ) async -> UIImage? {
+        if maxPixelSize < Self.storedLongEdge {
+            return await thumbnail(relativePath: relativePath, maxPixelSize: maxPixelSize)
+        }
         let key = relativePath as NSString
         if let cached = imageCache.object(forKey: key) { return cached }
         let url = FileStorageManager.shared.resolve(relativePath)
-        return await Task.detached(priority: .userInitiated) {
+        return await Task.detached(priority: priority) {
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
                 kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
             ]
             guard
                 let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -205,6 +217,7 @@ final class PDFProcessingService {
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: bucket,
                 kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
             ]
             guard
                 let source = CGImageSourceCreateWithURL(url as CFURL, nil),

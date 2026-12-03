@@ -23,7 +23,10 @@ enum SubmissionProgress {
     }
 
     static func isComplete(_ submission: Submission) -> Bool {
-        let refs = expectedRefs(for: submission)
+        isComplete(submission, refs: expectedRefs(for: submission))
+    }
+
+    private static func isComplete(_ submission: Submission, refs: [String]) -> Bool {
         guard !refs.isEmpty else { return false }
         let decided = Set(
             submission.results
@@ -42,14 +45,20 @@ enum SubmissionProgress {
     /// touching work that is queued, still marking, failed, or exported.
     @discardableResult
     static func reconcile(_ submission: Submission) -> Bool {
+        reconcile(submission, rubricRefs: nil)
+    }
+
+    private static func reconcile(_ submission: Submission, rubricRefs: [String]?) -> Bool {
         let status = submission.status
         guard status == .needsReview || status == .reviewed else { return false }
 
-        if isComplete(submission) {
-            submission.totalFinalMark = totalFinalMark(for: submission)
-            guard status != .reviewed else { return false }
-            submission.status = .reviewed
-            return true
+        let refs = rubricRefs ?? expectedRefs(for: submission)
+        if isComplete(submission, refs: refs) {
+            let total = totalFinalMark(for: submission)
+            let totalChanged = submission.totalFinalMark != total
+            if totalChanged { submission.totalFinalMark = total }
+            if status != .reviewed { submission.status = .reviewed }
+            return totalChanged || status != .reviewed
         }
 
         guard status == .reviewed else { return false }
@@ -64,13 +73,16 @@ enum SubmissionProgress {
     /// suggestion to check, anchored where the rubric prints it.
     @discardableResult
     static func backfillMissingResults(in submission: Submission) -> Int {
+        let specs = submission.assignment?.questionSpecs.sorted { $0.sortOrder < $1.sortOrder } ?? []
+        return backfillMissingResults(in: submission, specs: specs)
+    }
+
+    private static func backfillMissingResults(in submission: Submission, specs: [QuestionSpec]) -> Int {
         let status = submission.status
         // Only papers that have actually been through marking. A queued paper
         // gets its rows from the queue; filling them here would make it look
         // marked before the model has seen it.
         guard status == .needsReview || status == .reviewed else { return 0 }
-        guard let assignment = submission.assignment else { return 0 }
-        let specs = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
         // A paper with no rows at all has no anchor to place the missing ones
         // against; padding it with rubric guesses would put marks on the wrong
         // answers. It belongs back in the marking queue, not in a repair pass.
@@ -96,6 +108,21 @@ enum SubmissionProgress {
             added += 1
         }
         return added
+    }
+
+    /// Repairs legacy results and statuses before the assignment is reviewed.
+    static func prepareForReview(_ assignment: Assignment) -> Bool {
+        let specs = assignment.questionSpecs.sorted { $0.sortOrder < $1.sortOrder }
+        let refs = specs.map(\.questionRef)
+        var changed = false
+        for submission in assignment.submissions
+        where submission.status == .needsReview || submission.status == .reviewed {
+            let added = backfillMissingResults(in: submission, specs: specs)
+            // Without a rubric the paper's existing rows define completion.
+            let repaired = reconcile(submission, rubricRefs: refs.isEmpty ? submission.results.map(\.questionRef) : refs)
+            if added > 0 || repaired { changed = true }
+        }
+        return changed
     }
 
     /// Repairs every paper that has already been through marking. Papers the

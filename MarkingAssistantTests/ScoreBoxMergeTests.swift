@@ -109,14 +109,14 @@ final class ScoreBoxMergeTests: XCTestCase {
         }
     }
 
-    func testAQuestionWorthMoreThanOneMarkEndsTheRun() {
+    func testAWrittenQuestionWorthMoreThanOneMarkEndsTheRun() {
         let results = [
             result("1", y: 0.20), result("2", y: 0.21),
             result("3", max: 3, ai: 2, y: 0.22), result("4", y: 0.23),
         ]
         let boxes = (0..<4).map { box("\($0 + 1)", y: 0.20 + Double($0) * 0.02) }
 
-        let groups = ScoreBoxMerge.groups(results: results, boxes: boxes, minimumRun: 2, multipleChoiceRefs: allMCQ(results))
+        let groups = ScoreBoxMerge.groups(results: results, boxes: boxes, minimumRun: 2, multipleChoiceRefs: ["1", "2", "4"])
         XCTAssertFalse(groups.contains { $0.refs.contains("3") })
     }
     func testACrowdedRunOfWrittenAnswersIsNotMerged() {

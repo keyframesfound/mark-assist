@@ -20,6 +20,11 @@ struct AssignmentEditorSheet: View {
     @State private var title = ""
     @State private var maxTotal: Double = 35
     @State private var selectedProfileID: UUID?
+    /// The language the paper is printed and answered in. Also the only place
+    /// an existing assignment can be corrected: the wizard sets it at creation,
+    /// this sheet can change it afterwards.
+    @State private var paperLanguage: PaperLanguage = .english
+    @State private var feedbackLanguageOverride: FeedbackLanguage?
     @FocusState private var titleFocused: Bool
     @FocusState private var maxTotalFocused: Bool
 
@@ -55,6 +60,26 @@ struct AssignmentEditorSheet: View {
                     Text("Scoring")
                 } footer: {
                     Text("Type the paper's total — half marks are fine.")
+                }
+
+                Section {
+                    Picker("Paper Language", selection: $paperLanguage) {
+                        ForEach(PaperLanguage.allCases) { language in
+                            Text(language.title).tag(language)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker("Feedback Language", selection: $feedbackLanguageOverride) {
+                        Text("Use marking profile").tag(FeedbackLanguage?.none)
+                        ForEach(FeedbackLanguage.allCases) { language in
+                            Text(language.title).tag(FeedbackLanguage?.some(language))
+                        }
+                    }
+                } header: {
+                    Text("Paper")
+                } footer: {
+                    Text("The language the paper is printed in. Feedback follows the marking profile unless you choose a language here.")
                 }
 
                 Section {
@@ -103,6 +128,8 @@ struct AssignmentEditorSheet: View {
             title = assignment.title
             maxTotal = assignment.maxTotal
             selectedProfileID = assignment.profile?.id
+            paperLanguage = assignment.paperLanguage
+            feedbackLanguageOverride = assignment.feedbackLanguageOverride
         }
     }
 
@@ -121,14 +148,17 @@ struct AssignmentEditorSheet: View {
 
         switch mode {
         case .create(let folder):
-            let assignment = Assignment(title: trimmed, maxTotal: total)
+            let assignment = Assignment(title: trimmed, maxTotal: total, paperLanguage: paperLanguage)
             assignment.profile = profile
+            assignment.feedbackLanguageOverride = feedbackLanguageOverride
             folder.assignments.append(assignment)
             MAHaptic.fire(.light)
         case .edit(let assignment):
             assignment.title = trimmed
             assignment.maxTotal = total
             assignment.profile = profile
+            assignment.paperLanguage = paperLanguage
+            assignment.feedbackLanguageOverride = feedbackLanguageOverride
         }
         dismiss()
     }

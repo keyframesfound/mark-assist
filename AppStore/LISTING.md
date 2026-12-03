@@ -111,7 +111,7 @@ Teachers and tutors marking handwritten work on iPad with a Pencil, in a school 
 
 ABOUT THE AI
 
-Marking uses a vision service the teacher configures - DeepSeek, Google Gemini, or a custom OpenAI-compatible endpoint - with the teacher's own API key, stored in the iOS Keychain. Provider and model are chosen in Settings, and each provider keeps its own key. Nothing is embedded in the app. The first run asks for consent and states exactly what is sent: page images, recognised text, the student's name and your marking criteria. Consent can be revoked in Settings at any time.
+Marking uses Gemini through the selected connection. Teachers supply the API key for their connection and choose a Gemini model in Settings. The iOS Keychain stores the key. Teachers review where papers go before enabling AI marking and can withdraw consent in Settings.
 
 YOUR DATA
 

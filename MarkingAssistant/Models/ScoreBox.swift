@@ -480,7 +480,10 @@ enum PaperTotal {
     /// takes the awarded total alone; the corner has no printed maximum, so
     /// it carries the whole fraction.
     static func text(total: Double, maxTotal: Double, field: CGRect?) -> String {
-        field == nil
+        // A paper whose scheme never arrived has no known maximum. Printing
+        // "12 / 0" would look like a mark out of nothing.
+        guard maxTotal > 0 else { return Format.mark(total) }
+        return field == nil
             ? "\(Format.mark(total)) / \(Format.mark(maxTotal))"
             : Format.mark(total)
     }
@@ -488,8 +491,19 @@ enum PaperTotal {
     /// The rect the total text is drawn in, in page points. The field centres
     /// the number inside the blank it was printed for; the fallback pins it to
     /// the top-right corner with the same margin as the old summary box.
-    static func rect(field: CGRect?, pageSize: CGSize, textSize: CGSize) -> CGRect {
-        guard let field else {
+    ///
+    /// `placed` is the teacher's own placement from Edit Boxes, page-
+    /// normalized. It wins over both defaults, so the number lands where it was
+    /// dragged on screen and in the exported PDF.
+    static func rect(
+        field: CGRect?,
+        pageSize: CGSize,
+        textSize: CGSize,
+        placed: CGRect? = nil
+    ) -> CGRect {
+        // The teacher's placement wins; it is a page-normalized rect like the
+        // printed field, and the rest of this function centres the text in it.
+        guard let field = placed ?? field else {
             return CGRect(
                 x: max(pageSize.width - textSize.width - 24, 8),
                 y: 24,

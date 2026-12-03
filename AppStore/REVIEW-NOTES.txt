@@ -27,7 +27,7 @@ made and no data leaves the device.
 ABOUT THE AI SERVICE
 
 Marking sends page images, the recognised text, the student's name, and the
-marking criteria to DeepSeek's API. The teacher supplies and stores their own
+marking criteria to the selected endpoint for Gemini processing. The teacher supplies and stores their own
 API key (iOS Keychain); nothing is embedded in the app. The first marking run
 shows a disclosure and requires agreement, which can be revoked in
 Settings → AI Provider. Papers, marks and exports otherwise stay on the device

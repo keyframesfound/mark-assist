@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// The margin box for a merged run of one-mark answers: the range at the
-/// top-left, the total at the bottom. Same dashed language as a single box, so
-/// it reads as the same kind of object, just standing for more.
+/// Shows the questions in a group and their combined score.
 struct MergedScoreBoxGuide: View {
     let group: ScoreBoxGroup
     /// Where the column actually placed this run. The guide is drawn there, not
@@ -40,7 +38,7 @@ struct MergedScoreBoxGuide: View {
             // The same reading as any other box: the questions it covers at
             // the top-left, the total filling the box.
             .overlay(alignment: .topLeading) {
-                Text(group.id)
+                Text(group.label)
                     .font(.system(size: labelFontSize, weight: .bold).monospacedDigit())
                     .foregroundStyle(ink)
                     .lineLimit(1)
@@ -60,6 +58,9 @@ struct MergedScoreBoxGuide: View {
             .position(x: frame.midX, y: frame.midY)
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(group.id): \(Format.mark(group.awarded)) of \(Format.mark(group.total))")
+            .accessibilityLabel(
+                "Questions \(group.refs.map(QuestionRef.display).joined(separator: ", ")), "
+                + "\(Format.mark(group.awarded)) of \(Format.mark(group.total))"
+            )
     }
 }

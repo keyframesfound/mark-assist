@@ -21,7 +21,7 @@ In the sample, marking uses a bundled offline provider. No network request is ma
 Should you require a live Google sign-in, we can provide a test account in the school's Workspace. Please ask and we will issue one for the duration of the review.
 
 4. External Services and Tools:
-Google Sign-In (with the Drive API) authenticates the teacher and lists, downloads and uploads files in the teacher's own Drive. Marking uses a vision API that the teacher configures — DeepSeek by default — called with the teacher's own API key, which is stored in the iOS Keychain. No key is embedded in the app. The first marking run shows a disclosure and requires consent, which can be revoked in Settings; that consent screen is shown when marking a live class, not in the sample.
+Google Sign-In (with the Drive API) authenticates the teacher and lists, downloads and uploads files in the teacher's own Drive. Marking uses Gemini through the endpoint the teacher chooses, with the teacher's own API key, which is stored in the iOS Keychain. No key is embedded in the app. The first marking run shows a disclosure and requires consent, which can be revoked in Settings; that consent screen is shown when marking a live class, not in the sample.
 
 5. Regional Differences:
 There are no regional differences. The app is offered in Hong Kong only, and the content is the teacher's own papers and marking schemes rather than a catalogue.

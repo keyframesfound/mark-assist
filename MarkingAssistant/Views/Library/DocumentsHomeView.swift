@@ -689,19 +689,8 @@ extension Assignment {
     }
 }
 
-/// Resolves the first-page image for cards: blank paper first, then any
-/// student page. Synchronous — `PDFProcessingService` caches page images.
+/// Resolves the first-page image for cards: blank paper first, then any student page.
 enum AssignmentThumbnails {
-    @MainActor
-    static func firstPage(for assignment: Assignment) -> UIImage? {
-        for relative in firstPageCandidates(for: assignment) {
-            if let image = PDFProcessingService.shared.loadPageImage(relativePath: relative) {
-                return image
-            }
-        }
-        return nil
-    }
-
     /// The paths a card should try, snapshotted on the main actor.
     ///
     /// The decode task must not capture `Assignment`: a SwiftData model whose
@@ -750,11 +739,12 @@ enum AssignmentThumbnails {
 /// The card used to decode the full page JPEG on the main thread while the
 /// shelf laid out. This asks for a thumbnail instead and shows the same ruled
 /// placeholder a paper with no rendered page always showed.
-private struct AssignmentPageGlyph: View {
+struct AssignmentPageGlyph: View {
     let assignment: Assignment
     /// Width of the front sheet in points; the height follows at 3:4.
     let width: CGFloat
 
+    @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
     var body: some View {
@@ -766,11 +756,13 @@ private struct AssignmentPageGlyph: View {
         let paths = AssignmentThumbnails.firstPagePaths(for: assignment)
         PaperGlyphView(image: image, width: width)
             .task(id: paths) {
-                image = await AssignmentThumbnails.firstPage(
+                let thumbnail = await AssignmentThumbnails.firstPage(
                     paths: paths,
                     // The sheet is 3:4, so its long edge is the height.
-                    maxPixelSize: width * 4 / 3 * UIScreen.main.scale
+                    maxPixelSize: width * 4 / 3 * displayScale
                 )
+                guard !Task.isCancelled else { return }
+                image = thumbnail
             }
     }
 }

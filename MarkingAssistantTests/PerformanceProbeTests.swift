@@ -14,6 +14,25 @@ final class PerformanceProbeTests: XCTestCase {
 
     // MARK: Harness
 
+    @MainActor
+    func testThumbnailRequestDoesNotReplaceFullPageInCache() async throws {
+        let relativePath = "page-cache-\(UUID().uuidString).jpg"
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 640), format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 640))
+        }
+        let service = PDFProcessingService.shared
+        try service.saveJPEG(image, toRelative: relativePath)
+        defer { try? FileManager.default.removeItem(at: FileStorageManager.shared.resolve(relativePath)) }
+
+        let thumbnail = await service.pageImage(relativePath: relativePath, maxPixelSize: 200)
+        let fullPage = await service.pageImage(relativePath: relativePath, maxPixelSize: PDFProcessingService.storedLongEdge)
+        XCTAssertEqual(thumbnail?.cgImage?.height, 200)
+        XCTAssertEqual(fullPage?.cgImage?.height, 640)
+    }
+
     private func probe(_ label: String, iterations: Int = 200, _ body: () -> Void) {
         for _ in 0..<5 { body() }
         let start = CFAbsoluteTimeGetCurrent()

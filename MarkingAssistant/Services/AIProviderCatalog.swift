@@ -1,226 +1,150 @@
 import Foundation
 
-/// The AI services a teacher can mark with.
-///
-/// DeepSeek is the default so an install that already has a DeepSeek key keeps
-/// marking without visiting Settings. The other two are opt-in.
-enum AIProviderID: String, CaseIterable, Identifiable {
-    case deepseek
-    case gemini
-    case custom
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .deepseek: "DeepSeek"
-        case .gemini: "Google Gemini"
-        case .custom: "Custom endpoint"
-        }
-    }
-}
-
-/// One provider's curated choices and key rules.
-struct AIProviderDescriptor {
-    let id: AIProviderID
-    let models: [String]
-    let defaultModel: String
-    let defaultBaseURL: String
-    let keyPlaceholder: String
-    /// Shown at the front of a masked key. Empty when the service has no
-    /// recognisable prefix (a custom endpoint).
-    let keyPrefix: String
-    let minimumKeyLength: Int
-    let signupURL: URL?
-    let signupLabel: String?
-    /// The host named in consent copy, when it is fixed by the provider.
-    let fixedHost: String?
-}
-
-enum AIProviderCatalog {
-    static func descriptor(for provider: AIProviderID) -> AIProviderDescriptor {
-        switch provider {
-        case .deepseek:
-            AIProviderDescriptor(
-                id: provider,
-                models: ["deepseek-chat", "deepseek-flash", "deepseek-reasoner"],
-                // deepseek-flash is a reasoning model: on a real F.2 paper it
-                // spent 7,200 reasoning tokens before printing a single page's
-                // answer boxes, and overran an 8K budget with an EMPTY reply.
-                // Chat answers the same prompt in ~400 tokens, so it is the
-                // default for marking; flash stays available to opt into.
-                defaultModel: "deepseek-chat",
-                defaultBaseURL: "https://api.deepseek.com",
-                keyPlaceholder: "sk-…",
-                keyPrefix: "sk-",
-                minimumKeyLength: 20,
-                signupURL: URL(string: "https://platform.deepseek.com/api_keys"),
-                signupLabel: "platform.deepseek.com",
-                fixedHost: "api.deepseek.com"
-            )
-        case .gemini:
-            AIProviderDescriptor(
-                id: provider,
-                models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
-                defaultModel: "gemini-2.5-flash",
-                defaultBaseURL: "https://generativelanguage.googleapis.com/v1beta",
-                keyPlaceholder: "AIza…",
-                // Gemini keys normally start "AIza", but the length is the
-                // only hard rule — prefix checks reject valid keys Google
-                // has reissued under a different shape.
-                keyPrefix: "AIza",
-                minimumKeyLength: 30,
-                signupURL: URL(string: "https://aistudio.google.com/app/apikey"),
-                signupLabel: "aistudio.google.com",
-                fixedHost: "generativelanguage.googleapis.com"
-            )
-        case .custom:
-            AIProviderDescriptor(
-                id: provider,
-                models: [],
-                defaultModel: "",
-                defaultBaseURL: "",
-                keyPlaceholder: "Your endpoint's API key",
-                keyPrefix: "",
-                minimumKeyLength: 1,
-                signupURL: nil,
-                signupLabel: nil,
-                fixedHost: nil
-            )
-        }
-    }
-
-    static func models(for provider: AIProviderID) -> [String] {
-        descriptor(for: provider).models
-    }
-
-    static func defaultModel(for provider: AIProviderID) -> String {
-        descriptor(for: provider).defaultModel
-    }
-
-    static func defaultBaseURL(for provider: AIProviderID) -> String {
-        descriptor(for: provider).defaultBaseURL
-    }
-
-    /// The service name used in copy where a bare "the AI provider" would be
-    /// vaguer than the teacher needs.
-    static func displayName(for provider: AIProviderID) -> String {
-        provider.displayName
-    }
-
-    /// Where the teacher creates a key, if the service publishes one.
-    static func signupURL(for provider: AIProviderID) -> URL? {
-        descriptor(for: provider).signupURL
-    }
-
-    /// The host name consent copy discloses. Custom endpoints derive it from
-    /// whatever the teacher entered, so the sheet never claims a host the
-    /// request will not reach.
-    static func apiHost(for provider: AIProviderID) -> String {
-        if let fixed = descriptor(for: provider).fixedHost {
-            return fixed
-        }
-        let base = AIProviderSettings.baseURL(for: provider)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let host = URL(string: base)?.host, !host.isEmpty {
-            return host
-        }
-        return "your configured endpoint"
-    }
-
-    /// Rejects the wrong shape at paste time instead of turning it into a 401
-    /// in the middle of marking a class.
-    static func validateKey(_ raw: String, for provider: AIProviderID) throws {
-        let descriptor = descriptor(for: provider)
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw AIKeyStore.StoreError.empty(provider)
-        }
-        guard trimmed.count >= descriptor.minimumKeyLength else {
-            throw AIKeyStore.StoreError.malformed(provider)
-        }
-        if !descriptor.keyPrefix.isEmpty, !trimmed.hasPrefix(descriptor.keyPrefix) {
-            throw AIKeyStore.StoreError.malformed(provider)
-        }
-    }
-}
-
-/// The teacher's provider choice, per-provider model and base URL.
-///
-/// UserDefaults, not Keychain: none of this is a credential. The key stays in
-/// the Keychain, one account per provider, so switching providers can never
-/// overwrite the key the teacher already saved for another service.
 enum AIProviderSettings {
-    private static let activeKey = "aiProvider.active"
-    private static let modelKeyPrefix = "aiProvider.model."
-    private static let baseURLKeyPrefix = "aiProvider.baseURL."
+    static let googleBaseURL = URL(string: "https://generativelanguage.googleapis.com/v1beta")!
+    static let sayoBaseURL = "https://sayo-ai-gateway.vercel.app/v1"
+    static let googleSignupURL = URL(string: "https://aistudio.google.com/app/apikey")!
+    static let sayoSetupURL = URL(string: "https://sayo-ai-gateway.vercel.app/")!
 
-    static var activeProvider: AIProviderID {
+    enum Connection: String, CaseIterable {
+        case custom
+        case gemini
+
+        var label: String {
+            return switch self {
+            case .custom: "Custom endpoint"
+            case .gemini: "Google Gemini directly"
+            }
+        }
+    }
+
+    enum Model: String, CaseIterable {
+        case quality = "gemini-3.8-flash"
+        case economy = "gemini-3.5-flash-lite"
+
+        func label(for connection: Connection, destination: URL?) -> String {
+            if connection == .custom, !AIProviderSettings.isSayo(destination) {
+                return self == .quality ? "Quality" : "Lower cost"
+            }
+            return switch self {
+            case .quality: "Gemini 3.8 Flash"
+            case .economy where connection == .custom && AIProviderSettings.isSayo(destination):
+                "Gemini 2.5 Flash (lower cost)"
+            case .economy: "Gemini 3.5 Flash-Lite (lower cost)"
+            }
+        }
+    }
+
+    private static let activeKey = "aiProvider.active"
+    private static let customBaseKey = "aiProvider.baseURL.custom"
+    private static let legacyCustomModelKey = "aiProvider.model.custom"
+    private static let legacyModelDestinationKey = "aiProvider.legacyCustomModelDestination"
+
+    static var connection: Connection {
         get {
-            guard let raw = UserDefaults.standard.string(forKey: activeKey),
-                  let provider = AIProviderID(rawValue: raw)
-            else { return .deepseek }
-            return provider
+            UserDefaults.standard.string(forKey: activeKey).flatMap(Connection.init(rawValue:)) ?? .custom
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: activeKey) }
     }
 
-    static func model(for provider: AIProviderID) -> String {
-        let stored = UserDefaults.standard.string(forKey: modelKeyPrefix + provider.rawValue)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return stored.isEmpty ? AIProviderCatalog.defaultModel(for: provider) : stored
-    }
-
-    static func setModel(_ value: String, for provider: AIProviderID) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = modelKeyPrefix + provider.rawValue
-        if trimmed.isEmpty || trimmed == AIProviderCatalog.defaultModel(for: provider) {
-            UserDefaults.standard.removeObject(forKey: key)
-        } else {
-            UserDefaults.standard.set(trimmed, forKey: key)
+    static var customBaseURL: String {
+        get { UserDefaults.standard.string(forKey: customBaseKey) ?? sayoBaseURL }
+        set {
+            _ = legacyCustomModelDestination
+            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: customBaseKey)
         }
     }
 
-    static func baseURL(for provider: AIProviderID) -> String {
-        let stored = UserDefaults.standard.string(forKey: baseURLKeyPrefix + provider.rawValue)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return stored.isEmpty ? AIProviderCatalog.defaultBaseURL(for: provider) : stored
+    private static var legacyCustomModelDestination: String? {
+        let defaults = UserDefaults.standard
+        if let stored = defaults.string(forKey: legacyModelDestinationKey) {
+            return stored.isEmpty ? nil : stored
+        }
+        let destination = defaults.string(forKey: customBaseKey).flatMap(chatEndpoint(for:))?.absoluteString
+        defaults.set(destination ?? "", forKey: legacyModelDestinationKey)
+        return destination
     }
 
-    static func setBaseURL(_ value: String, for provider: AIProviderID) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = baseURLKeyPrefix + provider.rawValue
-        if trimmed.isEmpty || trimmed == AIProviderCatalog.defaultBaseURL(for: provider) {
-            UserDefaults.standard.removeObject(forKey: key)
-        } else {
-            UserDefaults.standard.set(trimmed, forKey: key)
+    static func destination(for connection: Connection) -> URL? {
+        switch connection {
+        case .gemini: googleBaseURL
+        case .custom: chatEndpoint(for: customBaseURL)
         }
     }
 
-    static var resolvedModel: String { model(for: activeProvider) }
-    static var resolvedBaseURL: String { baseURL(for: activeProvider) }
-
-    /// True when the active provider has everything a request needs. The
-    /// queue checks this before dispatch so a half-configured custom endpoint
-    /// does not fail a whole class one paper at a time.
-    static var isReadyForMarking: Bool {
-        guard AIKeyStore.key(for: activeProvider) != nil else { return false }
-        guard !resolvedModel.isEmpty else { return false }
-        if activeProvider == .custom {
-            return !resolvedBaseURL.isEmpty
-        }
-        return true
-    }
-
-    /// Custom endpoints must be https: a plain-http request carries the
-    /// teacher's key and their students' pages in clear text.
-    static func isAcceptableBaseURL(_ value: String) -> Bool {
+    static func chatEndpoint(for value: String) -> URL? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              url.scheme?.lowercased() == "https",
-              url.host?.isEmpty == false,
-              !trimmed.contains("..")
-        else { return false }
-        return true
+        guard var components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil,
+              !components.path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." })
+        else { return nil }
+        components.scheme = "https"
+        components.host = host
+        if components.port == 443 { components.port = nil }
+        while components.path.hasSuffix("/") { components.path.removeLast() }
+        if components.path.isEmpty && host == sayoSetupURL.host { components.path = "/v1" }
+        if !components.path.hasSuffix("/chat/completions") { components.path += "/chat/completions" }
+        return components.url
     }
+
+    static func isSayo(_ destination: URL?) -> Bool {
+        destination?.host == sayoSetupURL.host
+    }
+
+    private static func modelKey(for connection: Connection) -> String {
+        connection == .gemini ? "aiProvider.model.gemini" : "aiProvider.preset.custom"
+    }
+
+    static func model(for connection: Connection) -> Model {
+        let defaults = UserDefaults.standard
+        switch defaults.string(forKey: modelKey(for: connection)) {
+        case Model.economy.rawValue, "gemini-2.5-flash-lite": return .economy
+        case Model.quality.rawValue: return .quality
+        default:
+            let legacy = defaults.string(forKey: legacyCustomModelKey) ?? ""
+            if connection == .custom, legacy.lowercased().contains("gemini"),
+               legacy.hasSuffix("2.5-flash") || legacy.hasSuffix("flash-lite") {
+                return .economy
+            }
+            return .quality
+        }
+    }
+
+    static func setModel(_ model: Model, for connection: Connection) {
+        UserDefaults.standard.set(model.rawValue, forKey: modelKey(for: connection))
+    }
+
+    static func modelID(for connection: Connection, model: Model, destination: URL?) -> String {
+        guard connection == .custom else { return model.rawValue }
+        if isSayo(destination) {
+            return model == .quality ? "google/gemini-3.8-flash" : "google/gemini-2.5-flash"
+        }
+        let defaults = UserDefaults.standard
+        if let override = defaults.string(forKey: customModelKey(for: model, destination: destination)) {
+            return override
+        }
+        if let legacy = defaults.string(forKey: legacyCustomModelKey),
+           destination?.absoluteString == legacyCustomModelDestination,
+           isGeminiModelID(legacy), model == self.model(for: .custom) {
+            return legacy
+        }
+        return model.rawValue
+    }
+
+    static func setCustomModelID(_ value: String, for model: Model, destination: URL?) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(trimmed, forKey: customModelKey(for: model, destination: destination))
+    }
+
+    private static func customModelKey(for model: Model, destination: URL?) -> String {
+        "aiProvider.model.custom.\(destination?.absoluteString ?? "").\(model.rawValue)"
+    }
+
+    static func isGeminiModelID(_ id: String) -> Bool {
+        id.range(of: #"^([a-z0-9_.-]+/)?gemini-[a-z0-9_.-]+$"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
 }

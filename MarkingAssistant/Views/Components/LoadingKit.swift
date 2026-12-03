@@ -251,7 +251,7 @@ struct LaunchPlate: View {
                 // where a launch mark stops reading as a sticker.
                 TickStrike(size: 220, color: MAColor.primary)
                 Text("Mark Assist")
-                    .font(.custom("Manrope-SemiBold", size: 17))
+                    .font(Font(UIFont.maCustom("Manrope-SemiBold", size: 17, fallbackWeight: .semibold)))
                     .tracking(6)
                     .textCase(.uppercase)
                     .foregroundStyle(MAColor.secondary)

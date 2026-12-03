@@ -21,11 +21,13 @@ protocol PageCommands: AnyObject {
 /// the zoomed content. Replaces the old SwiftUI `scaleEffect` zoom whose
 /// competing drag gestures left zoomed pages unable to scroll.
 struct PageZoomScroller: UIViewControllerRepresentable {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     let pages: [ReviewPage]
     /// Observed so the scroll view can react to the current tool. Scrolling
     /// itself stays finger-only; the Pencil is filtered out at the recogniser.
     @ObservedObject var controller: CanvasToolController
     var bookmarkEpoch: Int = 0
+    var initialPageIndex: Int?
     let onStateChange: (Submission) -> Void
     /// Fresh ink only — saved and re-exported on the paper's own slow clock.
     var onInkChanged: (Submission) -> Void = { _ in }
@@ -53,7 +55,7 @@ struct PageZoomScroller: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ vc: PageScrollContainerVC, context: Context) {
-        context.coordinator.hook(vc)
+        context.coordinator.parent = self
         vc.setContent(
             PageStackView(
                 pages: pages,
@@ -79,9 +81,6 @@ struct PageZoomScroller: UIViewControllerRepresentable {
         var parent: PageZoomScroller
         init(parent: PageZoomScroller) { self.parent = parent }
 
-        func hook(_ vc: PageScrollContainerVC) {
-            vc.coordinator = self
-        }
     }
 }
 
@@ -122,6 +121,7 @@ struct PageStackView: View {
                     onShowReasoning: onShowReasoning,
                     showsComments: showsComments,
                     showsAnswerAreas: showsAnswerAreas,
+                    scoreBoxCustomization: review.scoreBoxCustomization,
                     onCreateBookmark: onCreateBookmark,
                     onDeleteBookmark: onDeleteBookmark,
                     onMoveBookmark: onMoveBookmark,
@@ -160,21 +160,19 @@ struct PageStackView: View {
 /// pencil/finger touch split, plus the page indicator math.
 final class PageScrollContainerVC: UIViewController {
     weak var coordinator: PageZoomScroller.Coordinator?
-    weak var commandTarget: CanvasToolController?
 
     private(set) var scrollView: UIScrollView!
     private var hosting: UIHostingController<PageStackView>?
     private var pageSizes: [CGSize] = []
     private var pageIndexes: [Int] = []
-    private var baseContentSize: CGSize = .zero
-    /// The viewport width the paper was last fitted to. A change means the
-    /// column was resized, not that the teacher scrolled.
-    private var lastLayoutWidth: CGFloat = 0
-    private var lastContentSignature = ""
-    /// The tree last handed in, kept so a width change can re-host it.
-    private var lastContent: PageStackView?
+    private var pageTops: [CGFloat] = []
+    private var pageHeights: [CGFloat] = []
+    private var pageSizesChanged = true
+    private var lastViewportSize: CGSize = .zero
+    private var lastContentSignature: Int?
     private var lastReportedPage = -1
     private var lastReportedZoom = -1
+    private var isRelayoutInProgress = false
     /// The hosted stack is invisible until its first correct layout, so the
     /// paper never flashes at the wrong size/offset while opening. The
     /// workspace itself is a cover at its final width now, so the first
@@ -212,8 +210,10 @@ final class PageScrollContainerVC: UIViewController {
     }
 
     func setContent(_ content: PageStackView, pageSizes: [CGSize], pageIndexes: [Int]) {
-        lastContent = content
-        self.pageSizes = pageSizes
+        if self.pageSizes != pageSizes {
+            self.pageSizes = pageSizes
+            pageSizesChanged = true
+        }
         self.pageIndexes = pageIndexes
         content.controller.pageCommands = self
         // Only re-host when the content actually changed — zoom ticks and
@@ -224,10 +224,8 @@ final class PageScrollContainerVC: UIViewController {
             lastContentSignature = signature
             if let hosting {
                 hosting.rootView = content
-                hosting.view.invalidateIntrinsicContentSize()
             } else {
                 let hosting = UIHostingController(rootView: content)
-                hosting.sizingOptions = [.intrinsicContentSize]
                 hosting.view.backgroundColor = .clear
                 hosting.view.alpha = 0
                 addChild(hosting)
@@ -236,13 +234,9 @@ final class PageScrollContainerVC: UIViewController {
                 self.hosting = hosting
             }
         }
-        view.setNeedsLayout()
-        // SwiftUI sizes this view on its own schedule; retry after the
-        // current transaction so the content always gets a real width.
-        DispatchQueue.main.async { [weak self] in
-            self?.relayoutContent()
+        if pageSizesChanged {
+            view.setNeedsLayout()
         }
-        applyInputMode()
     }
 
     /// Cheap structural fingerprint of the hosted stack. Hashes every id and
@@ -251,13 +245,14 @@ final class PageScrollContainerVC: UIViewController {
     /// can't observe on its own is folded in, so the re-host still fires when
     /// any of them change; a collision here would silently skip a re-host, so
     /// nothing is sampled — every page, result and bookmark id counts.
-    private func contentSignature(_ content: PageStackView) -> String {
+    private func contentSignature(_ content: PageStackView) -> Int {
         var hasher = Hasher()
         for page in content.pages {
             hasher.combine(page.id)
             hasher.combine(page.studentLabel)
             hasher.combine(page.flashMarkID)
             hasher.combine(page.flashToken)
+            hasher.combine(page.scoreBoxCustomization)
             for result in page.results { hasher.combine(result.id) }
             for bookmark in page.bookmarks { hasher.combine(bookmark.id) }
         }
@@ -272,9 +267,8 @@ final class PageScrollContainerVC: UIViewController {
         // would rebuild the scroll view and drop the teacher back to the top.
         hasher.combine(content.showsComments)
         hasher.combine(content.showsAnswerAreas)
-        let controllerID = ObjectIdentifier(content.controller).hashValue
-        hasher.combine(controllerID)
-        return "\(hasher.finalize())|\(controllerID)"
+        hasher.combine(ObjectIdentifier(content.controller))
+        return hasher.finalize()
     }
 
     override func viewDidLayoutSubviews() {
@@ -285,18 +279,25 @@ final class PageScrollContainerVC: UIViewController {
     /// Size the hosted stack to the viewport width (fit-width, like
     /// GoodNotes), preserving the current zoom through relayouts.
     private func relayoutContent() {
-        guard let hosting else { return }
-        let width = scrollView.bounds.width
-        guard width > 10 else { return }
+        guard let hosting, !isRelayoutInProgress else { return }
+        let viewportSize = scrollView.bounds.size
+        let width = viewportSize.width
+        guard width > 22, viewportSize != lastViewportSize || pageSizesChanged else { return }
+        isRelayoutInProgress = true
+        defer {
+            isRelayoutInProgress = false
+            reportState()
+        }
 
         // A narrower column — the reference drawer opening — re-fits every page
         // shorter, so the same content offset lands on a different part of the
         // paper and the section being read slides away. Capture the page under
         // the eye before the geometry changes, then put it back the same
         // distance down the viewport afterwards.
-        let refit = lastLayoutWidth > 0 && abs(width - lastLayoutWidth) > 0.5
-        let anchor = refit ? viewportAnchor() : nil
-        lastLayoutWidth = width
+        let widthChanged = width != lastViewportSize.width
+        let needsFit = widthChanged || pageSizesChanged
+        let anchor = needsFit ? viewportAnchor(height: lastViewportSize.height) : nil
+        lastViewportSize = viewportSize
 
         // The stack's height is deterministic from the page aspect ratios
         // (24pt vertical padding, 18pt gaps, pages fitted to width - 12), so it is
@@ -304,26 +305,22 @@ final class PageScrollContainerVC: UIViewController {
         // SwiftUI tree out, and doing that on every divider-drag update made
         // the tear-off feel heavy; the final layout pass still happens when
         // the frame below changes.
-        let fit = fitSize(forWidth: width)
-            ?? hosting.view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        // A hosting view can report garbage before its first SwiftUI layout
-        // pass — never let that collapse the content to nothing.
-        guard fit.width > 10, fit.height > 10 else {
-            NSLog("ZOOM-LAYOUT skipped width=%.0f fit=%.0fx%.0f", width, fit.width, fit.height)
-            return
+        if needsFit {
+            let fit = fitSize(forWidth: width)
+            let zoom = scrollView.zoomScale
+            let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
+            hosting.view.frame = CGRect(origin: .zero, size: size)
+            scrollView.contentSize = size
+            pageSizesChanged = false
         }
-        let zoom = scrollView.zoomScale
-        let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
-        hosting.view.frame = CGRect(origin: .zero, size: size)
-        // A new width only reaches the SwiftUI content on its own schedule;
-        // until it does, the hosted tree's gestures still belong to the old
-        // layout, and taps on the paper land nowhere. Lay it out here, while
-        // the frame and the content size already match.
-        scrollView.contentSize = size
-        baseContentSize = fit
         centerContent()
         place(anchor)
-        reportState()
+        if !hasRevealedContent,
+           let pageIndex = coordinator?.parent.initialPageIndex,
+           let position = pageIndexes.firstIndex(of: pageIndex),
+           pageTops.indices.contains(position) {
+            scrollToBaseY(pageTops[position] + 1, animated: false)
+        }
 
         // Reveal only after the frame, content size and centering insets are
         // all in place — and in the same layout pass, so the paper is already
@@ -333,33 +330,22 @@ final class PageScrollContainerVC: UIViewController {
 
     /// The page and the fraction into it that sit 40 % down the viewport — the
     /// same point `scrollToBaseY` aims at.
-    private func viewportAnchor() -> (page: Int, fraction: CGFloat)? {
+    private func viewportAnchor(height: CGFloat) -> (page: Int, fraction: CGFloat)? {
         let zoom = scrollView.zoomScale
-        guard zoom > 0 else { return nil }
-        let tops = pageTopOffsets()
-        guard !tops.isEmpty else { return nil }
-        let centre = (scrollView.contentOffset.y + scrollView.bounds.height * 0.4) / zoom
-        var index = Swift.min(tops.count, pageSizes.count) - 1
-        while index >= 0 {
-            if centre >= tops[index] {
-                let height = pageHeight(at: index)
-                guard height > 1 else { break }
-                let fraction = Swift.min(Swift.max((centre - tops[index]) / height, 0), 1)
-                return (index, fraction)
-            }
-            index -= 1
-        }
-        return nil
+        guard zoom > 0, !pageTops.isEmpty else { return nil }
+        let centre = (scrollView.contentOffset.y + height * 0.4) / zoom
+        let index = pagePosition(at: centre)
+        guard centre >= pageTops[index], pageHeights[index] > 1 else { return nil }
+        let fraction = Swift.min((centre - pageTops[index]) / pageHeights[index], 1)
+        return (index, fraction)
     }
 
     /// Puts the anchor back where it was, in the new geometry. No animation:
     /// this happens inside a layout pass, and animating it was the cost that
     /// made opening the drawer feel heavy.
     private func place(_ anchor: (page: Int, fraction: CGFloat)?) {
-        guard let anchor else { return }
-        let tops = pageTopOffsets()
-        guard tops.indices.contains(anchor.page) else { return }
-        let baseY = tops[anchor.page] + anchor.fraction * pageHeight(at: anchor.page)
+        guard let anchor, pageTops.indices.contains(anchor.page) else { return }
+        let baseY = pageTops[anchor.page] + anchor.fraction * pageHeights[anchor.page]
         let target = baseY * scrollView.zoomScale - scrollView.bounds.height * 0.4
         let maxY = Swift.max(
             scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height,
@@ -369,26 +355,22 @@ final class PageScrollContainerVC: UIViewController {
         scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: clamped), animated: false)
     }
 
-    /// One page's height at the current width, in unzoomed points.
-    private func pageHeight(at index: Int) -> CGFloat {
-        guard pageSizes.indices.contains(index) else { return 0 }
-        let size = pageSizes[index]
-        return (baseContentSize.width - 12) * size.height / Swift.max(size.width, 1)
-    }
-
     /// Height of the page stack at a given width, from the page aspect ratios
     /// alone. Mirrors `PageStackView`'s layout exactly: 24pt vertical padding,
-    /// 18pt between pages, each page fitted to the width minus 24pt a side.
-    private func fitSize(forWidth width: CGFloat) -> CGSize? {
-        guard !pageSizes.isEmpty else { return nil }
+    /// 18pt between pages, and 12pt trailing padding.
+    private func fitSize(forWidth width: CGFloat) -> CGSize {
         let drawWidth = width - 12
-        guard drawWidth > 10 else { return nil }
-        var height: CGFloat = 48
+        pageTops.removeAll(keepingCapacity: true)
+        pageHeights.removeAll(keepingCapacity: true)
+        var y: CGFloat = 24
         for (index, size) in pageSizes.enumerated() {
-            height += drawWidth * size.height / Swift.max(size.width, 1)
-            if index > 0 { height += 18 }
+            if index > 0 { y += 18 }
+            let height = drawWidth * size.height / Swift.max(size.width, 1)
+            pageTops.append(y)
+            pageHeights.append(height)
+            y += height
         }
-        return CGSize(width: width, height: height.rounded(.up))
+        return CGSize(width: width, height: (y + 24).rounded(.up))
     }
 
     /// First paint only — the paper arrives composed with the workspace
@@ -409,15 +391,10 @@ final class PageScrollContainerVC: UIViewController {
         guard let content = hosting?.view else { return }
         let insetH = Swift.max((scrollView.bounds.width - content.frame.width) / 2, 0)
         let insetBottom = Swift.max(scrollView.bounds.height - content.frame.height, 0)
-        scrollView.contentInset = UIEdgeInsets(top: 0, left: insetH, bottom: insetBottom, right: insetH)
-    }
-
-    private func applyInputMode() {
-        // Scrolling and zooming are finger gestures; the Pencil is filtered out
-        // at the recogniser level, so nothing here has to trade with ink or
-        // highlights. Keep the pan live even while the highlight tool is on —
-        // the feed and the page still need to be navigable with a finger.
-        scrollView.panGestureRecognizer.isEnabled = true
+        let inset = UIEdgeInsets(top: 0, left: insetH, bottom: insetBottom, right: insetH)
+        if scrollView.contentInset != inset {
+            scrollView.contentInset = inset
+        }
     }
 
     private func reportState() {
@@ -433,45 +410,41 @@ final class PageScrollContainerVC: UIViewController {
         }
     }
 
-    /// Top offset (in unzoomed content coordinates) of every page, derived
-    /// from the stack's deterministic layout (24pt edges, 18pt gaps,
-    /// aspect-fit pages).
-    private func pageTopOffsets() -> [CGFloat] {
-        let drawWidth = baseContentSize.width - 12
-        guard pageSizes.count == pageIndexes.count, drawWidth > 10 else { return [] }
-        var tops: [CGFloat] = []
-        var y: CGFloat = 24
-        for size in pageSizes {
-            tops.append(y)
-            y += drawWidth * size.height / Swift.max(size.width, 1) + 18
+    private func pagePosition(at baseY: CGFloat) -> Int {
+        var lower = 0
+        var upper = pageTops.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if pageTops[middle] <= baseY {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
         }
-        return tops
+        return max(lower - 1, 0)
     }
 
     /// Which page (position in the sorted stack) sits under the viewport's
     /// centre.
     private func currentPagePosition() -> Int {
-        let tops = pageTopOffsets()
-        guard !tops.isEmpty else { return 0 }
         let visibleCenter = (scrollView.contentOffset.y + scrollView.adjustedContentInset.top + scrollView.bounds.height * 0.5)
             / Swift.max(scrollView.zoomScale, 0.01)
-        var index = 0
-        for (i, top) in tops.enumerated() where top <= visibleCenter {
-            index = i
-        }
-        return min(index, tops.count - 1)
+        return pagePosition(at: visibleCenter)
     }
 
     // MARK: Commands (scores panel, pager, zoom buttons)
 
-    private func scrollToBaseY(_ baseY: CGFloat) {
+    private func scrollToBaseY(_ baseY: CGFloat, animated: Bool = true) {
         let target = baseY * scrollView.zoomScale - scrollView.bounds.height * 0.4
         let maxY = Swift.max(
             scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height,
             -scrollView.adjustedContentInset.top
         )
         let clamped = Swift.min(Swift.max(target, -scrollView.adjustedContentInset.top), maxY)
-        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: clamped), animated: true)
+        scrollView.setContentOffset(
+            CGPoint(x: scrollView.contentOffset.x, y: clamped),
+            animated: animated && coordinator?.parent.reduceMotion != true
+        )
     }
 
     private func zoomBy(factor: CGFloat) {
@@ -482,7 +455,8 @@ final class PageScrollContainerVC: UIViewController {
         let ratio = next / current
         let centerX = (scrollView.contentOffset.x + scrollView.bounds.midX) * ratio - scrollView.bounds.midX
         let centerY = (scrollView.contentOffset.y + scrollView.bounds.midY) * ratio - scrollView.bounds.midY
-        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+        let duration = coordinator?.parent.reduceMotion == true ? 0 : 0.25
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
             self.scrollView.zoomScale = next
             self.scrollView.contentOffset = CGPoint(x: centerX, y: centerY)
         }
@@ -491,8 +465,9 @@ final class PageScrollContainerVC: UIViewController {
     // MARK: Double-tap zoom
 
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        let animated = coordinator?.parent.reduceMotion != true
         if scrollView.zoomScale > scrollView.minimumZoomScale + 0.01 {
-            scrollView.setZoomScale(scrollView.minimumZoomScale, animated: true)
+            scrollView.setZoomScale(scrollView.minimumZoomScale, animated: animated)
         } else {
             let point = gesture.location(in: scrollView)
             let scale: CGFloat = 2.5
@@ -501,7 +476,7 @@ final class PageScrollContainerVC: UIViewController {
                 x: point.x + scrollView.contentOffset.x - size.width / 2,
                 y: point.y + scrollView.contentOffset.y - size.height / 2
             )
-            scrollView.zoom(to: CGRect(origin: origin, size: size), animated: true)
+            scrollView.zoom(to: CGRect(origin: origin, size: size), animated: animated)
         }
     }
 }
@@ -516,19 +491,14 @@ extension PageScrollContainerVC: PageCommands {
     }
 
     func scrollToPage(_ position: Int) {
-        let tops = pageTopOffsets()
-        guard tops.indices.contains(position) else { return }
-        scrollToBaseY(tops[position] + 1)
+        guard pageTops.indices.contains(position) else { return }
+        scrollToBaseY(pageTops[position] + 1)
     }
 
     func scrollToBookmark(_ bookmark: BookmarkRect) {
         guard let position = pageIndexes.firstIndex(where: { $0 == bookmark.pageIndex }) else { return }
-        let tops = pageTopOffsets()
-        guard tops.indices.contains(position) else { return }
-        let drawWidth = baseContentSize.width - 12
-        let size = pageSizes[position]
-        let pageHeight = drawWidth * size.height / Swift.max(size.width, 1)
-        scrollToBaseY(tops[position] + CGFloat(bookmark.originY + bookmark.height / 2) * pageHeight)
+        guard pageTops.indices.contains(position) else { return }
+        scrollToBaseY(pageTops[position] + CGFloat(bookmark.originY + bookmark.height / 2) * pageHeights[position])
     }
 
     /// Jump so the question's mark lands in the upper-middle of the paper —
@@ -540,12 +510,8 @@ extension PageScrollContainerVC: PageCommands {
             scrollToPage(pageIndex)
             return
         }
-        let tops = pageTopOffsets()
-        guard tops.indices.contains(position) else { return }
-        let drawWidth = baseContentSize.width - 12
-        let size = pageSizes[position]
-        let pageHeight = drawWidth * size.height / Swift.max(size.width, 1)
-        let baseY = tops[position] + CGFloat(anchorY) * pageHeight
+        guard pageTops.indices.contains(position) else { return }
+        let baseY = pageTops[position] + CGFloat(anchorY) * pageHeights[position]
 
         // Upper middle: about a third of the way down the viewport.
         let upperMiddle: CGFloat = 0.32
@@ -558,7 +524,7 @@ extension PageScrollContainerVC: PageCommands {
         let clamped = Swift.min(Swift.max(desired, minY), maxY)
         scrollView.setContentOffset(
             CGPoint(x: scrollView.contentOffset.x, y: clamped),
-            animated: true
+            animated: coordinator?.parent.reduceMotion != true
         )
     }
 }
@@ -569,11 +535,13 @@ extension PageScrollContainerVC: UIScrollViewDelegate {
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        guard !isRelayoutInProgress else { return }
         centerContent()
         reportState()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isRelayoutInProgress else { return }
         reportState()
     }
 }

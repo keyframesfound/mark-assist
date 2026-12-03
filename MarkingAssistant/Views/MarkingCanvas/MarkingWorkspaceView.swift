@@ -34,6 +34,7 @@ struct MarkingWorkspaceView: View {
     // published changes so the zoom scroller's pan recognizer flips between
     // scroll and ink modes when the tool changes.
     @StateObject private var controller = CanvasToolController()
+    @State private var editingScoreBoxes = false
     @State private var drawerPresented = false
     /// How far the drawer is slid out of its slot. The drawer is a sibling of
     /// the paper, so a SwiftUI transition on it animates the paper's width
@@ -47,7 +48,7 @@ struct MarkingWorkspaceView: View {
     /// and the paper takes whatever is left.
     @State private var drawerWidth: CGFloat = 380
     @State private var drawerDragBase: CGFloat?
-    @State private var studentIndex = 0
+    @State private var selectedStudentID: UUID?
     /// The section the question feed is showing — drives the toolbar and the
     /// sidebar's class-wide mark list.
     @State private var feedRef: String?
@@ -92,8 +93,22 @@ struct MarkingWorkspaceView: View {
     }
 
     private var current: Submission {
-        guard !feedsQuestions else { return startSubmission }
-        return students.indices.contains(studentIndex) ? students[studentIndex] : startSubmission
+        guard !feedsQuestions, let selectedStudentID else { return startSubmission }
+        return assignment.submissions.first { $0.id == selectedStudentID } ?? startSubmission
+    }
+
+    private var studentIndex: Int {
+        students.firstIndex { $0.id == (selectedStudentID ?? startSubmission.id) } ?? 0
+    }
+
+    private var neighboringPagePaths: [String] {
+        guard !feedsQuestions else { return [] }
+        let students = students
+        guard let index = students.firstIndex(where: { $0.id == current.id }) else { return [] }
+        return [index - 1, index + 1].compactMap { neighbor in
+            guard students.indices.contains(neighbor) else { return nil }
+            return students[neighbor].pages.min { $0.pageIndex < $1.pageIndex }?.imageRelativePath
+        }
     }
 
     /// 1-based position and total for the student counter.
@@ -130,11 +145,15 @@ struct MarkingWorkspaceView: View {
 
     /// What the whole-paper canvas shows.
     private var reviewPages: [ReviewPage] {
-        pages.map { page in
+        let layouts = assignment.scoreBoxLayouts
+        let resultsByPage = Dictionary(grouping: current.results, by: \.pageIndex)
+        let bookmarksByPage = Dictionary(grouping: current.bookmarks, by: \.pageIndex)
+        return pages.map { page in
             ReviewPage(
                 page: page,
-                results: current.results.filter { $0.pageIndex == page.pageIndex },
-                bookmarks: current.bookmarks.filter { $0.pageIndex == page.pageIndex },
+                results: resultsByPage[page.pageIndex] ?? [],
+                bookmarks: bookmarksByPage[page.pageIndex] ?? [],
+                scoreBoxCustomization: layouts[page.pageIndex] ?? .init(),
                 flashMarkID: flashedMarkID,
                 flashToken: flashToken
             )
@@ -178,6 +197,7 @@ struct MarkingWorkspaceView: View {
     }
 
     var body: some View {
+        let nearbyPages = neighboringPagePaths
         GeometryReader { geo in
             // The drawer is pinned to the leading edge; the paper takes the
             // rest. Both are anchored, so neither can be pushed past the
@@ -247,11 +267,43 @@ struct MarkingWorkspaceView: View {
                     if suggestedCount > 0 {
                         suggestionPill
                     }
+                    if !feedsQuestions {
+                        Button {
+                            editingScoreBoxes = true
+                        } label: {
+                            Label("Edit Boxes", systemImage: "rectangle.dashed")
+                        }
+                        .disabled(current.results.isEmpty || pages.isEmpty)
+                        .accessibilityIdentifier("editScoreBoxes")
+                    }
                     referenceButton
                 }
             }
         }
-        .animation(MASpring.resolved(.snap, reduceMotion: reduceMotion), value: current.id)
+        .task(id: nearbyPages, priority: .utility) {
+            for path in nearbyPages {
+                guard !Task.isCancelled else { return }
+                _ = await PDFProcessingService.shared.pageImage(
+                    relativePath: path, maxPixelSize: PDFProcessingService.storedLongEdge, priority: .utility
+                )
+            }
+        }
+        // An overlay, not a cover: a second fullScreenCover presented from
+        // inside the canvas cover takes the canvas down with it. It still fills
+        // the screen, and the canvas keeps its place underneath.
+        .overlay {
+            if editingScoreBoxes {
+                MarkingSetupView(
+                    assignment: assignment,
+                    pages: reviewPages,
+                    initialPane: .boxes,
+                    onSaveLayouts: saveScoreBoxLayouts,
+                    onClose: { editingScoreBoxes = false }
+                )
+                .background(MAColor.surface.ignoresSafeArea())
+                .transition(.opacity)
+            }
+        }
         .sheet(
             item: $noteBookmark,
             onDismiss: {
@@ -273,8 +325,6 @@ struct MarkingWorkspaceView: View {
             reanchorCurrent()
         }
         .onAppear {
-            studentIndex = students.firstIndex { $0.id == startSubmission.id } ?? 0
-            reconcileStatuses()
             if case let .questionFeed(ref) = entry {
                 feedRef = ref ?? sortedSpecs.first?.questionRef
             } else {
@@ -287,12 +337,6 @@ struct MarkingWorkspaceView: View {
                 try? modelContext.save()
             }
             if !feedsQuestions { reanchorCurrent() }
-            if let focusPage {
-                // Land on the bookmarked page once the scroller has laid out.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    controller.pageCommands?.scrollToPage(focusPage)
-                }
-            }
         }
         .onDisappear {
             // Anything still coalesced must land before the paper closes.
@@ -641,7 +685,29 @@ struct MarkingWorkspaceView: View {
                         }
                     )
                 }
-            } else if reviewPages.isEmpty {
+            } else {
+                paperContent
+                    .id(current.id)
+                    .transition(paperTransition)
+                    .animation(.easeOut(duration: reduceMotion ? 0.16 : 0.22), value: current.id)
+            }
+        }
+    }
+
+    private var paperTransition: AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let distance: CGFloat = switchDirection == .leading ? -24 : 24
+        return .asymmetric(
+            insertion: .offset(x: distance).combined(with: .opacity),
+            removal: .opacity
+        )
+    }
+
+    private var paperContent: some View {
+        let pages = reviewPages
+        let paperID = current.id
+        return Group {
+            if pages.isEmpty {
                 EmptyStateView(
                     symbol: "photo.on.rectangle.angled",
                     title: "No Pages Rendered",
@@ -649,9 +715,10 @@ struct MarkingWorkspaceView: View {
                 )
             } else {
                 PageZoomScroller(
-                    pages: reviewPages,
+                    pages: pages,
                     controller: controller,
                     bookmarkEpoch: bookmarkEpoch,
+                    initialPageIndex: selectedStudentID == nil ? focusPage : nil,
                     onStateChange: { submission in
                         refreshSubmissionStatus(for: submission)
                     },
@@ -671,27 +738,17 @@ struct MarkingWorkspaceView: View {
                     onShowReasoning: presentReasoning,
                     showsComments: assignment.showsMarkLabels,
                     showsAnswerAreas: assignment.showsAnswerAreas,
-                    onVisiblePage: { viewport.visiblePage = $0 },
-                    onZoomChange: { viewport.zoomPercent = $0 }
+                    onVisiblePage: { page in
+                        if (selectedStudentID ?? startSubmission.id) == paperID { viewport.visiblePage = page }
+                    },
+                    onZoomChange: { zoom in
+                        if (selectedStudentID ?? startSubmission.id) == paperID { viewport.zoomPercent = zoom }
+                    }
                 )
                 .ignoresSafeArea(edges: .bottom)
-                // Re-host only when the student changes — that is a genuine
-                // fresh document, and it should start at the top of page one.
-                // Display switches (mark labels, answer areas) must NOT go
-                // through this id: a new id destroys the scroll container's
-                // UIScrollView and drops the teacher back to page one. They
-                // re-host the hosted tree inside the same scroll view instead
-                // (see PageScrollContainerVC.contentSignature).
-                .id(current.id.uuidString)
-                .transition(
-                    reduceMotion ? .opacity :
-                        .asymmetric(
-                            insertion: .move(edge: switchDirection).combined(with: .opacity),
-                            removal: .opacity
-                        )
-                )
             }
         }
+        .clipped()
     }
 
     private func toolStrip(available: CGFloat) -> some View {
@@ -703,7 +760,7 @@ struct MarkingWorkspaceView: View {
                 controller: controller,
                 viewport: viewport,
                 feedsQuestions: feedsQuestions,
-                pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(reviewPages.count, 1),
+                pageCount: feedsQuestions ? max(sortedSpecs.count, 1) : max(current.pages.count, 1),
                 feedIndex: feedIndex,
                 feedZoom: $feedZoom,
                 showsComments: assignment.showsMarkLabels,
@@ -856,15 +913,16 @@ struct MarkingWorkspaceView: View {
     // MARK: Navigation
 
     private func moveStudent(_ direction: Int) {
-        let next = studentIndex + direction
+        let students = students
+        guard let index = students.firstIndex(where: { $0.id == current.id }) else { return }
+        let next = index + direction
         guard students.indices.contains(next) else { return }
         // Leaving this paper — push any debounced Drive upload now.
         MarkedPDFSyncService.shared.flush(for: current, assignment: assignment)
         switchDirection = direction < 0 ? .leading : .trailing
+        controller.pageCommands = nil
         MAHaptic.fire(.light)
-        withAnimation(MASpring.resolved(.default, reduceMotion: reduceMotion)) {
-            studentIndex = next
-        }
+        selectedStudentID = students[next].id
     }
 
     /// Previous/Next in the feed: request a section jump and let the feed do
@@ -931,7 +989,7 @@ struct MarkingWorkspaceView: View {
         let submission = current
         let refs = sortedSpecs.map(\.questionRef)
         Task {
-            AnchorPlacementService.repairAnchors(for: submission)
+            await AnchorPlacementService.repairAnchors(for: submission, offMain: true)
             await refineAnchorsWithRegions(for: submission, refs: refs)
         }
     }
@@ -986,6 +1044,26 @@ struct MarkingWorkspaceView: View {
         MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment, debounce: 8)
     }
 
+    private func saveScoreBoxLayouts(_ layouts: [Int: ScoreBoxCustomization]) throws {
+        let previousData = assignment.scoreBoxLayoutData
+        let previous = assignment.scoreBoxLayouts
+        let changed = Set(previous.keys).union(layouts.keys).filter { previous[$0] != layouts[$0] }
+        var updated = layouts
+        for page in changed {
+            var layout = updated[page] ?? .init()
+            layout.hasLayoutEdits = true
+            updated[page] = layout
+        }
+        assignment.scoreBoxLayouts = updated
+        do {
+            try modelContext.save()
+        } catch {
+            assignment.scoreBoxLayoutData = previousData
+            throw error
+        }
+        MarkedPDFSyncService.shared.refreshLayout(for: assignment, pageIndexes: changed)
+    }
+
     /// When every question in the rubric is decided, the submission is
     /// reviewed and its total updates immediately (plan §5.3). Any decision or
     /// fresh ink also queues a debounced re-upload of the flattened paper to
@@ -1015,24 +1093,6 @@ struct MarkingWorkspaceView: View {
         try? modelContext.save()
         for submission in pending {
             MarkedPDFSyncService.shared.schedule(for: submission, assignment: assignment)
-        }
-    }
-
-    /// Papers marked before completion was checked against the rubric can be
-    /// sitting on the wrong status. Re-derive every paper when the workspace
-    /// opens, so the class list tells the truth without a re-mark.
-    private func reconcileStatuses() {
-        var changed = false
-        for submission in students {
-            if SubmissionProgress.backfillMissingResults(in: submission) > 0 {
-                changed = true
-            }
-            if SubmissionProgress.reconcile(submission) {
-                changed = true
-            }
-        }
-        if changed {
-            try? modelContext.save()
         }
     }
 

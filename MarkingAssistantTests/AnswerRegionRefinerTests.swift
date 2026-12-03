@@ -245,4 +245,26 @@ final class AnswerRegionRefinerTests: XCTestCase {
         let refined = AnswerRegionRefiner.refine(regions)
         XCTAssertEqual(Set(refined.map(\.questionRef)), Set(regions.map(\.questionRef)))
     }
+
+    func testQuestionInAnotherColumnDoesNotCutOffTheAnswer() throws {
+        let answer = QuestionRegion(
+            questionRef: "1",
+            questionBox: NormalizedBox(x: 0.05, y: 0.20, w: 0.37, h: 0.03),
+            answerBox: NormalizedBox(x: 0.12, y: 0.25, w: 0.30, h: 0.14)
+        )
+        let rightColumn = QuestionRegion(
+            questionRef: "2",
+            questionBox: NormalizedBox(x: 0.55, y: 0.31, w: 0.37, h: 0.03),
+            answerBox: NormalizedBox(x: 0.55, y: 0.35, w: 0.37, h: 0.05)
+        )
+        let nextQuestion = QuestionRegion(
+            questionRef: "3",
+            questionBox: NormalizedBox(x: 0.05, y: 0.38, w: 0.37, h: 0.03),
+            answerBox: NormalizedBox(x: 0.12, y: 0.42, w: 0.30, h: 0.05)
+        )
+
+        let resolved = AnswerRegionRefiner.refine([rightColumn, nextQuestion, answer])
+        let box = try XCTUnwrap(resolved.first { $0.questionRef == "1" }?.answerBox)
+        XCTAssertEqual(box.maxY, nextQuestion.questionBox.minY - AnswerRegionRefiner.gap, accuracy: 0.0001)
+    }
 }

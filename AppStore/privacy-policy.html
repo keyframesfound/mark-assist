@@ -41,7 +41,7 @@
 </ul>
 <h2>Where that data goes</h2>
 <ul>
-<li>Student papers, the page images rendered from them, the text recognised on those pages, the student name, and the marking criteria and profile notes needed to apply your scheme are sent to the AI provider you choose in Settings when you start a marking run. That is one of: DeepSeek (api.deepseek.com), Google Gemini (generativelanguage.googleapis.com), or a custom OpenAI-compatible endpoint you enter yourself. The request is authorised by an API key you supply and which is stored in this iPad&#x27;s Keychain. The provider processes the request and returns proposed marks and feedback. If you configure a custom endpoint, that service is operated by whoever you point the app at — usually you or your school — and its handling of the data is governed by them, not by the publisher of this app.</li>
+<li>AI marking sends page images, recognised text, student names and marking material to the selected connection for Gemini processing. The default is Sayo AI Gateway (sayo-ai-gateway.vercel.app). Settings also supports direct requests to Google (generativelanguage.googleapis.com) and other configured gateways. A gateway receives and forwards the request. You supply an API key for the connection and this iPad stores it in Keychain.</li>
 <li>Your papers and the marked PDFs the app produces are read from and written to your own Google Drive, in the folder you connect and in a Marked folder inside it.</li>
 <li>Nothing is sent to the publisher of this app. There is no analytics service, no advertising network, no crash-reporting service and no tracking of any kind in the app.</li>
 </ul>

@@ -667,6 +667,62 @@ final class ScoreBoxTests: XCTestCase {
         XCTAssertEqual(corner.minY, 24, accuracy: 0.5)
     }
 
+    /// A total the teacher dragged in Edit Boxes wins over both defaults, and
+    /// the canvas and the PDF ask the same function for it.
+    func testADraggedTotalBeatsThePrintedFieldAndTheCorner() {
+        let page = CGSize(width: 1000, height: 1400)
+        let text = CGSize(width: 120, height: 30)
+        let placed = CGRect(x: 0.2, y: 0.5, width: 0.2, height: 0.05)
+
+        let moved = PaperTotal.rect(
+            field: CGRect(x: 0.5, y: 0.2, width: 0.1, height: 0.03),
+            pageSize: page,
+            textSize: text,
+            placed: placed
+        )
+        XCTAssertEqual(moved.midX, 300, accuracy: 0.5)
+        XCTAssertEqual(moved.midY, 735, accuracy: 0.5)
+        XCTAssertEqual(moved.width, text.width, accuracy: 0.5)
+
+        let movedFromCorner = PaperTotal.rect(
+            field: nil,
+            pageSize: page,
+            textSize: text,
+            placed: placed
+        )
+        XCTAssertEqual(movedFromCorner.midX, 300, accuracy: 0.5)
+        XCTAssertEqual(movedFromCorner.midY, 735, accuracy: 0.5)
+    }
+
+    /// A layout saved before the total could move has no `totalFrame` key.
+    /// Decoding must leave it nil rather than throw the class's layout away.
+    func testALayoutSavedBeforeTheTotalMovedStillDecodes() throws {
+        // Deliberately missing both `totalFrame` and `hasLayoutEdits`: an
+        // older save (or one written before a field existed) must decode with
+        // defaults rather than fail, because a failed decode answers "no
+        // layout" and throws the teacher's arrangement away.
+        let legacy = #"{"groups":[["A1","A2"]],"questionFrames":{}}"#
+        let decoded = try JSONDecoder().decode(
+            [Int: ScoreBoxCustomization].self,
+            from: Data("{\"0\":\(legacy)}".utf8)
+        )
+        XCTAssertNil(decoded[0]?.totalFrame)
+        XCTAssertEqual(decoded[0]?.groups, [["A1", "A2"]])
+    }
+
+    /// The total is part of the layout: a page with only a dragged total is
+    /// not "empty", so saving it keeps the move.
+    func testADraggedTotalAloneMakesTheLayoutWorthSaving() throws {
+        var customization = ScoreBoxCustomization()
+        XCTAssertTrue(customization.isEmpty)
+        customization.totalFrame = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.05)
+        XCTAssertFalse(customization.isEmpty)
+
+        let data = try JSONEncoder().encode([0: customization])
+        let restored = try JSONDecoder().decode([Int: ScoreBoxCustomization].self, from: data)
+        XCTAssertEqual(restored[0]?.totalFrame, customization.totalFrame)
+    }
+
     /// A printed field already carries "/30", so the blank gets the total
     /// alone; the corner has no printed maximum and carries the fraction.
     func testTheTotalTextDropsTheDenominatorInsideAPrintedField() {

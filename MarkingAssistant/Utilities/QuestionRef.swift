@@ -41,11 +41,23 @@ enum QuestionRef {
         return result
     }
 
-    /// What the rubric editor writes while the teacher is still typing:
-    /// symbols are corrected as they appear, brackets and dots are left alone
+    /// What the rubric editor holds while the teacher is still typing.
+    ///
+    /// A stock text field lets iOS replace a typed `(c)` with `©` before the
+    /// binding is read, and the row then no longer reads like the paper it is
+    /// marked against. Folding the symbol to `c` keeps the *match* right but
+    /// still loses the brackets the teacher typed, so this restores the
+    /// bracketed form instead. Brackets and dots are otherwise left alone
     /// until the ref is committed.
     static func typing(_ raw: String) -> String {
-        foldSymbols(raw)
+        var text = raw
+        // Longest first: "©️" must not be caught by the plain form.
+        for (symbol, typed) in [("©️", "(c)"), ("©", "(c)"),
+                                ("®", "(r)"), ("™", "(tm)"),
+                                ("℠", "(sm)"), ("℗", "(p)")] {
+            text = text.replacingOccurrences(of: symbol, with: typed)
+        }
+        return foldSymbols(text)
     }
 
     /// Case- and space-insensitive text for comparing a ref with OCR output.

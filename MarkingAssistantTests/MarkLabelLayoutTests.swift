@@ -568,6 +568,73 @@ final class MarkLabelLayoutTests: XCTestCase {
         )
         XCTAssertNotNil(labels["2(b)"], "The fallback strip keeps the comment")
     }
+
+    func testDenseCropDropsAnOffscreenFallbackStrip() throws {
+        let map = try inkMap(blocks: [CGRect(x: 0, y: 0, width: 1, height: 1)])
+        let box = ScoreBox(questionRef: "1", rect: CGRect(x: 0.2, y: 0.45, width: 0.5, height: 0.05))
+
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["1": "State the unit."],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            ink: map,
+            band: 0.44...0.51
+        )
+
+        XCTAssertNil(labels["1"])
+    }
+
+    func testNoteFitsInsideTheCropBeforeTheInkMapLoads() throws {
+        let box = ScoreBox(questionRef: "1", rect: CGRect(x: 0.9, y: 0.47, width: 0.06, height: 0.04))
+        let band: ClosedRange<CGFloat> = 0.50...0.55
+        let labels = MarkLabelLayout.placements(
+            pageAspect: 1.414,
+            boxes: [box],
+            texts: ["1": "State the unit."],
+            ocrBlocks: [],
+            pageMargins: (0.06, 0.06),
+            band: band
+        )
+
+        let frame = try XCTUnwrap(labels["1"]?.frame)
+        XCTAssertTrue(band.contains(frame.minY))
+        XCTAssertTrue(band.contains(frame.maxY))
+    }
+
+    func testLostMarkHeadlineKeepsNegation() {
+        XCTAssertEqual(
+            MarkLabelLayout.noteHeadline("Method shown with no correct final answer.", lost: true),
+            "No correct final answer."
+        )
+    }
+
+    func testFeedbackUsesTheRefinedOutlineOverTheWiderDetectedBox() throws {
+        let detected = QuestionRegion(
+            questionRef: "1",
+            questionBox: NormalizedBox(x: 0.10, y: 0.20, w: 0.70, h: 0.02),
+            answerBox: NormalizedBox(x: 0.10, y: 0.25, w: 0.70, h: 0.06)
+        )
+        let blocks = [OCRTextBlock(text: "Working", x: 0.12, y: 0.255, width: 0.30, height: 0.02)]
+        let result = QuestionResult(
+            questionRef: "1", questionSpecId: nil, pageIndex: 0,
+            anchorX: 0.80, anchorY: 0.28, aiMark: 1, maxMark: 2, aiFeedback: "State the unit."
+        )
+        let regions = AnswerRegionRefiner.resolve(detected: ["1": detected], fallbacks: [:], ocrBlocks: blocks)
+        let marks = AnswerRegionOverlay.marks(results: [result], regions: regions, marginLeft: 0.90)
+        let outline = try XCTUnwrap(marks.first?.box.cgRect)
+        let labels = MarkLabelLayout.feedbackPlacements(
+            results: [result], regions: regions, detected: ["1": detected],
+            scoreBoxes: [ScoreBox(questionRef: "1", rect: CGRect(x: 0.90, y: 0.26, width: 0.05, height: 0.04))],
+            ocrBlocks: blocks, ink: try inkMap(blocks: blocks.map(\.rect)), pageAspect: 1.414
+        )
+
+        let label = try XCTUnwrap(labels["1"]?.frame)
+        XCTAssertEqual(outline.maxX, 0.424, accuracy: 0.0001)
+        XCTAssertEqual(label.minX, outline.maxX + 0.008, accuracy: 0.001)
+        XCTAssertFalse(outline.intersects(label))
+    }
 }
 
 private extension OCRTextBlock {

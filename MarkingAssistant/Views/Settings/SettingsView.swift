@@ -1,11 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// AI provider choice, Google Drive sign-in, and local storage overview.
-///
-/// The key is the teacher's own: nothing is baked into the app, and the sheet
-/// is reachable from here and from the root when marking is attempted without
-/// one. Key and consent rows always describe the provider selected above them.
+/// Gemini settings, Google Drive sign-in, and local storage.
 struct SettingsView: View {
     @State private var storageSize: String = "…"
     @State private var isSigningIn = false
@@ -24,11 +20,10 @@ struct SettingsView: View {
     /// present at once.
     @State private var legalSheet: LegalSheet?
 
-    /// Mirrors AIProviderSettings for the same reason: it is a namespace, not
-    /// an observable object, and every row below must agree with the picker.
-    @State private var activeProvider = AIProviderSettings.activeProvider
-    @State private var modelText = AIProviderSettings.resolvedModel
-    @State private var baseURLText = AIProviderSettings.resolvedBaseURL
+    @State private var connection = AIProviderSettings.connection
+    @State private var model = AIProviderSettings.model(for: AIProviderSettings.connection)
+    @State private var baseURLText = AIProviderSettings.customBaseURL
+    @State private var customModelID = ""
 
     private enum KeyTest {
         case success(String)
@@ -87,8 +82,9 @@ struct SettingsView: View {
             AppTutorialView()
         }
         .sheet(isPresented: $showKeySheet) {
-            AIKeySheet(provider: activeProvider, onSaved: {
-                maskedKey = AIKeyStore.maskedKey(for: activeProvider)
+            AIKeySheet(connection: connection, onSaved: {
+                maskedKey = AIKeyStore.maskedKey
+                keyTest = nil
             })
         }
         .sheet(isPresented: $showConsentSheet) {
@@ -96,7 +92,7 @@ struct SettingsView: View {
         }
         .onChange(of: showConsentSheet) { _, presented in
             if !presented {
-                consentGranted = AIConsent.isGranted(for: activeProvider)
+                consentGranted = AIConsent.isGranted
             }
         }
         // Its own NavigationStack: Settings is hosted inside the split view's
@@ -111,7 +107,7 @@ struct SettingsView: View {
                     }
             }
         }
-        .onAppear { refreshProviderState() }
+        .onAppear { refreshAISettings() }
         .drivePrompt(
             isPresented: Binding(
                 get: { signInError != nil },
@@ -137,71 +133,69 @@ struct SettingsView: View {
 
     // MARK: AI provider
 
-    /// A key saved with a model that later left the curated list must still
-    /// be selectable, or the picker shows no selection and the teacher cannot
-    /// see — let alone change — what marking is using.
-    private var modelOptions: [String] {
-        let base = AIProviderCatalog.models(for: activeProvider)
-        let current = AIProviderSettings.model(for: activeProvider)
-        return current.isEmpty || base.contains(current) ? base : base + [current]
-    }
-
     private var aiSection: some View {
         Section {
             HStack(spacing: 12) {
-                SettingsIcon(system: "cpu", tint: MAColor.primary)
-                Text("Provider")
+                SettingsIcon(system: "point.3.connected.trianglepath.dotted", tint: MAColor.primary)
+                Text("Connection")
                 Spacer()
-                Picker("Provider", selection: providerBinding) {
-                    ForEach(AIProviderID.allCases) { provider in
-                        Text(provider.displayName).tag(provider)
+                Picker("Connection", selection: connectionBinding) {
+                    ForEach(AIProviderSettings.Connection.allCases, id: \.self) { connection in
+                        Text(connection.label).tag(connection)
                     }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
+                .disabled(isTestingKey)
             }
 
-            if activeProvider == .custom {
-                HStack(spacing: 12) {
-                    SettingsIcon(system: "character.cursor.ibeam", tint: MAColor.primary)
-                    Text("Model")
-                    Spacer()
-                    TextField("Model name", text: modelBinding)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.callout.monospaced())
-                }
-
+            if connection == .custom {
                 HStack(spacing: 12) {
                     SettingsIcon(system: "link", tint: MAColor.primary)
                     Text("Base URL")
-                    Spacer()
-                    TextField("https://…", text: baseURLBinding)
+                    TextField("HTTPS gateway address", text: baseURLBinding)
                         .multilineTextAlignment(.trailing)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
                         .font(.callout.monospaced())
+                        .disabled(isTestingKey)
                 }
-
-                if !baseURLIsValid {
-                    Label("Enter a full https:// address.", systemImage: "exclamationmark.triangle.fill")
+                if destination == nil {
+                    Text("Enter a valid HTTPS gateway address.")
                         .font(.footnote)
                         .foregroundStyle(MAColor.error)
                 }
-            } else {
-                HStack(spacing: 12) {
-                    SettingsIcon(system: "cpu", tint: MAColor.primary)
-                    Text("Model")
-                    Spacer()
-                    Picker("Model", selection: modelBinding) {
-                        ForEach(modelOptions, id: \.self) { model in
-                            Text(model).tag(model)
-                        }
+            }
+
+            HStack(spacing: 12) {
+                SettingsIcon(system: "cpu", tint: MAColor.primary)
+                Text("Model")
+                Spacer()
+                Picker("Model", selection: modelBinding) {
+                    ForEach(AIProviderSettings.Model.allCases, id: \.self) { model in
+                        Text(model.label(for: connection, destination: destination)).tag(model)
                     }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .disabled(isTestingKey)
+            }
+
+            if connection == .custom, let destination, !AIProviderSettings.isSayo(destination) {
+                HStack(spacing: 12) {
+                    Text("Gateway Model ID")
+                    TextField("Gemini model ID", text: customModelBinding)
+                        .multilineTextAlignment(.trailing)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.callout.monospaced())
+                        .disabled(isTestingKey)
+                }
+                if !AIProviderSettings.isGeminiModelID(customModelID) {
+                    Text("Enter the Gemini model ID from your gateway.")
+                        .font(.footnote)
+                        .foregroundStyle(MAColor.error)
                 }
             }
 
@@ -214,7 +208,8 @@ struct SettingsView: View {
                     .foregroundStyle(maskedKey == nil ? MAColor.error : .secondary)
                 if maskedKey != nil {
                     Button("Remove", role: .destructive) {
-                        AIKeyStore.clear(for: activeProvider)
+                        AIKeyStore.clear()
+                        consentGranted = false
                         maskedKey = nil
                         keyTest = nil
                     }
@@ -227,6 +222,7 @@ struct SettingsView: View {
             } label: {
                 Label(maskedKey == nil ? "Add API Key" : "Replace API Key", systemImage: "key.horizontal")
             }
+            .disabled(destination == nil || isTestingKey)
 
             HStack(spacing: 12) {
                 SettingsIcon(
@@ -234,7 +230,7 @@ struct SettingsView: View {
                     tint: consentGranted ? MAColor.primary : MAColor.error
                 )
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Send papers to \(activeProvider.displayName)")
+                    Text("Send papers to \(consentDestination)")
                         .font(.maBodyMD)
                     Text(consentGranted ? "Agreed — marking may send pages" : "Off — nothing is sent")
                         .font(.maCaption)
@@ -243,13 +239,14 @@ struct SettingsView: View {
                 Spacer()
                 Button(consentGranted ? "Turn Off" : "Review") {
                     if consentGranted {
-                        AIConsent.revoke(for: activeProvider)
+                        AIConsent.revoke()
                         consentGranted = false
                     } else {
                         showConsentSheet = true
                     }
                 }
                 .font(.footnote)
+                .disabled(destination == nil)
             }
 
             if maskedKey != nil {
@@ -262,7 +259,7 @@ struct SettingsView: View {
                         if isTestingKey { ProgressView() }
                     }
                 }
-                .disabled(isTestingKey || !modelIsUsable || !baseURLIsValid)
+                .disabled(isTestingKey || !AIProviderConfig.current(for: connection).isConfigured)
 
                 switch keyTest {
                 case .success(let message):
@@ -280,85 +277,77 @@ struct SettingsView: View {
         } header: {
             Text("AI Provider")
         } footer: {
-            Text("Marking runs on \(activeProvider.displayName) using your own API key. The key is stored in this iPad's Keychain and sent only to \(providerHost).")
+            Text("Enter your own key for the selected connection. This iPad stores it in Keychain. Test Connection sends a short sample prompt.")
         }
     }
 
-    private var providerHost: String {
-        AIProviderCatalog.apiHost(for: activeProvider)
+    private var destination: URL? {
+        if connection == .gemini { return AIProviderSettings.googleBaseURL }
+        return AIProviderSettings.chatEndpoint(for: baseURLText)
     }
 
-    private var modelIsUsable: Bool {
-        !modelText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var consentDestination: String {
+        if connection == .gemini { return "Google Gemini" }
+        if AIProviderSettings.isSayo(destination) { return "Sayo AI Gateway" }
+        return destination?.host ?? "your gateway"
     }
 
-    private var baseURLIsValid: Bool {
-        activeProvider != .custom || AIProviderSettings.isAcceptableBaseURL(baseURLText)
+    private var connectionBinding: Binding<AIProviderSettings.Connection> {
+        Binding(get: { connection }, set: {
+            AIProviderSettings.connection = $0
+            refreshAISettings()
+        })
     }
 
-    private var providerBinding: Binding<AIProviderID> {
-        Binding(
-            get: { activeProvider },
-            set: { selectProvider($0) }
-        )
-    }
-
-    private var modelBinding: Binding<String> {
-        Binding(
-            get: { modelText },
-            set: { value in
-                modelText = value
-                AIProviderSettings.setModel(value, for: activeProvider)
-            }
-        )
+    private var modelBinding: Binding<AIProviderSettings.Model> {
+        Binding(get: { model }, set: {
+            AIProviderSettings.setModel($0, for: connection)
+            refreshAISettings()
+        })
     }
 
     private var baseURLBinding: Binding<String> {
-        Binding(
-            get: { baseURLText },
-            set: { value in
-                baseURLText = value
-                AIProviderSettings.setBaseURL(value, for: activeProvider)
-            }
-        )
+        Binding(get: { baseURLText }, set: {
+            baseURLText = $0
+            AIProviderSettings.customBaseURL = $0
+            refreshAIConnection()
+        })
     }
 
-    private func selectProvider(_ provider: AIProviderID) {
-        guard provider != activeProvider else { return }
-        AIProviderSettings.activeProvider = provider
-        // The old provider's key and consent stay exactly where they are; the
-        // rows simply stop showing them.
+    private var customModelBinding: Binding<String> {
+        Binding(get: { customModelID }, set: {
+            customModelID = $0
+            AIProviderSettings.setCustomModelID($0, for: model, destination: destination)
+            keyTest = nil
+        })
+    }
+
+    private func refreshAISettings() {
+        connection = AIProviderSettings.connection
+        model = AIProviderSettings.model(for: connection)
+        baseURLText = AIProviderSettings.customBaseURL
+        refreshAIConnection()
+    }
+
+    private func refreshAIConnection() {
+        customModelID = AIProviderSettings.modelID(for: connection, model: model, destination: destination)
+        maskedKey = AIKeyStore.maskedKey
+        consentGranted = AIConsent.isGranted
         keyTest = nil
-        refreshProviderState()
     }
 
-    private func refreshProviderState() {
-        activeProvider = AIProviderSettings.activeProvider
-        modelText = AIProviderSettings.model(for: activeProvider)
-        baseURLText = AIProviderSettings.baseURL(for: activeProvider)
-        maskedKey = AIKeyStore.maskedKey(for: activeProvider)
-        consentGranted = AIConsent.isGranted(for: activeProvider)
-    }
-
-    /// GET /models costs no tokens and answers the only question that matters:
-    /// is this key accepted?
     private func testKey() {
-        guard let key = AIKeyStore.key(for: activeProvider), !isTestingKey else { return }
-        let provider = activeProvider
+        let config = AIProviderConfig.current(for: connection)
+        guard config.isConfigured, !isTestingKey else { return }
         isTestingKey = true
         keyTest = nil
         Task {
             defer { isTestingKey = false }
             do {
-                let message = try await AIKeyValidator.verify(
-                    key: key,
-                    for: provider,
-                    baseURL: AIProviderSettings.baseURL(for: provider),
-                    model: AIProviderSettings.model(for: provider)
-                )
-                keyTest = .success(message)
+                let message = try await GeminiMarkingProvider(config: config).verifyConnection()
+                if AIKeyStore.key == config.apiKey { keyTest = .success(message) }
             } catch {
-                keyTest = .failure("\(provider.displayName): \(error.localizedDescription)")
+                if AIKeyStore.key == config.apiKey { keyTest = .failure(error.localizedDescription) }
             }
         }
     }
@@ -525,38 +514,46 @@ private struct SettingsIcon: View {
     }
 }
 
-/// Adds or replaces the selected provider's credential.
-///
-/// Presented from Settings, and from the root when a marking run is attempted
-/// with none — so the fix is one tap from wherever the run was started. The
-/// provider is captured when the sheet opens; saving never touches another
-/// provider's Keychain item.
+/// Adds or replaces the teacher’s key for one connection.
 struct AIKeySheet: View {
-    var provider: AIProviderID = AIProviderSettings.activeProvider
-    var onSaved: (() -> Void)?
+    private let onSaved: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @State private var route: AIProviderConfig
     @State private var key = ""
     @State private var errorMessage: String?
     @State private var isSaving = false
 
-    private var descriptor: AIProviderDescriptor {
-        AIProviderCatalog.descriptor(for: provider)
+    init(
+        connection: AIProviderSettings.Connection = AIProviderSettings.connection,
+        onSaved: (() -> Void)? = nil
+    ) {
+        self.onSaved = onSaved
+        _route = State(initialValue: AIProviderConfig.current(for: connection, withKey: ""))
     }
+
+    private var connection: AIProviderSettings.Connection { route.connection }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField(descriptor.keyPlaceholder, text: $key)
+                    SecureField(connection == .gemini ? "AIza…" : "Gateway key", text: $key)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.password)
                         .font(.body.monospaced())
+                        .accessibilityIdentifier("aiAPIKeyField")
                 } header: {
-                    Text("\(provider.displayName) API Key")
+                    Text(connection == .gemini ? "Gemini API Key" : "Gateway API Key")
                 } footer: {
-                    Text("Paste the key for \(provider.displayName). It is saved in this iPad's Keychain and used only for marking requests.")
+                    if connection == .gemini {
+                        Text("Paste your key from Google AI Studio.")
+                    } else if let host = route.destination?.host {
+                        Text("Paste your own key issued by \(host).")
+                    } else {
+                        Text("Enter a valid HTTPS gateway address in Settings first.")
+                    }
                 }
 
                 if let errorMessage {
@@ -577,14 +574,15 @@ struct AIKeySheet: View {
                             if isSaving { ProgressView() }
                         }
                     }
-                    .disabled(isSaving || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isSaving || route.destination == nil || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    if let signupURL = descriptor.signupURL {
-                        Link(destination: signupURL) {
-                            Label(
-                                "Get a key at \(descriptor.signupLabel ?? provider.displayName)",
-                                systemImage: "arrow.up.right.square"
-                            )
+                    if connection == .gemini {
+                        Link(destination: AIProviderSettings.googleSignupURL) {
+                            Label("Get a key in Google AI Studio", systemImage: "arrow.up.right.square")
+                        }
+                    } else if AIProviderSettings.isSayo(route.destination) {
+                        Link(destination: AIProviderSettings.sayoSetupURL) {
+                            Label("Sayo gateway setup", systemImage: "arrow.up.right.square")
                         }
                     }
                 }
@@ -606,7 +604,8 @@ struct AIKeySheet: View {
         let candidate = key.trimmingCharacters(in: .whitespacesAndNewlines)
 
         do {
-            try AIKeyStore.save(candidate, for: provider)
+            guard let destination = route.destination else { throw AIKeyStore.StoreError.invalidEndpoint }
+            try AIKeyStore.save(candidate, for: connection, destination: destination)
         } catch {
             isSaving = false
             errorMessage = error.localizedDescription
@@ -617,21 +616,18 @@ struct AIKeySheet: View {
         Task {
             defer { isSaving = false }
             do {
-                try await AIKeyValidator.verify(
-                    key: candidate,
-                    for: provider,
-                    baseURL: AIProviderSettings.baseURL(for: provider),
-                    model: AIProviderSettings.model(for: provider)
-                )
+                var config = route
+                config.apiKey = candidate
+                _ = try await GeminiMarkingProvider(config: config).verifyConnection()
             } catch let error as URLError {
                 // Saved, but unverified. Keep the sheet up so the message can
                 // be read; the next marking run will surface a bad key as a
                 // plain 401 instead of a silent failure.
-                errorMessage = "Saved. \(provider.displayName) could not be reached to confirm it (\(error.localizedDescription))."
+                errorMessage = "Key saved. The endpoint could not be reached (\(error.localizedDescription))."
                 onSaved?()
                 return
             } catch {
-                errorMessage = "Saved, but \(provider.displayName) rejected it: \(error.localizedDescription)"
+                errorMessage = "Key saved. Connection test failed. \(error.localizedDescription)"
                 onSaved?()
                 return
             }

@@ -18,6 +18,10 @@ actor PageOCRStore {
 
     func blocks(for page: SubmissionPage) async -> [OCRTextBlock] {
         guard let submission = page.submission else { return [] }
+        // Snapshot the paper's scripts before the Task: the models are not
+        // Sendable, so only the strings cross into the recognition.
+        let languages = page.submission?.assignment?.paperLanguage.ocrLanguages
+            ?? PaperLanguage.english.ocrLanguages
         let key = "\(submission.id.uuidString)#\(page.pageIndex)"
         if let cached = cache[key] { return cached }
         if let existing = inFlight[key] { return await existing.value }
@@ -38,7 +42,11 @@ actor PageOCRStore {
             // Recognition needs pixels, not the whole paper: the stored JPEG
             // is ample for printed question numbers.
             guard let image = PDFProcessingService.shared.loadPageImage(relativePath: relativePath),
-                  let result = try? await LocalOCRService.shared.recognizeText(in: image, pageIndex: pageIndex)
+                  let result = try? await LocalOCRService.shared.recognizeText(
+                      in: image,
+                      pageIndex: pageIndex,
+                      languages: languages
+                  )
             else { return [] }
             try? LocalOCRService.shared.save([result], directory: submissionDirectory)
             return result.blocks

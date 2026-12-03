@@ -79,6 +79,7 @@ final class MarkedPDFSyncService {
     /// One debounce per assignment for the scores CSV, which changes whenever
     /// any student's mark does.
     private var pendingCSV: [UUID: Task<Void, Never>] = [:]
+    private var pendingLayoutRefresh: [UUID: Set<UUID>] = [:]
 
     private init() {}
 
@@ -91,6 +92,29 @@ final class MarkedPDFSyncService {
             try? await Task.sleep(nanoseconds: UInt64(debounce * 1_000_000_000))
             guard !Task.isCancelled else { return }
             await self?.upload(submission, assignment)
+        }
+    }
+
+    /// Refreshes affected PDFs one at a time after a class layout edit.
+    func refreshLayout(for assignment: Assignment, pageIndexes: Set<Int>) {
+        let ids = assignment.submissions.filter { submission in
+            isSyncable(submission, assignment) && submission.results.contains { pageIndexes.contains($0.pageIndex) }
+        }.map(\.id)
+        guard !ids.isEmpty else { return }
+        let id = assignment.id
+        if pendingLayoutRefresh[id] != nil {
+            pendingLayoutRefresh[id]?.formUnion(ids)
+            return
+        }
+        pendingLayoutRefresh[id] = Set(ids)
+        Task {
+            while let next = pendingLayoutRefresh[id]?.first {
+                pendingLayoutRefresh[id]?.remove(next)
+                if let submission = assignment.submissions.first(where: { $0.id == next }) {
+                    await upload(submission, assignment)
+                }
+            }
+            pendingLayoutRefresh[id] = nil
         }
     }
 
@@ -262,6 +286,9 @@ final class MarkedPDFSyncService {
         }
         pendingCSV[assignment.id]?.cancel()
         pendingCSV[assignment.id] = nil
+        if pendingLayoutRefresh[assignment.id] != nil {
+            pendingLayoutRefresh[assignment.id] = []
+        }
     }
 
     /// Re-uploads every marked paper, the scores CSV, and the bookmarks PDF

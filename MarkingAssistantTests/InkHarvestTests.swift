@@ -57,7 +57,7 @@ final class InkHarvestTests: XCTestCase {
             onMarkGesture: { verdict, _, _ in
                 if verdict == .tick { ticked.fulfill() }
             },
-            onWrittenMark: { _, _, _ in },
+            onWrittenMark: { _, _ in },
             scoreBoxes: []
         )
         let canvas = PKCanvasView(frame: CGRect(x: 0, y: 0, width: 1200, height: 1600))

@@ -141,7 +141,7 @@ in Review Notes if asked.
 - Privacy manifest completed; system boot time reason added.
 - Consent before the first AI transmission, revocable in Settings.
 - Privacy Policy, Terms and How Papers Are Marked bundled and reachable in app.
-- Per-teacher DeepSeek key in the Keychain; no credential in the binary.
+- Per-teacher Gemini key in the Keychain; no credential in the binary.
 - "Explore a Sample Class" for reviewers and new teachers, offline.
 
 ## 11. Known gaps

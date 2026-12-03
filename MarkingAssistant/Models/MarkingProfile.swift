@@ -5,6 +5,7 @@ import SwiftData
 enum FeedbackLanguage: String, Codable, CaseIterable, Identifiable {
     case english = "en"
     case traditionalChinese = "zh-Hant"
+    case simplifiedChinese = "zh-Hans"
     case matchStudent = "match_student"
 
     var id: String { rawValue }
@@ -13,6 +14,7 @@ enum FeedbackLanguage: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .english: "English"
         case .traditionalChinese: "Traditional Chinese"
+        case .simplifiedChinese: "Simplified Chinese"
         case .matchStudent: "Match Student's Language"
         }
     }
